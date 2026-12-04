@@ -44,6 +44,9 @@
   bloqueo de la fila del DARFE y registra `darfes.formato` en la auditoría.
 - `darfes:folio` y `darfes:duplicar` se conceden únicamente a `ADMINISTRADOR`. El primero habilita
   la edición del folio del recibo; el segundo, el botón **Duplicar** del formulario.
+- `DELETE /api/v1/darfes/{id}/folio` exige `darfes:folio` y comprueba además el rol `ADMINISTRADOR`.
+  Limpia folio, año y fecha del recibo, registra `darfes.folio.quitar` con los valores anteriores y
+  no reutiliza el folio; la siguiente descarga asigna uno nuevo.
 - `darfes:auditoria` se concede únicamente a `ADMINISTRADOR`. El endpoint
   `GET /api/v1/darfes/{id}/auditoria` comprueba además el rol, de modo que otro rol con el permiso
   recibe 403. El historial es completo y guarda actor, fecha, dispositivo, IP y valores

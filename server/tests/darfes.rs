@@ -450,6 +450,123 @@ async fn genera_recibo_con_tipo_de_apoyo() {
 }
 
 #[tokio::test]
+async fn administrador_quita_el_folio_y_la_siguiente_descarga_asigna_otro() {
+    let t = setup().await;
+    crear_usuario(&t.db, "admin@test.mx", "ADMINISTRADOR").await;
+    crear_usuario(&t.db, "aux@test.mx", "ADMINISTRATIVO").await;
+    let (tok_admin, _) = iniciar_sesion(&t.app, "admin@test.mx").await;
+
+    let (estado, creado) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/darfes",
+        Some(&tok_admin),
+        Some(darfe("DARFE-FOLIO-QUITAR", "Persona Folio")),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{creado}");
+    let id = creado["id"].as_str().unwrap();
+
+    let (estado, actualizado) = pedir(
+        &t.app,
+        "PUT",
+        &format!("/api/v1/darfes/{id}/folio"),
+        Some(&tok_admin),
+        Some(json!({ "folio": 700 })),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{actualizado}");
+    assert_eq!(actualizado["folio_formato"], 700);
+
+    // Aun con el permiso, otro rol no puede quitar el folio.
+    sqlx::query(
+        "INSERT INTO rol_permisos (rol_id, permiso_id)
+         SELECT r.id, p.id FROM roles r, permisos p
+         WHERE r.clave = 'ADMINISTRATIVO' AND p.clave = 'darfes:folio'
+         ON CONFLICT (rol_id, permiso_id) DO NOTHING",
+    )
+    .execute(&t.db)
+    .await
+    .unwrap();
+    let (tok_aux, _) = iniciar_sesion(&t.app, "aux@test.mx").await;
+    let (estado, _) = pedir(
+        &t.app,
+        "DELETE",
+        &format!("/api/v1/darfes/{id}/folio"),
+        Some(&tok_aux),
+        None,
+    )
+    .await;
+    assert_eq!(estado, StatusCode::FORBIDDEN);
+
+    let (estado, sin_folio) = pedir(
+        &t.app,
+        "DELETE",
+        &format!("/api/v1/darfes/{id}/folio"),
+        Some(&tok_admin),
+        None,
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{sin_folio}");
+    assert!(sin_folio["folio_formato"].is_null());
+    assert!(sin_folio["folio_anio"].is_null());
+
+    let id_uuid: uuid::Uuid = id.parse().unwrap();
+    let (formato_fecha, folio, anio): (Option<String>, Option<i32>, Option<i32>) =
+        sqlx::query_as(
+            "SELECT formato_fecha::text, folio_formato, folio_anio
+             FROM darfes WHERE id=$1",
+        )
+        .bind(id_uuid)
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    assert!(formato_fecha.is_none());
+    assert!(folio.is_none());
+    assert!(anio.is_none());
+
+    let (estado, historial) = pedir(
+        &t.app,
+        "GET",
+        &format!("/api/v1/darfes/{id}/auditoria"),
+        Some(&tok_admin),
+        None,
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{historial}");
+    let evento = historial["eventos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|evento| evento["accion"] == "darfes.folio.quitar")
+        .expect("evento de folio quitado");
+    assert_eq!(evento["detalle"]["folio"], 700);
+
+    // La siguiente descarga asigna un folio nuevo, no reutiliza el 700.
+    let (estado, _, _) = descargar_encabezados(
+        &t,
+        &tok_admin,
+        "POST",
+        &format!("/api/v1/darfes/{id}/formato"),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK);
+    let (estado, detalle) = pedir(
+        &t.app,
+        "GET",
+        &format!("/api/v1/darfes/{id}"),
+        Some(&tok_admin),
+        None,
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{detalle}");
+    assert!(detalle["folio_formato"].is_number());
+    assert_ne!(detalle["folio_formato"], 700);
+
+    t.cerrar().await;
+}
+
+#[tokio::test]
 async fn solo_administrador_cambia_el_folio() {
     let t = setup().await;
     crear_usuario(&t.db, "admin@test.mx", "ADMINISTRADOR").await;

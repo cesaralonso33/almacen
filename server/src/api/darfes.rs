@@ -1407,7 +1407,6 @@ pub async fn actualizar_folio(
             "El folio debe ser un número positivo",
         ));
     }
-
     let fecha_hoy = (Utc::now() - Duration::hours(6)).date_naive();
     let anio_actual = fecha_hoy.year();
     let mut tx = app.db.begin().await?;
@@ -1455,6 +1454,65 @@ pub async fn actualizar_folio(
         id,
         "EXITO",
         json!({ "folio": input.folio, "anio": anio }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(consultar(&app, id).await?))
+}
+
+pub async fn quitar_folio(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, ApiError> {
+    user.exigir("darfes:folio")?;
+    if !user.es_administrador() {
+        return Err(ApiError::prohibido(
+            "Solo el administrador puede quitar el folio de un DARFE",
+        ));
+    }
+
+    let mut tx = app.db.begin().await?;
+    let fila: Option<(Option<i32>, Option<i32>, Option<NaiveDate>)> = sqlx::query_as(
+        "SELECT folio_formato, folio_anio, formato_fecha
+         FROM darfes WHERE id=$1 AND eliminado_en IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((folio, anio, formato_fecha)) = fila else {
+        return Err(ApiError::no_encontrado("DARFE no encontrado"));
+    };
+
+    // Si ya no tiene folio, la operación es idempotente y no genera un evento vacío.
+    if folio.is_none() && anio.is_none() && formato_fecha.is_none() {
+        tx.commit().await?;
+        return Ok(Json(consultar(&app, id).await?));
+    }
+
+    sqlx::query(
+        "UPDATE darfes
+         SET folio_formato=NULL, folio_anio=NULL, formato_fecha=NULL,
+             actualizado_por=$2, actualizado_en=now()
+         WHERE id=$1",
+    )
+    .bind(id)
+    .bind(user.id)
+    .execute(&mut *tx)
+    .await?;
+
+    audit::registrar(
+        &mut tx,
+        Some(user.id),
+        "darfes.folio.quitar",
+        "darfes",
+        id,
+        "EXITO",
+        json!({
+            "folio": folio,
+            "anio": anio,
+            "formato_fecha": formato_fecha,
+        }),
     )
     .await?;
     tx.commit().await?;

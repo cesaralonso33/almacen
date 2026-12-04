@@ -109,7 +109,10 @@ pub fn router(estado: AppState) -> Router {
             "/api/v1/darfes/{id}/auditoria",
             get(darfes::auditoria),
         )
-        .route("/api/v1/darfes/{id}/folio", put(darfes::actualizar_folio))
+        .route(
+            "/api/v1/darfes/{id}/folio",
+            put(darfes::actualizar_folio).delete(darfes::quitar_folio),
+        )
         .route(
             "/api/v1/darfes/{id}/paperless",
             post(integraciones::importar_paperless),

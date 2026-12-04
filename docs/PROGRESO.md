@@ -594,6 +594,11 @@ servidor Debian de destino.
   lo limita al administrador y crea el índice por entidad y fecha. La fila de DARFES muestra una
   acción de auditoría que abre la línea de tiempo completa; CURP, RFC y número de cuenta se
   enmascaran en la vista.
+- Versión `0.1.29`: el administrador puede **quitar el folio** del recibo desde el apartado de folio
+  de DARFES. La API limpia folio, año y fecha del recibo, registra `darfes.folio.quitar` en la
+  auditoría con los valores anteriores y conserva el consecutivo sin reutilizarlo; la siguiente
+  descarga asigna un folio nuevo. La acción exige el rol `ADMINISTRADOR` además del permiso
+  `darfes:folio`.
 - Versión `0.1.27`: mejoras de accesibilidad y retroalimentación sin cambios en los flujos. Los
   modales cierran con `Escape`, enfocan el primer control, atrapan `Tab`/`Shift+Tab` y restauran el
   foco al cerrar. Las filas de **Pedidos**, **Almacén** y **Expedientes** se abren con `Enter` o
@@ -616,6 +621,6 @@ servidor Debian de destino.
   la interfaz como en los endpoints del servidor. Aunque otro rol reciba el permiso
   `admin:integraciones`, el servidor responde 403 y la opción no aparece en el menú.
 - Instalador y manifiesto generados en `desktop/src-tauri/target/release/bundle/nsis/` e
-  `infra/updates/`. **Pendiente**: publicar `0.1.28` en el VPS; el servidor responde por HTTPS y
+  `infra/updates/`. **Pendiente**: publicar `0.1.29` en el VPS; el servidor responde por HTTPS y
   sigue sirviendo `0.1.17`, pero el puerto SSH `2702` presenta una clave de host distinta a la
   registrada, por lo que no se desplegó sin validarla.

@@ -101,7 +101,9 @@
         url: string;
     } | null>(null);
     let folioFormulario = $state('');
+    let folioAsignado = $state('');
     let guardandoFolio = $state(false);
+    let quitandoFolio = $state(false);
     let pestanaForm = $state<PestanaForm>('generales');
     let consultandoExpediente = $state(false);
     let avisoConsulta = $state('');
@@ -213,6 +215,7 @@
     function abrirNuevo() {
         editandoId = null;
         folioFormulario = '';
+        folioAsignado = '';
         pestanaForm = 'generales';
         avisoConsulta = '';
         paperlessId = '';
@@ -257,6 +260,7 @@
         avisoConsulta = '';
         paperlessId = '';
         folioFormulario = registro.folio_formato ? String(registro.folio_formato) : '';
+        folioAsignado = folioFormulario;
         documentosExistentes = Array.isArray(registro.documentos) ? registro.documentos : [];
         archivos = vacioArchivos();
         errorFormulario = '';
@@ -376,6 +380,7 @@
             'darfes.documento.subir': 'Documento cargado',
             'darfes.documento.eliminar': 'Documento eliminado',
             'darfes.folio.editar': 'Folio modificado',
+            'darfes.folio.quitar': 'Folio quitado',
             'darfes.formato': 'Recibo generado'
         };
         return etiquetas[accion] ?? accion.replaceAll('.', ' · ');
@@ -406,6 +411,11 @@
                 return detalle.anio
                     ? `Folio ${detalle.folio} del año ${detalle.anio}`
                     : `Folio ${detalle.folio ?? ''}`.trim();
+            case 'darfes.folio.quitar':
+                return detalle.folio
+                    ? `Se quitó el folio ${detalle.folio}` +
+                          (detalle.anio ? ` del año ${detalle.anio}` : '')
+                    : 'Se quitó el folio del recibo';
             case 'darfes.formato':
                 return detalle.folio
                     ? `Recibo generado con folio ${detalle.folio}`
@@ -422,6 +432,7 @@
         if (accion === 'darfes.eliminar' || accion === 'darfes.documento.eliminar') {
             return 'bg-rose-500';
         }
+        if (accion === 'darfes.folio.quitar') return 'bg-rose-500';
         if (accion === 'darfes.editar') return 'bg-amber-500';
         if (accion === 'darfes.folio.editar') return 'bg-violet-500';
         if (accion === 'darfes.formato') return 'bg-sky-500';
@@ -574,13 +585,40 @@
             const actualizado = await api<any>('PUT', `/api/v1/darfes/${editandoId}/folio`, {
                 folio
             });
-            folioFormulario = String(actualizado.folio_formato ?? folio);
+            folioAsignado = String(actualizado.folio_formato ?? folio);
+            folioFormulario = folioAsignado;
             app.avisar(`Folio ${folio} asignado`);
             await cargar();
         } catch (fallo) {
             errorFormulario = String(fallo);
         } finally {
             guardandoFolio = false;
+        }
+    }
+
+    async function quitarFolio() {
+        if (!editandoId) return;
+        if (
+            !confirm(
+                `¿Quitar el folio ${folioAsignado} de este DARFE? La próxima descarga asignará un folio nuevo.`
+            )
+        ) {
+            return;
+        }
+        quitandoFolio = true;
+        errorFormulario = '';
+        try {
+            const actualizado = await api<any>('DELETE', `/api/v1/darfes/${editandoId}/folio`);
+            folioAsignado = actualizado.folio_formato
+                ? String(actualizado.folio_formato)
+                : '';
+            folioFormulario = folioAsignado;
+            app.avisar('Folio quitado; el DARFE quedó sin folio');
+            await cargar();
+        } catch (fallo) {
+            errorFormulario = String(fallo);
+        } finally {
+            quitandoFolio = false;
         }
     }
 
@@ -1459,12 +1497,23 @@
                             class="btn-secundario"
                             type="button"
                             onclick={guardarFolio}
-                            disabled={guardandoFolio || guardando}
+                            disabled={guardandoFolio || quitandoFolio || guardando}
                         >
                             {guardandoFolio ? 'Guardando…' : 'Guardar folio'}
                         </button>
+                        {#if folioAsignado && app.esAdministrador()}
+                            <button
+                                class="btn-peligro"
+                                type="button"
+                                onclick={quitarFolio}
+                                disabled={guardandoFolio || quitandoFolio || guardando}
+                            >
+                                {quitandoFolio ? 'Quitando…' : 'Quitar folio'}
+                            </button>
+                        {/if}
                         <span class="text-xs text-slate-500">
-                            Solo el administrador puede cambiar el folio asignado.
+                            Solo el administrador puede cambiar o quitar el folio asignado. Al quitarlo,
+                            la próxima descarga asigna uno nuevo.
                         </span>
                     </div>
                 </section>

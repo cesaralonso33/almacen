@@ -17,7 +17,8 @@
         'OTRAS AYUDAS',
         'VIATICOS',
         'AYUDAS EN MATERIA DE SALUD',
-        'GASTOS DE TRASLADO, HOSPEDAJE (VIATICOS)'
+        'GASTOS DE TRASLADO, HOSPEDAJE (VIATICOS)',
+        'GASTOS FUNERARIOS'
     ];
     const CAMPOS_DOCUMENTO = [
         { clave: 'CURP', etiqueta: 'CURP' },

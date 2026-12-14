@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cadena de custodia de expedientes</title>
+<style>
+  :root {
+    --tinta: #0f172a;
+    --texto: #334155;
+    --suave: #64748b;
+    --linea: #dbe3ec;
+    --fondo: #f4f6f9;
+    --blanco: #ffffff;
+    --azul: #1d4ed8;
+    --azul-claro: #eff6ff;
+    --verde: #0f766e;
+    --verde-claro: #ecfdf5;
+    --ambar: #b45309;
+    --ambar-claro: #fffbeb;
+    --rojo: #b91c1c;
+    --rojo-claro: #fef2f2;
+    --violeta: #6d28d9;
+    --violeta-claro: #f5f3ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(900px 420px at 8% -10%, #dbeafe 0%, transparent 62%),
+      radial-gradient(760px 380px at 100% 0%, #ccfbf1 0%, transparent 58%),
+      var(--fondo);
+    color: var(--tinta);
+    font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    line-height: 1.5;
+  }
+  .pagina { max-width: 1440px; margin: 0 auto; padding: 42px 30px 56px; }
+  .encabezado { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; flex-wrap: wrap; margin-bottom: 30px; }
+  .eyebrow { margin: 0 0 8px; color: var(--verde); font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+  h1 { margin: 0; font-size: clamp(28px, 3vw, 42px); line-height: 1.08; letter-spacing: -.035em; }
+  .subtitulo { max-width: 760px; margin: 10px 0 0; color: var(--texto); font-size: 15px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .chip { border: 1px solid #c7d2e1; background: rgba(255,255,255,.82); border-radius: 999px; padding: 7px 12px; color: #334155; font-size: 11.5px; font-weight: 650; white-space: nowrap; }
+  .chip.verde { border-color: #a7e3d8; background: var(--verde-claro); color: #0f5f58; }
+  .chip.ambar { border-color: #f3d08a; background: var(--ambar-claro); color: #92400e; }
+
+  .tablero { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 26px; align-items: start; }
+
+  .flujo { position: relative; }
+  .fase { position: relative; padding-left: 58px; padding-bottom: 20px; }
+  .fase::before {
+    content: ""; position: absolute; left: 21px; top: 42px; bottom: -2px; width: 2px;
+    background: linear-gradient(var(--linea), var(--linea));
+  }
+  .fase:last-child::before { display: none; }
+  .numero {
+    position: absolute; left: 0; top: 0; width: 44px; height: 44px; border-radius: 14px;
+    display: grid; place-items: center; background: var(--tinta); color: #fff;
+    font-size: 13px; font-weight: 800; box-shadow: 0 6px 16px rgba(15,23,42,.16); z-index: 2;
+  }
+  .fase.destino .numero { background: var(--verde); }
+  .fase.transito .numero { background: var(--ambar); }
+
+  .nodo {
+    background: rgba(255,255,255,.96); border: 1px solid var(--linea); border-radius: 18px;
+    padding: 18px 20px; box-shadow: 0 8px 25px rgba(15,23,42,.045);
+  }
+  .nodo.destacado { border-color: #99d8cc; box-shadow: 0 12px 32px rgba(15,118,110,.10); }
+  .nodo.advertencia { border-color: #f1c87f; background: #fffdfa; }
+  .fila-titulo { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  h2 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+  .actor { display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; color: var(--suave); font-size: 11.5px; font-weight: 650; }
+  .actor::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; }
+  .etiqueta { border-radius: 7px; padding: 4px 8px; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+  .etiqueta.azul { background: var(--azul-claro); color: var(--azul); }
+  .etiqueta.verde { background: var(--verde-claro); color: var(--verde); }
+  .etiqueta.ambar { background: var(--ambar-claro); color: var(--ambar); }
+  .etiqueta.rojo { background: var(--rojo-claro); color: var(--rojo); }
+  .etiqueta.violeta { background: var(--violeta-claro); color: var(--violeta); }
+  p { margin: 8px 0 0; color: var(--texto); font-size: 13px; }
+  .detalle { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+  .detalle li { position: relative; padding-left: 18px; color: var(--texto); font-size: 12.5px; }
+  .detalle li::before { content: ""; position: absolute; left: 3px; top: 7px; width: 6px; height: 6px; border-radius: 2px; background: #9fb0c5; }
+  .estados { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 11px; }
+  .estado { border: 1px solid #d6dfeb; background: #f8fafc; border-radius: 6px; padding: 3px 7px; color: #475569; font-family: Consolas, "SFMono-Regular", monospace; font-size: 10.5px; font-weight: 700; }
+  .estado.ok { border-color: #b7e5dc; background: var(--verde-claro); color: #0f5f58; }
+  .estado.espera { border-color: #f1d391; background: var(--ambar-claro); color: #92400e; }
+  .estado.riesgo { border-color: #f3b8b8; background: var(--rojo-claro); color: #991b1b; }
+
+  .conector { position: relative; margin: 0 0 18px 21px; height: 24px; width: 2px; background: var(--linea); }
+  .conector::after { content: ""; position: absolute; left: -4px; bottom: 0; border-top: 7px solid var(--linea); border-left: 5px solid transparent; border-right: 5px solid transparent; }
+  .conector span { position: absolute; left: 13px; top: 2px; color: #8191a7; font-size: 10px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; text-transform: uppercase; }
+
+  .bifurcacion { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  .rama { border: 1px solid var(--linea); border-radius: 14px; background: #fbfdff; padding: 14px 15px; }
+  .rama.preparar { border-top: 3px solid var(--azul); }
+  .rama.descartar { border-top: 3px solid var(--rojo); }
+  .rama h3 { margin: 0 0 5px; font-size: 13px; }
+  .rama p { margin: 0; font-size: 12px; }
+  .nota { margin-top: 12px; border-left: 3px solid #94a3b8; padding: 7px 0 7px 11px; color: #475569; font-size: 12px; background: #f8fafc; border-radius: 0 8px 8px 0; }
+  .nota.verde { border-left-color: var(--verde); background: var(--verde-claro); color: #115e56; }
+  .nota.ambar { border-left-color: var(--ambar); background: var(--ambar-claro); color: #92400e; }
+  .nota.rojo { border-left-color: var(--rojo); background: var(--rojo-claro); color: #991b1b; }
+
+  .resultados { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .resultado { border: 1px solid var(--linea); border-radius: 12px; padding: 12px 13px; background: #fff; }
+  .resultado h3 { margin: 0 0 4px; font-size: 12.5px; }
+  .resultado p { margin: 0; font-size: 11.5px; }
+  .resultado.parcial { border-left: 3px solid var(--ambar); }
+  .resultado.completo { border-left: 3px solid var(--verde); }
+
+  .custodia { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  .camino { border: 1px solid var(--linea); border-radius: 16px; background: #fff; overflow: hidden; }
+  .camino header { padding: 12px 14px; border-bottom: 1px solid #edf1f6; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .camino.devolucion header { background: #f8fafc; }
+  .camino.transferencia header { background: #faf9ff; }
+  .camino h3 { margin: 0; font-size: 13.5px; }
+  .camino .pasos { padding: 12px 14px 14px; display: grid; gap: 9px; }
+  .paso { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; }
+  .paso b { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; background: #eef2f7; color: #475569; font-size: 10px; }
+  .paso p { margin: 0; font-size: 11.5px; }
+  .camino .cierre { margin: 0 14px 14px; padding: 8px 10px; border-radius: 8px; font-size: 11px; font-weight: 650; }
+  .camino.devolucion .cierre { background: var(--verde-claro); color: #0f5f58; }
+  .camino.transferencia .cierre { background: var(--violeta-claro); color: #5b21b6; }
+
+  aside { position: sticky; top: 22px; display: grid; gap: 16px; }
+  .panel { background: rgba(255,255,255,.96); border: 1px solid var(--linea); border-radius: 18px; padding: 18px; box-shadow: 0 8px 25px rgba(15,23,42,.045); }
+  .panel h2 { font-size: 13px; letter-spacing: .02em; text-transform: uppercase; color: #475569; }
+  .reglas { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 11px; counter-reset: regla; }
+  .reglas li { counter-increment: regla; position: relative; padding-left: 28px; color: var(--texto); font-size: 11.8px; }
+  .reglas li::before { content: counter(regla); position: absolute; left: 0; top: 0; width: 19px; height: 19px; border-radius: 6px; display: grid; place-items: center; background: #eef2f7; color: #475569; font-size: 9.5px; font-weight: 800; }
+  .leyenda { display: grid; gap: 8px; margin-top: 12px; }
+  .leyenda div { display: flex; align-items: center; gap: 9px; color: var(--texto); font-size: 11.5px; }
+  .linea-leyenda { width: 26px; height: 2px; background: var(--linea); }
+  .linea-leyenda.verde { background: var(--verde); }
+  .linea-leyenda.ambar { background: var(--ambar); }
+  .linea-leyenda.rojo { background: var(--rojo); }
+  .pie { margin-top: 26px; color: var(--suave); font-size: 11px; text-align: right; }
+
+  @media (max-width: 1000px) {
+    .tablero { grid-template-columns: 1fr; }
+    aside { position: static; grid-row: 1; }
+    .chips { justify-content: flex-start; }
+  }
+  @media (max-width: 720px) {
+    .pagina { padding: 26px 16px 40px; }
+    .fase { padding-left: 46px; }
+    .numero { width: 36px; height: 36px; border-radius: 11px; font-size: 11px; }
+    .fase::before { left: 17px; top: 36px; }
+    .conector { margin-left: 17px; }
+    .bifurcacion, .resultados, .custodia { grid-template-columns: 1fr; }
+    .nodo { padding: 15px 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="pagina">
+  <header class="encabezado">
+    <div>
+      <p class="eyebrow">Proceso oficial · Custodia CradSystem</p>
+      <h1>Cadena de custodia de expedientes</h1>
+      <p class="subtitulo">El expediente solo cambia de responsable cuando existe un acuse autenticado. El despacho, la solicitud de devolución y la solicitud de transferencia no transfieren la custodia por sí solos.</p>
+    </div>
+    <div class="chips">
+      <span class="chip verde">1 custodia activa por expediente</span>
+      <span class="chip">Trazabilidad en auditoría</span>
+      <span class="chip ambar">Sin conexión no se confirma custodia</span>
+    </div>
+  </header>
+
+  <div class="tablero">
+    <main class="flujo">
+      <section class="fase">
+        <div class="numero">00</div>
+        <div class="nodo">
+          <div class="fila-titulo">
+            <div>
+              <h2>Origen del expediente</h2>
+              <span class="actor">Usuario o Almacén</span>
+            </div>
+            <span class="etiqueta azul">Punto de partida</span>
+          </div>
+          <p>El expediente debe estar disponible en el almacén para poder solicitarse.</p>
+          <ul class="detalle">
+            <li><strong>Alta individual:</strong> el creador queda como custodio inicial.</li>
+            <li><strong>Importación masiva:</strong> ingresa al almacén sin custodio.</li>
+          </ul>
+          <div class="estados">
+            <span class="estado ok">EN_CUSTODIA</span>
+            <span class="estado">ALMACEN</span>
+          </div>
+        </div>
+      </section>
+      <div class="conector"><span>si está en almacén</span></div>
+
+      <section class="fase">
+        <div class="numero">01</div>
+        <div class="nodo">
+          <div class="fila-titulo">
+            <div>
+              <h2>Solicitud del usuario</h2>
+              <span class="actor">Solicitante</span>
+            </div>
+            <span class="etiqueta azul">Pedido múltiple</span>
+          </div>
+          <p>Se crea un pedido con uno o varios expedientes. Cada expediente se convierte en un renglón independiente.</p>
+          <div class="estados">
+            <span class="estado espera">PEDIDO: PENDIENTE</span>
+            <span class="estado espera">RENGLÓN: PENDIENTE</span>
+            <span class="estado">Custodia sin cambio</span>
+          </div>
+        </div>
+      </section>
+      <div class="conector"><span>pasa a bandeja</span></div>
+
+      <section class="fase">
+        <div class="numero">02</div>
+        <div class="nodo">
+          <div class="fila-titulo">
+            <div>
+              <h2>Revisión del almacén</h2>
+              <span class="actor">Almacén</span>
+            </div>
+            <span class="etiqueta azul">Renglón por renglón</span>
+          </div>
+          <p>Cada renglón se atiende de forma independiente: se prepara o se descarta.</p>
+          <div class="bifurcacion">
+            <div class="rama preparar">
+              <h3>Preparar</h3>
+              <p>Se aparta el expediente con una reserva temporal. El renglón queda preparado y no puede tomarlo otro pedido.</p>
+              <div class="estados"><span class="estado espera">RESERVADO → PREPARADO</span></div>
+            </div>
+            <div class="rama descartar">
+              <h3>Descartar</h3>
+              <p>No se atiende el renglón. El motivo es obligatorio: no localizado, no disponible, en custodia de otro, registro erróneo u otro.</p>
+              <div class="estados"><span class="estado riesgo">DESCARTADO</span></div>
+            </div>
+          </div>
+          <div class="nota rojo">El descarte no borra el expediente ni su historial. Un expediente no localizado no se entrega sin regularización autorizada.</div>
+        </div>
+      </section>
+      <div class="conector"><span>solo renglones preparados</span></div>
+
+      <section class="fase transito">
+        <div class="numero">03</div>
+        <div class="nodo advertencia">
+          <div class="fila-titulo">
+            <div>
+              <h2>Despacho</h2>
+              <span class="actor">Almacén</span>
+            </div>
+            <span class="etiqueta ambar">Tránsito</span>
+          </div>
+          <p>Se despachan uno o varios renglones preparados. Se crea la entrega y el expediente sale físicamente del almacén.</p>
+          <div class="estados">
+            <span class="estado espera">ENTREGA: DESPACHADA</span>
+            <span class="estado espera">RENGLÓN: EN_ENTREGA</span>
+          </div>
+          <div class="nota ambar"><strong>La custodia no cambia aquí.</strong> El custodio anterior sigue siendo el responsable oficial mientras el expediente está en tránsito.</div>
+        </div>
+      </section>
+      <div class="conector"><span>receptor designado</span></div>
+
+      <section class="fase destino">
+        <div class="numero">04</div>
+        <div class="nodo destacado">
+          <div class="fila-titulo">
+            <div>
+              <h2>Acuse de recepción</h2>
+              <span class="actor">Receptor designado, con su propia sesión</span>
+            </div>
+            <span class="etiqueta verde">Aquí sí cambia la custodia</span>
+          </div>
+          <p>El receptor confirma la recepción. Se genera un acuse autenticado y la operación se ejecuta en una sola transacción.</p>
+          <ul class="detalle">
+            <li>La entrega queda <strong>RECIBIDA</strong> y el renglón <strong>ENTREGADO</strong>.</li>
+            <li>Se cierra la custodia anterior y se abre la nueva.</li>
+            <li>El expediente queda <strong>EN_CUSTODIA</strong> con el receptor como custodio.</li>
+            <li>El movimiento y la auditoría se registran junto con el acuse.</li>
+          </ul>
+          <div class="estados">
+            <span class="estado ok">ENTREGA: RECIBIDA</span>
+            <span class="estado ok">RENGLÓN: ENTREGADO</span>
+            <span class="estado ok">EXPEDIENTE: EN_CUSTODIA</span>
+          </div>
+        </div>
+      </section>
+      <div class="conector"><span>el sistema recalcula</span></div>
+
+      <section class="fase">
+        <div class="numero">05</div>
+        <div class="nodo">
+          <div class="fila-titulo">
+            <div>
+              <h2>Progreso del pedido</h2>
+              <span class="actor">Sistema</span>
+            </div>
+            <span class="etiqueta azul">Entrega parcial o completa</span>
+          </div>
+          <p>El pedido se recalcula con el resultado de todos sus renglones.</p>
+          <div class="resultados">
+            <div class="resultado parcial">
+              <h3>Quedan renglones</h3>
+              <p>El pedido queda <strong>PARCIAL</strong>. Se repite la preparación y el despacho para los pendientes.</p>
+            </div>
+            <div class="resultado completo">
+              <h3>Todos resueltos</h3>
+              <p>El pedido queda <strong>COMPLETADO</strong>: todos entregados o descartados. Ejemplo: 4 entregados + 1 descartado.</p>
+            </div>
+          </div>
+          <div class="nota">Completar el pedido no significa completar el trámite: significa que cada renglón ya fue entregado o descartado.</div>
+        </div>
+      </section>
+      <div class="conector"><span>el receptor ya es custodio</span></div>
+
+      <section class="fase destino">
+        <div class="numero">06</div>
+        <div class="nodo destacado">
+          <div class="fila-titulo">
+            <div>
+              <h2>Custodia activa</h2>
+              <span class="actor">Custodio actual</span>
+            </div>
+            <span class="etiqueta verde">Responsabilidad oficial</span>
+          </div>
+          <p>El expediente está bajo responsabilidad del receptor. Desde aquí solo puede salir por devolución al almacén o por transferencia aceptada.</p>
+
+          <div class="custodia">
+            <div class="camino devolucion">
+              <header>
+                <h3>Devolución al almacén</h3>
+                <span class="etiqueta verde">2 pasos</span>
+              </header>
+              <div class="pasos">
+                <div class="paso"><b>1</b><p>El custodio solicita la devolución. <strong>La custodia no cambia.</strong></p></div>
+                <div class="paso"><b>2</b><p>El almacén recibe físicamente y confirma el acuse.</p></div>
+                <div class="paso"><b>3</b><p>Se cierra la custodia, el expediente pasa a <strong>ALMACEN</strong> y se actualiza la ubicación.</p></div>
+              </div>
+              <div class="cierre">Solo termina con el acuse del almacén.</div>
+            </div>
+
+            <div class="camino transferencia">
+              <header>
+                <h3>Transferencia directa</h3>
+                <span class="etiqueta violeta">2 pasos</span>
+              </header>
+              <div class="pasos">
+                <div class="paso"><b>1</b><p>El custodio solicita transferir a otro usuario. <strong>La custodia no cambia.</strong></p></div>
+                <div class="paso"><b>2</b><p>El usuario destino acepta o rechaza.</p></div>
+                <div class="paso"><b>3</b><p>Si acepta, en una sola transacción se cierra la custodia anterior y se abre la nueva. Si rechaza, no hay cambios.</p></div>
+              </div>
+              <div class="cierre">Solo termina con la aceptación del destino.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside>
+      <section class="panel">
+        <h2>Reglas que no cambian</h2>
+        <ol class="reglas">
+          <li>Una sola custodia activa por expediente, garantizada por un índice único parcial en la base de datos.</li>
+          <li>La custodia solo cambia con acuse autenticado: recepción, devolución confirmada o transferencia aceptada.</li>
+          <li>El despacho y las solicitudes de devolución o transferencia no transfieren la custodia.</li>
+          <li>Devolución y transferencia son mutuamente excluyentes para el mismo expediente.</li>
+          <li>Un descarte no borra el expediente, sus movimientos ni su historial.</li>
+          <li>Sin conexión no se confirma custodia, entrega, devolución ni transferencia. Solo se pueden crear pedidos en cola.</li>
+          <li>Toda transición registra movimiento, auditoría y evento de sincronización.</li>
+        </ol>
+      </section>
+
+      <section class="panel">
+        <h2>Estados principales</h2>
+        <div class="leyenda">
+          <div><span class="linea-leyenda ambar"></span> En tránsito: la custodia aún no cambia</div>
+          <div><span class="linea-leyenda verde"></span> Acuse: la custodia cambia</div>
+          <div><span class="linea-leyenda rojo"></span> Excepción: descarte o conflicto</div>
+        </div>
+        <div class="estados" style="margin-top:14px">
+          <span class="estado">ALMACEN</span>
+          <span class="estado ok">EN_CUSTODIA</span>
+          <span class="estado riesgo">NO_LOCALIZADO</span>
+          <span class="estado">PENDIENTE</span>
+          <span class="estado espera">PARCIAL</span>
+          <span class="estado ok">COMPLETADO</span>
+          <span class="estado">DESPACHADA</span>
+          <span class="estado ok">RECIBIDA</span>
+          <span class="estado espera">SOLICITADA</span>
+          <span class="estado ok">ACEPTADA</span>
+          <span class="estado riesgo">RECHAZADA</span>
+          <span class="estado riesgo">DESCARTADO</span>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <p class="pie">Custodia CradSystem · Flujo de pedidos, entregas parciales, acuses, devoluciones y transferencias.</p>
+</div>
+</body>
+</html>

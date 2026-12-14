@@ -349,7 +349,8 @@ async fn genera_recibo_docx_con_folio_consecutivo() {
             let texto = texto_docx(&docx);
             assert!(!texto.contains("{{"), "{texto}");
             assert!(texto.contains("557"), "{texto}");
-            assert!(texto.contains("DARFE-F-1"), "{texto}");
+            assert!(texto.contains("EXP-DARFE-1"), "{texto}");
+            assert!(!texto.contains("DARFE-F-1"), "{texto}");
             assert!(texto.contains("1,500.50"), "{texto}");
         }
         let disposicion = encabezados
@@ -418,7 +419,8 @@ async fn genera_recibo_con_tipo_de_apoyo() {
     assert!(!texto.contains("{{"), "{texto}");
     assert!(texto.contains("MEDICAMENTO"), "{texto}");
     assert!(texto.contains("OTRAS AYUDAS"), "{texto}");
-    assert!(texto.contains("DARFE-MED-1"), "{texto}");
+    assert!(texto.contains("EXP-DARFE-1"), "{texto}");
+    assert!(!texto.contains("DARFE-MED-1"), "{texto}");
 
     // El número sigue siendo único para los tipos que no son canasta.
     let (estado, _) = pedir(

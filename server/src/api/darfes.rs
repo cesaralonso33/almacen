@@ -35,7 +35,7 @@ pub(crate) const CAMPOS_DOCUMENTO: [&str; 7] = [
 ];
 pub(crate) const LIMITE_DOCUMENTO: usize = 8 * 1024 * 1024;
 const DESCRIPCIONES_CANASTA: [&str; 3] = ["1ra canasta 3", "2da canasta de 3", "3ra canasta de 3"];
-const TIPOS_DARFE: [&str; 8] = [
+const TIPOS_DARFE: [&str; 9] = [
     "CANASTA",
     "REEMBOLSO",
     "APOYO PARA VIÁTICOS",
@@ -44,6 +44,7 @@ const TIPOS_DARFE: [&str; 8] = [
     "VIATICOS",
     "AYUDAS EN MATERIA DE SALUD",
     "GASTOS DE TRASLADO, HOSPEDAJE (VIATICOS)",
+    "GASTOS FUNERARIOS",
 ];
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1295,6 +1296,7 @@ pub async fn generar_formato(
     let fila: Option<(
         String,
         String,
+        String,
         f64,
         String,
         String,
@@ -1303,7 +1305,7 @@ pub async fn generar_formato(
         Option<i32>,
         Option<i32>,
     )> = sqlx::query_as(
-        "SELECT numero_darfe, nombre, monto::float8, descripcion, tipo, item_canasta,
+        "SELECT numero_darfe, expediente, nombre, monto::float8, descripcion, tipo, item_canasta,
                 formato_fecha, folio_formato, folio_anio
          FROM darfes WHERE id=$1 AND eliminado_en IS NULL FOR UPDATE",
     )
@@ -1312,6 +1314,7 @@ pub async fn generar_formato(
     .await?;
     let Some((
         numero_darfe,
+        expediente,
         nombre,
         monto,
         descripcion,
@@ -1357,6 +1360,7 @@ pub async fn generar_formato(
     let docx = generar_recibo_docx(
         folio,
         &numero_darfe,
+        &expediente,
         &nombre,
         monto,
         &descripcion,
@@ -1523,6 +1527,7 @@ pub async fn quitar_folio(
 fn generar_recibo_docx(
     folio: i32,
     numero_darfe: &str,
+    expediente: &str,
     nombre: &str,
     monto: f64,
     descripcion: &str,
@@ -1588,6 +1593,7 @@ fn generar_recibo_docx(
                 &xml,
                 folio,
                 numero_darfe,
+                expediente,
                 nombre,
                 monto,
                 &anio,
@@ -1616,6 +1622,7 @@ fn reemplazar_plantilla(
     xml: &str,
     folio: i32,
     numero_darfe: &str,
+    expediente: &str,
     nombre: &str,
     monto: f64,
     anio: &str,
@@ -1629,11 +1636,18 @@ fn reemplazar_plantilla(
     }
     xml = xml.replace("{{YEAR_ACTUAL}}(FAARI)", &format!("{anio} (FAARI)"));
     xml = xml.replace("DE{{MES_ACTUAL}}DEL", &format!("DE {mes} DEL"));
+    // El recibo muestra el número de expediente; si el DARFE no lo tiene,
+    // se conserva el número de DARFE para no dejar el campo vacío.
+    let numero_expediente = if expediente.trim().is_empty() {
+        numero_darfe
+    } else {
+        expediente.trim()
+    };
     let reemplazos = [
         ("{{FOLIO}}", folio.to_string()),
         ("{{BENEFICIARIO}}", escapar_xml(nombre)),
         ("{{MONTO}}", monto_con_comas(monto)),
-        ("{{No_DARFE}}", escapar_xml(numero_darfe)),
+        ("{{No_DARFE}}", escapar_xml(numero_expediente)),
         ("{{TIPO}}", escapar_xml(detalle)),
         ("{{MES_ACTUAL}}", mes.to_string()),
         ("{{YEAR_ACTUAL}}", anio.to_string()),

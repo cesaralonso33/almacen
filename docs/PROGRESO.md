@@ -599,6 +599,13 @@ servidor Debian de destino.
   auditoría con los valores anteriores y conserva el consecutivo sin reutilizarlo; la siguiente
   descarga asigna un folio nuevo. La acción exige el rol `ADMINISTRADOR` además del permiso
   `darfes:folio`.
+- Versión `0.1.30`: **Devoluciones** agrega un buscador por expediente, custodio u observaciones,
+  con normalización de acentos y paginación sobre los resultados filtrados. En **DARFES**, el
+  catálogo de tipo de apoyo agrega `GASTOS FUNERARIOS`; la migración
+  `0023_darfe_tipo_gastos_funerarios.sql` amplía la restricción `darfes_tipo_check` y el servidor
+  valida el nuevo tipo tanto en el alta como en la edición. El **formato descargado** (recibo DOCX)
+  muestra el **número de expediente** en el campo `EXPEDIENTE` en lugar del número de DARFE; si el
+  registro no tiene expediente capturado, conserva el número de DARFE para no dejar el campo vacío.
 - Versión `0.1.27`: mejoras de accesibilidad y retroalimentación sin cambios en los flujos. Los
   modales cierran con `Escape`, enfocan el primer control, atrapan `Tab`/`Shift+Tab` y restauran el
   foco al cerrar. Las filas de **Pedidos**, **Almacén** y **Expedientes** se abren con `Enter` o

@@ -3,14 +3,32 @@
     import { api } from '../api';
     import { app } from '../estado.svelte';
     import BotonIcono from '../BotonIcono.svelte';
+    import Icono from '../Icono.svelte';
     import Paginacion from '../Paginacion.svelte';
     import { POR_PAGINA, recortar, totalPaginas } from '../paginacion';
 
     let devoluciones = $state<any[]>([]);
     let pagina = $state(1);
+    let buscar = $state('');
 
-    const paginas = $derived(totalPaginas(devoluciones.length, POR_PAGINA));
-    const visibles = $derived(recortar(devoluciones, pagina, POR_PAGINA));
+    function normalizar(valor: unknown): string {
+        return String(valor ?? '')
+            .toLocaleLowerCase('es-MX')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+    }
+
+    const devolucionesFiltradas = $derived.by(() => {
+        const termino = normalizar(buscar).trim();
+        if (!termino) return devoluciones;
+        return devoluciones.filter((devolucion) =>
+            [devolucion.numero, devolucion.custodio, devolucion.observaciones]
+                .map((valor) => normalizar(valor))
+                .some((valor) => valor.includes(termino))
+        );
+    });
+    const paginas = $derived(totalPaginas(devolucionesFiltradas.length, POR_PAGINA));
+    const visibles = $derived(recortar(devolucionesFiltradas, pagina, POR_PAGINA));
 
     onMount(cargar);
 
@@ -46,6 +64,22 @@
     </div>
 
     <div class="tarjeta overflow-hidden">
+        <div class="barra-herramientas">
+            <div class="relative min-w-0 flex-1 sm:max-w-sm">
+                <Icono
+                    nombre="buscar"
+                    clase="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                    class="campo border-transparent bg-slate-50 pl-9 focus:bg-white"
+                    type="search"
+                    placeholder="Buscar por expediente, custodio u observaciones…"
+                    aria-label="Buscar devoluciones"
+                    bind:value={buscar}
+                    oninput={() => (pagina = 1)}
+                />
+            </div>
+        </div>
         <div class="overflow-x-auto"><table class="tabla min-w-[640px]">
             <thead>
                 <tr>
@@ -75,13 +109,15 @@
                         </td>
                     </tr>
                 {/each}
-                {#if devoluciones.length === 0}
+                {#if devolucionesFiltradas.length === 0}
                     <tr><td colspan="5" class="py-6 text-center text-slate-400">
-                        No hay devoluciones pendientes
+                        {devoluciones.length === 0
+                            ? 'No hay devoluciones pendientes'
+                            : 'Sin resultados para la búsqueda'}
                     </td></tr>
                 {/if}
             </tbody>
         </table></div>
-        <Paginacion {pagina} {paginas} total={devoluciones.length} onCambiar={(valor) => (pagina = valor)} />
+        <Paginacion {pagina} {paginas} total={devolucionesFiltradas.length} onCambiar={(valor) => (pagina = valor)} />
     </div>
 </div>

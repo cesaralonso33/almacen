@@ -382,6 +382,93 @@ async fn genera_recibo_docx_con_folio_consecutivo() {
         .unwrap_or_default();
     assert!(disposicion.contains("Recibo-557.docx"), "{disposicion}");
 
+    // El Excel exportado incluye el número de recibo asignado.
+    let (estado, xlsx) = descargar(&t, &tok, "/api/v1/darfes/exportar").await;
+    assert_eq!(estado, StatusCode::OK);
+    let mut archivo = zip::ZipArchive::new(std::io::Cursor::new(&xlsx)).expect("XLSX válido");
+    let mut texto = String::new();
+    for indice in 0..archivo.len() {
+        let mut entrada = archivo.by_index(indice).unwrap();
+        let es_xml = entrada
+            .name()
+            .map(|nombre| nombre.ends_with(".xml"))
+            .unwrap_or(false);
+        if !es_xml {
+            continue;
+        }
+        let mut contenido = String::new();
+        if entrada.read_to_string(&mut contenido).is_ok() {
+            texto.push_str(&contenido);
+        }
+    }
+    assert!(texto.contains("NO. RECIBO"), "falta el encabezado de recibo");
+    assert!(texto.contains("557"), "el folio no aparece en el Excel");
+
+    t.cerrar().await;
+}
+
+#[tokio::test]
+async fn reconciliacion_del_folio_con_un_folio_mayor_ya_asignado() {
+    let t = setup().await;
+    crear_usuario(&t.db, "admin@test.mx", "ADMINISTRADOR").await;
+    let (tok, _) = iniciar_sesion(&t.app, "admin@test.mx").await;
+
+    // Un DARFE con folio manual 700 deja el contador general desfasado.
+    let (estado, creado) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/darfes",
+        Some(&tok),
+        Some(darfe("DARFE-FOLIO-MAX", "Persona Folio Mayor")),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{creado}");
+    let id_manual = creado["id"].as_str().unwrap();
+    let (estado, actualizado) = pedir(
+        &t.app,
+        "PUT",
+        &format!("/api/v1/darfes/{id_manual}/folio"),
+        Some(&tok),
+        Some(json!({ "folio": 700 })),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{actualizado}");
+
+    sqlx::query(
+        "INSERT INTO darfe_folios (anio, ultimo)
+         SELECT folio_anio, 586 FROM darfes WHERE id = $1
+         ON CONFLICT (anio) DO UPDATE SET ultimo = 586",
+    )
+    .bind(id_manual.parse::<uuid::Uuid>().unwrap())
+    .execute(&t.db)
+    .await
+    .unwrap();
+
+    let (estado, creado) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/darfes",
+        Some(&tok),
+        Some(darfe("DARFE-FOLIO-SIGUIENTE", "Persona Siguiente")),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{creado}");
+    let id_siguiente = creado["id"].as_str().unwrap();
+
+    let (estado, encabezados, _) = descargar_encabezados(
+        &t,
+        &tok,
+        "POST",
+        &format!("/api/v1/darfes/{id_siguiente}/formato"),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK);
+    let disposicion = encabezados
+        .get(header::CONTENT_DISPOSITION)
+        .and_then(|valor| valor.to_str().ok())
+        .unwrap_or_default();
+    assert!(disposicion.contains("Recibo-701.docx"), "{disposicion}");
+
     t.cerrar().await;
 }
 

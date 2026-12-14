@@ -727,6 +727,7 @@ pub async fn exportar(
     let encabezado = Format::new().set_bold();
     let columnas = [
         "NO. DARFE",
+        "NO. RECIBO",
         "FECHA",
         "NOMBRE",
         "DESCRIPCIÓN",
@@ -789,6 +790,12 @@ pub async fn exportar(
             registro["monto"].as_f64().unwrap_or(0.0),
         )
         .map_err(error_excel)?;
+        let recibo = registro["folio_formato"]
+            .as_i64()
+            .map(|folio| folio.to_string())
+            .unwrap_or_default();
+        hoja.write_string(renglon, posicion("NO. RECIBO"), recibo)
+            .map_err(error_excel)?;
         hoja.write_string(
             renglon,
             posicion("CAMPOS ADICIONALES"),
@@ -1331,9 +1338,30 @@ pub async fn generar_formato(
     let (folio, folio_anio) = match (folio_actual, anio_actual) {
         (Some(folio), Some(anio_folio)) => (folio, anio_folio),
         _ => {
+            // El contador puede quedar por debajo de los folios ya asignados
+            // (por ejemplo, tras editar o quitar un folio manualmente). Se
+            // reconcilia con el máximo del año dentro de la misma sentencia
+            // para no chocar con el índice único darfes_folio_formato.
             let folio: i32 = sqlx::query_scalar(
-                "INSERT INTO darfe_folios (anio, ultimo) VALUES ($1, 557)
-                 ON CONFLICT (anio) DO UPDATE SET ultimo = darfe_folios.ultimo + 1
+                "INSERT INTO darfe_folios (anio, ultimo)
+                 VALUES (
+                     $1,
+                     GREATEST(
+                         556,
+                         COALESCE(
+                             (SELECT MAX(folio_formato) FROM darfes WHERE folio_anio = $1),
+                             556
+                         )
+                     ) + 1
+                 )
+                 ON CONFLICT (anio) DO UPDATE
+                 SET ultimo = GREATEST(
+                     darfe_folios.ultimo,
+                     COALESCE(
+                         (SELECT MAX(folio_formato) FROM darfes WHERE folio_anio = $1),
+                         556
+                     )
+                 ) + 1
                  RETURNING ultimo",
             )
             .bind(anio)

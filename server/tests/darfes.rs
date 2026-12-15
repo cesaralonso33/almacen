@@ -6,6 +6,7 @@ use axum::{
     body::Body,
     http::{header, Request, StatusCode},
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use http_body_util::BodyExt;
 use serde_json::json;
 use std::io::Read;
@@ -22,6 +23,47 @@ fn texto_docx(bytes: &[u8]) -> String {
         .read_to_string(&mut xml)
         .expect("leer document.xml");
     xml
+}
+
+fn pdf_deposito() -> Vec<u8> {
+    use genpdf::{
+        elements::Paragraph,
+        fonts::{FontData, FontFamily},
+        Document,
+    };
+    let fuente = FontData::new(
+        include_bytes!("../assets/NotoSans-Regular.ttf").to_vec(),
+        None,
+    )
+    .expect("fuente del PDF");
+    let familia = FontFamily {
+        regular: fuente.clone(),
+        bold: fuente.clone(),
+        italic: fuente.clone(),
+        bold_italic: fuente,
+    };
+    let mut documento = Document::new(familia);
+    documento.set_font_size(11);
+    for linea in [
+        "Reporte de Transferencia a Nacionales SPEI BANCO MERCANTIL DEL NORTE S.A.",
+        "RFC: BMN-930209-927",
+        "Cuenta/ CLABE Ordenante 1257199978",
+        "Nombre del Ordenante DEPENDENCIA ORDENANTE",
+        "RFC o CURP del Ordenante CEE200101A29",
+        "Nombre del Beneficiario MARIA LOPEZ HERNANDEZ",
+        "Cuenta/CLABE/Celular 012345678901234567",
+        "RFC Beneficiario LOPM900101ABC",
+        "Banco Destino BANCO DE PRUEBA",
+        "Importe a Transferir $1,234.56",
+        "Fecha Aplicación 18/11/2026",
+        "Concepto de la Transferencia APOYO DE PRUEBA MARIA LOPEZ",
+        "Fecha Captura 18/11/2026 11:29:13 a. m.",
+    ] {
+        documento.push(Paragraph::new(linea));
+    }
+    let mut pdf = Vec::new();
+    documento.render(&mut pdf).expect("PDF en memoria");
+    pdf
 }
 
 fn darfe(numero: &str, nombre: &str) -> serde_json::Value {
@@ -864,6 +906,101 @@ async fn registra_y_consulta_el_historial_completo_de_cambios() {
     )
     .await;
     assert_eq!(estado, StatusCode::FORBIDDEN);
+
+    t.cerrar().await;
+}
+
+#[tokio::test]
+async fn administrador_lee_pdf_de_deposito_para_llenar_el_formulario() {
+    let t = setup().await;
+    crear_usuario(&t.db, "admin@test.mx", "ADMINISTRADOR").await;
+    crear_usuario(&t.db, "aux@test.mx", "ADMINISTRATIVO").await;
+    let (tok_admin, _) = iniciar_sesion(&t.app, "admin@test.mx").await;
+    let (tok_aux, _) = iniciar_sesion(&t.app, "aux@test.mx").await;
+    let pdf_b64 = STANDARD.encode(pdf_deposito());
+    let cuerpo = json!({ "contenido_base64": pdf_b64 });
+
+    let (estado, datos) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/darfes/deposito/leer",
+        Some(&tok_admin),
+        Some(cuerpo.clone()),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{datos}");
+    assert_eq!(datos["nombre"], "MARIA LOPEZ HERNANDEZ");
+    assert_eq!(datos["numero_cuenta"], "012345678901234567");
+    assert_eq!(datos["rfc"], "LOPM900101ABC");
+    assert_eq!(datos["banco"], "BANCO DE PRUEBA");
+    assert_eq!(datos["monto"], 1234.56);
+    assert_eq!(datos["fecha"], "2026-11-18");
+    assert_eq!(datos["concepto"], "APOYO DE PRUEBA MARIA LOPEZ");
+
+    // Solo el administrador puede leer el PDF del depósito.
+    let (estado, error) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/darfes/deposito/leer",
+        Some(&tok_aux),
+        Some(cuerpo),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::FORBIDDEN, "{error}");
+
+    let mut cuerpo_darfe = darfe("DARFE-DEPOSITO-LEER", "María López Hernández");
+    cuerpo_darfe["monto"] = json!(1234.56);
+    cuerpo_darfe["numero_cuenta"] = json!("012345678901234567");
+    let (estado, creado) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/darfes",
+        Some(&tok_admin),
+        Some(cuerpo_darfe),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{creado}");
+    let id = creado["id"].as_str().unwrap();
+
+    let (estado, subido) = pedir(
+        &t.app,
+        "POST",
+        &format!("/api/v1/darfes/{id}/documentos"),
+        Some(&tok_admin),
+        Some(json!({
+            "campo": "DEPOSITO",
+            "nombre": "deposito.pdf",
+            "mime": "application/pdf",
+            "contenido_base64": pdf_b64.clone()
+        })),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{subido}");
+    assert_eq!(subido["coincide"], true, "{subido}");
+    assert_eq!(subido["datos_extraidos"]["rfc"], "LOPM900101ABC");
+    assert_eq!(subido["datos_extraidos"]["fecha"], "2026-11-18");
+
+    let (estado, guardado) = pedir(
+        &t.app,
+        "POST",
+        &format!("/api/v1/darfes/{id}/deposito/leer"),
+        Some(&tok_admin),
+        None,
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{guardado}");
+    assert_eq!(guardado["banco"], "BANCO DE PRUEBA");
+    assert_eq!(guardado["concepto"], "APOYO DE PRUEBA MARIA LOPEZ");
+
+    let (estado, error) = pedir(
+        &t.app,
+        "POST",
+        &format!("/api/v1/darfes/{id}/deposito/leer"),
+        Some(&tok_aux),
+        None,
+    )
+    .await;
+    assert_eq!(estado, StatusCode::FORBIDDEN, "{error}");
 
     t.cerrar().await;
 }

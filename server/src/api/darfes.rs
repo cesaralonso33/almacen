@@ -95,8 +95,26 @@ pub struct DocumentoInput {
     pub contenido_base64: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LecturaDepositoInput {
+    pub contenido_base64: String,
+}
+
 fn mime_predeterminado() -> String {
     "application/octet-stream".to_string()
+}
+
+fn decodificar_archivo(contenido_base64: &str, etiqueta: &str) -> Result<Vec<u8>, ApiError> {
+    let contenido = STANDARD.decode(contenido_base64.as_bytes()).map_err(|_| {
+        ApiError::solicitud_invalida(format!("El contenido del {etiqueta} no es base64 válido"))
+    })?;
+    if contenido.is_empty() || contenido.len() > LIMITE_DOCUMENTO {
+        return Err(ApiError::inprocesable(format!(
+            "El {etiqueta} debe pesar entre 1 byte y 8 MiB"
+        )));
+    }
+    Ok(contenido)
 }
 
 #[derive(Deserialize)]
@@ -576,16 +594,7 @@ pub async fn subir_documento(
             "El nombre del documento es obligatorio",
         ));
     }
-    let contenido = STANDARD
-        .decode(input.contenido_base64.as_bytes())
-        .map_err(|_| {
-            ApiError::solicitud_invalida("El contenido del documento no es base64 válido")
-        })?;
-    if contenido.is_empty() || contenido.len() > LIMITE_DOCUMENTO {
-        return Err(ApiError::inprocesable(
-            "El documento debe pesar entre 1 byte y 8 MiB",
-        ));
-    }
+    let contenido = decodificar_archivo(&input.contenido_base64, "documento")?;
 
     let datos: Option<(String, f64, String)> = sqlx::query_as(
         "SELECT numero_cuenta, monto::float8, nombre FROM darfes
@@ -643,6 +652,50 @@ pub async fn subir_documento(
         "coincide": coincide,
         "datos_extraidos": datos_extraidos,
     })))
+}
+
+/// Lee un PDF de depósito recién seleccionado y devuelve sus datos para
+/// autollenar el formulario. El archivo se guarda cuando el formulario se
+/// envía al endpoint de documentos; aquí no se persiste nada.
+pub async fn leer_deposito(
+    user: AuthUser,
+    ApiJson(input): ApiJson<LecturaDepositoInput>,
+) -> Result<Json<Value>, ApiError> {
+    if !user.es_administrador() {
+        return Err(ApiError::prohibido(
+            "Solo el administrador puede leer el PDF del depósito",
+        ));
+    }
+    let contenido = decodificar_archivo(&input.contenido_base64, "PDF del depósito")?;
+    Ok(Json(leer_deposito_pdf(&contenido)?))
+}
+
+/// Relee el depósito previamente guardado de un DARFE para autollenar el
+/// formulario sin tener que volver a seleccionar el archivo.
+pub async fn leer_deposito_guardado(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, ApiError> {
+    if !user.es_administrador() {
+        return Err(ApiError::prohibido(
+            "Solo el administrador puede leer el PDF del depósito",
+        ));
+    }
+    let contenido: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT d.contenido
+         FROM darfe_documentos d JOIN darfes r ON r.id=d.darfe_id
+         WHERE d.darfe_id=$1 AND d.campo='DEPOSITO' AND r.eliminado_en IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?;
+    let Some(contenido) = contenido else {
+        return Err(ApiError::no_encontrado(
+            "El DARFE no tiene un documento de depósito guardado",
+        ));
+    };
+    Ok(Json(leer_deposito_pdf(&contenido)?))
 }
 
 pub async fn documento(
@@ -1813,16 +1866,53 @@ fn comparar_deposito(
             "numero_cuenta": extraido.numero_cuenta,
             "monto": extraido.monto,
             "nombre": extraido.nombre,
+            "rfc": extraido.rfc,
+            "banco": extraido.banco,
+            "fecha": extraido.fecha,
+            "concepto": extraido.concepto,
             "diferencias": diferencias,
         }),
         Some(coincide),
     )
 }
 
+/// Extrae del PDF los datos que el formulario de DARFES puede autollenar.
+pub(crate) fn leer_deposito_pdf(contenido: &[u8]) -> Result<Value, ApiError> {
+    let texto = extract_text_from_mem(contenido).map_err(|error| {
+        ApiError::inprocesable(format!("No se pudo leer el PDF del depósito: {error}"))
+    })?;
+    let extraido = extraer_deposito(&texto);
+    if extraido.numero_cuenta.is_none()
+        && extraido.monto.is_none()
+        && extraido.nombre.is_none()
+        && extraido.rfc.is_none()
+        && extraido.banco.is_none()
+        && extraido.fecha.is_none()
+        && extraido.concepto.is_none()
+    {
+        return Err(ApiError::inprocesable(
+            "No se encontraron datos de depósito reconocibles en el PDF",
+        ));
+    }
+    Ok(json!({
+        "nombre": extraido.nombre,
+        "numero_cuenta": extraido.numero_cuenta,
+        "rfc": extraido.rfc,
+        "banco": extraido.banco,
+        "monto": extraido.monto,
+        "fecha": extraido.fecha,
+        "concepto": extraido.concepto,
+    }))
+}
+
 struct DepositoExtraido {
     numero_cuenta: Option<String>,
     monto: Option<f64>,
     nombre: Option<String>,
+    rfc: Option<String>,
+    banco: Option<String>,
+    fecha: Option<NaiveDate>,
+    concepto: Option<String>,
 }
 
 fn extraer_deposito(texto: &str) -> DepositoExtraido {
@@ -1878,11 +1968,81 @@ fn extraer_deposito(texto: &str) -> DepositoExtraido {
     )
     .filter(|valor| valor.chars().count() >= 3);
 
+    let rfc = valor_etiqueta(
+        texto,
+        &[
+            "rfc beneficiario",
+            "rfc del beneficiario",
+            "rfc titular",
+            "rfc del titular",
+        ],
+    )
+    .and_then(|valor| limpiar_rfc(&valor));
+
+    let banco = valor_etiqueta(
+        texto,
+        &[
+            "banco destino",
+            "banco del beneficiario",
+            "banco receptor",
+            "banco",
+        ],
+    )
+    .map(|valor| valor.trim().to_string())
+    .filter(|valor| !valor.is_empty());
+
+    let fecha = valor_etiqueta(
+        texto,
+        &[
+            "fecha aplicacion",
+            "fecha de aplicacion",
+            "fecha del deposito",
+            "fecha de deposito",
+        ],
+    )
+    .and_then(|valor| parsear_fecha_deposito(&valor));
+
+    let concepto = valor_etiqueta(
+        texto,
+        &[
+            "concepto de la transferencia",
+            "concepto de transferencia",
+            "concepto",
+        ],
+    )
+    .map(|valor| valor.chars().take(500).collect::<String>())
+    .filter(|valor| !valor.trim().is_empty());
+
     DepositoExtraido {
         numero_cuenta: cuenta,
         monto,
         nombre,
+        rfc,
+        banco,
+        fecha,
+        concepto,
     }
+}
+
+fn limpiar_rfc(valor: &str) -> Option<String> {
+    let token = valor.split_whitespace().next()?;
+    let rfc: String = token
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '&' | 'Ñ' | 'ñ'))
+        .collect::<String>()
+        .to_uppercase();
+    let longitud = rfc.chars().count();
+    (10..=13).contains(&longitud).then_some(rfc)
+}
+
+fn parsear_fecha_deposito(valor: &str) -> Option<NaiveDate> {
+    let token = valor
+        .split_whitespace()
+        .next()?
+        .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/' && c != '-');
+    ["%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%y"]
+        .into_iter()
+        .find_map(|formato| NaiveDate::parse_from_str(token, formato).ok())
 }
 
 /// Devuelve el texto que sigue a la primera etiqueta encontrada, comparando
@@ -2049,6 +2209,7 @@ RFC Beneficiario LOPM900101ABC
 Banco Destino AZTECA
 Importe a Transferir $1,234.56
 IVA $0.00
+Fecha Aplicación 18/11/2026
 Concepto de la Transferencia APOYO CANASTA ALIMENTOS 1RA MARIA LOPEZ
 Clave de Rastreo 8846APR1202611186031515573";
         let (extraidos, coincide) = comparar_deposito(
@@ -2062,6 +2223,47 @@ Clave de Rastreo 8846APR1202611186031515573";
         assert_eq!(extraidos["numero_cuenta"], "012345678901234567");
         assert_eq!(extraidos["monto"], 1234.56);
         assert_eq!(extraidos["nombre"], "MARIA LOPEZ HERNANDEZ");
+        assert_eq!(extraidos["rfc"], "LOPM900101ABC");
+        assert_eq!(extraidos["banco"], "AZTECA");
+        assert_eq!(extraidos["fecha"], "2026-11-18");
+        assert_eq!(
+            extraidos["concepto"],
+            "APOYO CANASTA ALIMENTOS 1RA MARIA LOPEZ"
+        );
+    }
+
+    #[test]
+    fn leer_deposito_pdf_devuelve_los_campos_del_formulario() {
+        let pdf = pdf_con(&[
+            "Reporte de Transferencia a Nacionales SPEI BANCO MERCANTIL DEL NORTE S.A.",
+            "RFC: BMN-930209-927",
+            "Cuenta/ CLABE Ordenante 1257199978",
+            "Nombre del Ordenante DEPENDENCIA ORDENANTE",
+            "RFC o CURP del Ordenante CEE200101A29",
+            "Nombre del Beneficiario MARIA LOPEZ HERNANDEZ",
+            "Cuenta/CLABE/Celular 012345678901234567",
+            "RFC Beneficiario LOPM900101ABC",
+            "Banco Destino BANCO DE PRUEBA",
+            "Importe a Transferir $1,234.56",
+            "Fecha Aplicación 18/11/2026",
+            "Concepto de la Transferencia APOYO DE PRUEBA MARIA LOPEZ",
+            "Fecha Captura 18/11/2026 11:29:13 a. m.",
+        ]);
+        let datos = leer_deposito_pdf(&pdf).expect("datos del depósito");
+        assert_eq!(datos["nombre"], "MARIA LOPEZ HERNANDEZ");
+        assert_eq!(datos["numero_cuenta"], "012345678901234567");
+        assert_eq!(datos["rfc"], "LOPM900101ABC");
+        assert_eq!(datos["banco"], "BANCO DE PRUEBA");
+        assert_eq!(datos["monto"], 1234.56);
+        assert_eq!(datos["fecha"], "2026-11-18");
+        assert_eq!(datos["concepto"], "APOYO DE PRUEBA MARIA LOPEZ");
+    }
+
+    #[test]
+    fn leer_deposito_pdf_rechaza_un_documento_sin_datos() {
+        let pdf = pdf_con(&["Documento sin información de depósito"]);
+        let error = leer_deposito_pdf(&pdf).expect_err("debe rechazar el PDF");
+        assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[test]

@@ -94,6 +94,11 @@ pub fn router(estado: AppState) -> Router {
         .route("/api/v1/darfes", get(darfes::listar).post(darfes::crear))
         .route("/api/v1/darfes/exportar", get(darfes::exportar))
         .route("/api/v1/darfes/reportes", get(darfes::reportes))
+        .route("/api/v1/darfes/deposito/leer", post(darfes::leer_deposito))
+        .route(
+            "/api/v1/darfes/{id}/deposito/leer",
+            post(darfes::leer_deposito_guardado),
+        )
         .route(
             "/api/v1/darfes/{id}",
             get(darfes::detalle)

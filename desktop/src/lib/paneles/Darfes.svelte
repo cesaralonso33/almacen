@@ -32,6 +32,7 @@
 
     const COLUMNAS = [
         { clave: 'numero_darfe', etiqueta: 'No. DARFE' },
+        { clave: 'folio_formato', etiqueta: 'Folio' },
         { clave: 'fecha', etiqueta: 'Fecha' },
         { clave: 'nombre', etiqueta: 'Nombre' },
         { clave: 'expediente', etiqueta: 'Número de expediente' },
@@ -58,6 +59,7 @@
 
     const COLUMNAS_PREDETERMINADAS: Record<ClaveColumna, boolean> = {
         numero_darfe: true,
+        folio_formato: true,
         fecha: true,
         nombre: true,
         expediente: true,
@@ -111,6 +113,8 @@
     let paperlessId = $state('');
     let paperlessCampo = $state('CURP');
     let importandoPaperless = $state(false);
+    let leyendoDeposito = $state(false);
+    let avisoDeposito = $state('');
     let auditoriaAbierta = $state(false);
     let auditoriaCargando = $state(false);
     let auditoriaError = $state('');
@@ -219,6 +223,7 @@
         folioAsignado = '';
         pestanaForm = 'generales';
         avisoConsulta = '';
+        avisoDeposito = '';
         paperlessId = '';
         documentosExistentes = [];
         archivos = vacioArchivos();
@@ -248,6 +253,7 @@
         editandoId = null;
         pestanaForm = 'generales';
         avisoConsulta = '';
+        avisoDeposito = '';
         paperlessId = '';
         documentosExistentes = [];
         archivos = vacioArchivos();
@@ -259,6 +265,7 @@
         editandoId = registro.id;
         pestanaForm = 'generales';
         avisoConsulta = '';
+        avisoDeposito = '';
         paperlessId = '';
         folioFormulario = registro.folio_formato ? String(registro.folio_formato) : '';
         folioAsignado = folioFormulario;
@@ -470,6 +477,136 @@
             lector.onerror = () => reject(lector.error);
             lector.readAsDataURL(archivo);
         });
+    }
+
+    function textoDeposito(valor: unknown): string {
+        return typeof valor === 'string' ? valor.trim() : '';
+    }
+
+    function aplicarDatosDeposito(datos: any) {
+        const cargados: string[] = [];
+        const ausentes: string[] = [];
+
+        const nombre = textoDeposito(datos?.nombre);
+        if (nombre) {
+            form.nombre = nombre.slice(0, 200);
+            cargados.push('Nombre del beneficiario');
+        } else {
+            ausentes.push('Nombre del beneficiario');
+        }
+
+        const cuenta = textoDeposito(datos?.numero_cuenta);
+        if (cuenta) {
+            form.numero_cuenta = cuenta.slice(0, 50);
+            cargados.push('Cuenta/CLABE/Celular');
+        } else {
+            ausentes.push('Cuenta/CLABE/Celular');
+        }
+
+        const rfc = textoDeposito(datos?.rfc);
+        if (rfc) {
+            form.rfc = rfc.toUpperCase().slice(0, 13);
+            cargados.push('RFC del beneficiario');
+        } else {
+            ausentes.push('RFC del beneficiario');
+        }
+
+        const banco = textoDeposito(datos?.banco);
+        if (banco) {
+            form.banco = banco.slice(0, 120);
+            cargados.push('Banco destino');
+        } else {
+            ausentes.push('Banco destino');
+        }
+
+        if (
+            datos?.monto !== null &&
+            datos?.monto !== undefined &&
+            Number.isFinite(Number(datos.monto))
+        ) {
+            form.monto = String(datos.monto);
+            cargados.push('Importe a transferir');
+        } else {
+            ausentes.push('Importe a transferir');
+        }
+
+        const fecha = textoDeposito(datos?.fecha).slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+            form.fecha = fecha;
+            cargados.push('Fecha de aplicación');
+        } else {
+            ausentes.push('Fecha de aplicación');
+        }
+
+        const concepto = textoDeposito(datos?.concepto);
+        let notaCanasta = '';
+        if (concepto && form.tipo === 'CANASTA') {
+            notaCanasta =
+                ' El concepto no se copió porque el tipo CANASTA genera la descripción automáticamente.';
+        } else if (concepto) {
+            form.descripcion = concepto.slice(0, 500);
+            cargados.push('Concepto de la transferencia');
+        } else {
+            ausentes.push('Concepto de la transferencia');
+        }
+
+        if (cargados.length === 0) {
+            avisoDeposito = 'El PDF no contiene datos reconocibles del depósito.';
+            app.avisar(avisoDeposito, 'error');
+            return;
+        }
+
+        avisoDeposito = `Datos cargados: ${cargados.join(', ')}.${
+            ausentes.length > 0 ? ` Sin dato en el PDF: ${ausentes.join(', ')}.` : ''
+        }${notaCanasta}`;
+        app.avisar('Datos del depósito cargados en el formulario');
+    }
+
+    async function leerDepositoArchivo(evento: Event) {
+        const entrada = evento.currentTarget as HTMLInputElement;
+        const archivo = entrada.files?.[0];
+        if (!archivo) return;
+        if (!app.esAdministrador()) {
+            app.avisar('Solo el administrador puede leer el PDF del depósito', 'error');
+            entrada.value = '';
+            return;
+        }
+        leyendoDeposito = true;
+        errorFormulario = '';
+        avisoDeposito = '';
+        archivos = { ...archivos, DEPOSITO: archivo };
+        try {
+            const datos = await api<any>('POST', '/api/v1/darfes/deposito/leer', {
+                contenido_base64: await leerBase64(archivo)
+            });
+            aplicarDatosDeposito(datos);
+        } catch (fallo) {
+            archivos = { ...archivos, DEPOSITO: null };
+            entrada.value = '';
+            errorFormulario = `No se pudo leer el PDF del depósito: ${String(fallo)}`;
+            app.avisar('No se pudo leer el PDF del depósito', 'error');
+        } finally {
+            leyendoDeposito = false;
+        }
+    }
+
+    async function leerDepositoGuardado() {
+        if (!editandoId || !app.esAdministrador()) return;
+        leyendoDeposito = true;
+        errorFormulario = '';
+        avisoDeposito = '';
+        try {
+            const datos = await api<any>(
+                'POST',
+                `/api/v1/darfes/${editandoId}/deposito/leer`
+            );
+            aplicarDatosDeposito(datos);
+        } catch (fallo) {
+            errorFormulario = `No se pudo leer el documento de depósito: ${String(fallo)}`;
+            app.avisar('No se pudo leer el documento de depósito', 'error');
+        } finally {
+            leyendoDeposito = false;
+        }
     }
 
     async function persistir(): Promise<{ ids: string[]; depositoCoincide: boolean | null }> {
@@ -1109,10 +1246,11 @@
             {/if}
 
             <div class="max-h-[62vh] overflow-auto">
-                <table class="tabla min-w-[1100px]">
+                <table class="tabla min-w-[1180px]">
                     <thead>
                         <tr>
                             {#if columnas.numero_darfe}<th>No. DARFE</th>{/if}
+                            {#if columnas.folio_formato}<th>Folio</th>{/if}
                             {#if columnas.fecha}<th>Fecha</th>{/if}
                             {#if columnas.nombre}<th>Nombre</th>{/if}
                             {#if columnas.expediente}<th>Número de expediente</th>{/if}
@@ -1143,6 +1281,11 @@
                                         <span class="block text-slate-500">
                                             RFC: {registro.rfc || '—'}
                                         </span>
+                                    </td>
+                                {/if}
+                                {#if columnas.folio_formato}
+                                    <td class="whitespace-nowrap font-mono text-xs">
+                                        {registro.folio_formato ?? '—'}
                                     </td>
                                 {/if}
                                 {#if columnas.fecha}
@@ -1407,6 +1550,41 @@
                 guardar();
             }}
         >
+            {#if app.esAdministrador()}
+                <section class="rounded-lg border border-slate-200 bg-slate-50/60 p-4">
+                    <h3 class="mb-2 text-sm font-semibold text-slate-700">Leer PDF del depósito</h3>
+                    <p class="mb-3 text-xs text-slate-500">
+                        Seleccione el comprobante de depósito para llenar el formulario con sus datos.
+                        El PDF quedará adjunto como documento de depósito al guardar.
+                    </p>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <label class="btn-secundario cursor-pointer">
+                            <span>{leyendoDeposito ? 'Leyendo…' : 'Seleccionar PDF del depósito'}</span>
+                            <input
+                                class="sr-only"
+                                type="file"
+                                accept="application/pdf"
+                                onchange={leerDepositoArchivo}
+                                disabled={leyendoDeposito}
+                            />
+                        </label>
+                        {#if editandoId && documentosExistentes.includes('DEPOSITO')}
+                            <button
+                                class="btn-secundario"
+                                type="button"
+                                onclick={leerDepositoGuardado}
+                                disabled={leyendoDeposito}
+                            >
+                                {leyendoDeposito ? 'Leyendo…' : 'Leer depósito guardado'}
+                            </button>
+                        {/if}
+                    </div>
+                    {#if avisoDeposito}
+                        <p class="mt-2 text-xs text-slate-600" role="status">{avisoDeposito}</p>
+                    {/if}
+                </section>
+            {/if}
+
             <div
                 class="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1"
                 role="tablist"

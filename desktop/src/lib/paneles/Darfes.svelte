@@ -1551,344 +1551,546 @@
             }}
         >
             {#if app.esAdministrador()}
-                <section class="rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-                    <h3 class="mb-2 text-sm font-semibold text-slate-700">Leer PDF del depósito</h3>
-                    <p class="mb-3 text-xs text-slate-500">
-                        Seleccione el comprobante de depósito para llenar el formulario con sus datos.
-                        El PDF quedará adjunto como documento de depósito al guardar.
-                    </p>
-                    <div class="flex flex-wrap items-center gap-2">
-                        <label class="btn-secundario cursor-pointer">
-                            <span>{leyendoDeposito ? 'Leyendo…' : 'Seleccionar PDF del depósito'}</span>
-                            <input
-                                class="sr-only"
-                                type="file"
-                                accept="application/pdf"
-                                onchange={leerDepositoArchivo}
-                                disabled={leyendoDeposito}
-                            />
-                        </label>
-                        {#if editandoId && documentosExistentes.includes('DEPOSITO')}
-                            <button
-                                class="btn-secundario"
-                                type="button"
-                                onclick={leerDepositoGuardado}
-                                disabled={leyendoDeposito}
+                <section class="rounded-xl border border-institucional-100 bg-gradient-to-br from-institucional-50 via-white to-white p-4 sm:p-5">
+                    <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div class="flex items-start gap-3">
+                            <span
+                                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-institucional-500 text-white shadow-sm"
+                                aria-hidden="true"
                             >
-                                {leyendoDeposito ? 'Leyendo…' : 'Leer depósito guardado'}
-                            </button>
-                        {/if}
+                                <svg
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="1.8"
+                                    class="h-5 w-5"
+                                >
+                                    <path
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                        d="M14 3v4a1 1 0 0 0 1 1h4M5 3h9l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 11h6m-6 3h4"
+                                    />
+                                </svg>
+                            </span>
+                            <div class="min-w-0">
+                                <h3 class="text-sm font-semibold text-institucional-700">
+                                    Leer PDF del depósito
+                                </h3>
+                                <p class="mt-0.5 text-xs leading-relaxed text-slate-600">
+                                    Seleccione el comprobante para completar los datos del formulario.
+                                    El PDF quedará adjunto como documento de depósito al guardar.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                            <label
+                                class="btn-secundario w-full cursor-pointer focus-within:ring-2 focus-within:ring-institucional-500 focus-within:ring-offset-2 sm:w-auto"
+                                class:opacity-60={leyendoDeposito}
+                            >
+                                <span>{leyendoDeposito ? 'Leyendo…' : 'Seleccionar PDF del depósito'}</span>
+                                <input
+                                    class="sr-only"
+                                    type="file"
+                                    accept="application/pdf"
+                                    onchange={leerDepositoArchivo}
+                                    disabled={leyendoDeposito}
+                                />
+                            </label>
+                            {#if editandoId && documentosExistentes.includes('DEPOSITO')}
+                                <button
+                                    class="btn-secundario w-full sm:w-auto"
+                                    type="button"
+                                    onclick={leerDepositoGuardado}
+                                    disabled={leyendoDeposito}
+                                >
+                                    {leyendoDeposito ? 'Leyendo…' : 'Leer depósito guardado'}
+                                </button>
+                            {/if}
+                        </div>
                     </div>
                     {#if avisoDeposito}
-                        <p class="mt-2 text-xs text-slate-600" role="status">{avisoDeposito}</p>
+                        <p
+                            class="mt-3 rounded-lg border border-institucional-100 bg-white/80 px-3 py-2 text-xs leading-relaxed text-slate-600"
+                            role="status"
+                        >
+                            {avisoDeposito}
+                        </p>
                     {/if}
                 </section>
             {/if}
 
             <div
-                class="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1"
-                role="tablist"
-                aria-label="Secciones del formulario DARFE"
+                class="sticky top-0 z-10 -mx-4 border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur sm:-mx-5 sm:px-5"
             >
-                {#each PESTANAS_FORM as pestana}
-                    <button
-                        class="rounded-lg px-3 py-2 text-sm font-medium transition {pestanaForm ===
-                        pestana.clave
-                            ? 'bg-white text-institucional-700 shadow-sm'
-                            : 'text-slate-600 hover:bg-white/60'}"
-                        type="button"
-                        role="tab"
-                        aria-selected={pestanaForm === pestana.clave}
-                        onclick={() => (pestanaForm = pestana.clave)}
-                    >
-                        {pestana.etiqueta}
-                    </button>
-                {/each}
+                <div
+                    class="flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1"
+                    role="tablist"
+                    aria-label="Secciones del formulario DARFE"
+                >
+                    {#each PESTANAS_FORM as pestana}
+                        <button
+                            id={`tab-${pestana.clave}`}
+                            class="shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition {pestanaForm ===
+                            pestana.clave
+                                ? 'bg-white text-institucional-700 shadow-sm'
+                                : 'text-slate-600 hover:bg-white/60'}"
+                            type="button"
+                            role="tab"
+                            aria-selected={pestanaForm === pestana.clave}
+                            aria-controls="darfe-form-panel"
+                            onclick={() => (pestanaForm = pestana.clave)}
+                        >
+                            {pestana.etiqueta}
+                        </button>
+                    {/each}
+                </div>
             </div>
 
+            <div
+                id="darfe-form-panel"
+                role="tabpanel"
+                aria-labelledby={`tab-${pestanaForm}`}
+                class="space-y-4"
+            >
             {#if pestanaForm === 'generales'}
-                <section class="rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-                <h3 class="mb-3 text-sm font-semibold text-slate-700">Identificación del DARFE</h3>
-                <div class="grid gap-3 sm:grid-cols-2">
-                    <label class="block text-sm">
-                        <span class="mb-1 block font-medium text-slate-600">No. de DARFE</span>
-                        <input class="campo font-mono" maxlength="100" bind:value={form.numero_darfe} required />
-                    </label>
-                    <label class="block text-sm">
-                        <span class="mb-1 block font-medium text-slate-600">Fecha</span>
-                        <input class="campo" type="date" bind:value={form.fecha} required />
-                    </label>
-                    <label class="block text-sm sm:col-span-2">
-                        <span class="mb-1 block font-medium text-slate-600">Nombre</span>
-                        <input class="campo" maxlength="200" bind:value={form.nombre} required />
-                    </label>
-                    <label class="block text-sm sm:col-span-2">
-                        <span class="mb-1 block font-medium text-slate-600">Descripción</span>
-                        <textarea
-                            class="campo h-20"
-                            maxlength="500"
-                            bind:value={form.descripcion}
-                            disabled={form.tipo === 'CANASTA'}
-                            placeholder={form.tipo === 'CANASTA'
-                                ? 'Se generará automáticamente para cada canasta'
-                                : 'Descripción del DARFE'}
-                        ></textarea>
-                    </label>
-                    <label class="block text-sm">
-                        <span class="mb-1 block font-medium text-slate-600">Tipo</span>
-                        <select class="campo" bind:value={form.tipo} disabled={Boolean(editandoId)}>
-                            {#each TIPOS as tipo}
-                                <option value={tipo}>{tipo}</option>
-                            {/each}
-                        </select>
-                        {#if form.tipo === 'CANASTA' && !editandoId}
-                            <span class="mt-1 block text-xs text-slate-500">
-                                Se crearán 3 registros mensuales automáticamente.
-                            </span>
-                        {/if}
-                    </label>
-                    <label class="block text-sm">
-                        <span class="mb-1 block font-medium text-slate-600">Estatus</span>
-                        <select class="campo" bind:value={form.estatus}>
-                            {#each ESTATUS as estatus}
-                                <option value={estatus}>{estatus}</option>
-                            {/each}
-                        </select>
-                    </label>
-                </div>
-            </section>
-
-            {#if editandoId && app.permiso('darfes:folio')}
-                <section class="rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-                    <h3 class="mb-3 text-sm font-semibold text-slate-700">Folio del recibo</h3>
-                    <div class="flex flex-wrap items-end gap-2">
+                <section class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                    <div class="mb-4">
+                        <h3 class="text-sm font-semibold text-slate-800">Identificación del DARFE</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Datos principales del documento y su clasificación.
+                        </p>
+                    </div>
+                    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                         <label class="block text-sm">
-                            <span class="mb-1 block font-medium text-slate-600">Folio</span>
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">No. de DARFE</span>
                             <input
-                                class="campo w-40"
-                                type="number"
-                                min="1"
-                                step="1"
-                                bind:value={folioFormulario}
+                                class="campo font-mono"
+                                maxlength="100"
+                                bind:value={form.numero_darfe}
+                                required
                             />
                         </label>
-                        <button
-                            class="btn-secundario"
-                            type="button"
-                            onclick={guardarFolio}
-                            disabled={guardandoFolio || quitandoFolio || guardando}
-                        >
-                            {guardandoFolio ? 'Guardando…' : 'Guardar folio'}
-                        </button>
-                        {#if folioAsignado && app.esAdministrador()}
-                            <button
-                                class="btn-peligro"
-                                type="button"
-                                onclick={quitarFolio}
-                                disabled={guardandoFolio || quitandoFolio || guardando}
-                            >
-                                {quitandoFolio ? 'Quitando…' : 'Quitar folio'}
-                            </button>
-                        {/if}
-                        <span class="text-xs text-slate-500">
-                            Solo el administrador puede cambiar o quitar el folio asignado. Al quitarlo,
-                            la próxima descarga asigna uno nuevo.
-                        </span>
+                        <label class="block text-sm">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Fecha</span>
+                            <input class="campo" type="date" bind:value={form.fecha} required />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Tipo</span>
+                            <select class="campo" bind:value={form.tipo} disabled={Boolean(editandoId)}>
+                                {#each TIPOS as tipo}
+                                    <option value={tipo}>{tipo}</option>
+                                {/each}
+                            </select>
+                            {#if form.tipo === 'CANASTA' && !editandoId}
+                                <span class="mt-1.5 block text-xs text-slate-500">
+                                    Se crearán 3 registros mensuales automáticamente.
+                                </span>
+                            {/if}
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Estatus</span>
+                            <select class="campo" bind:value={form.estatus}>
+                                {#each ESTATUS as estatus}
+                                    <option value={estatus}>{estatus}</option>
+                                {/each}
+                            </select>
+                        </label>
+                        <label class="block text-sm md:col-span-2 xl:col-span-4">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Nombre</span>
+                            <input class="campo" maxlength="200" bind:value={form.nombre} required />
+                        </label>
+                        <label class="block text-sm md:col-span-2 xl:col-span-4">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Descripción</span>
+                            <textarea
+                                class="campo min-h-[88px] resize-y"
+                                maxlength="500"
+                                bind:value={form.descripcion}
+                                disabled={form.tipo === 'CANASTA'}
+                                placeholder={form.tipo === 'CANASTA'
+                                    ? 'Se generará automáticamente para cada canasta'
+                                    : 'Descripción del DARFE'}
+                            ></textarea>
+                        </label>
                     </div>
                 </section>
-            {/if}
+
+                {#if editandoId && app.permiso('darfes:folio')}
+                    <section class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                        <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+                            <div>
+                                <h3 class="text-sm font-semibold text-slate-800">Folio del recibo</h3>
+                                <p class="mt-0.5 max-w-md text-xs leading-relaxed text-slate-500">
+                                    Solo el administrador puede cambiar o quitar el folio asignado. Al
+                                    quitarlo, la próxima descarga asigna uno nuevo.
+                                </p>
+                            </div>
+                            <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
+                                <label class="block w-full text-sm sm:w-auto">
+                                    <span class="mb-1.5 block text-xs font-semibold text-slate-600">Folio</span>
+                                    <input
+                                        class="campo w-full font-mono sm:w-32"
+                                        type="number"
+                                        min="1"
+                                        step="1"
+                                        bind:value={folioFormulario}
+                                    />
+                                </label>
+                                <button
+                                    class="btn-secundario w-full sm:w-auto"
+                                    type="button"
+                                    onclick={guardarFolio}
+                                    disabled={guardandoFolio || quitandoFolio || guardando}
+                                >
+                                    {guardandoFolio ? 'Guardando…' : 'Guardar folio'}
+                                </button>
+                                {#if folioAsignado && app.esAdministrador()}
+                                    <button
+                                        class="btn-peligro w-full sm:w-auto"
+                                        type="button"
+                                        onclick={quitarFolio}
+                                        disabled={guardandoFolio || quitandoFolio || guardando}
+                                    >
+                                        {quitandoFolio ? 'Quitando…' : 'Quitar folio'}
+                                    </button>
+                                {/if}
+                            </div>
+                        </div>
+                    </section>
+                {/if}
             {/if}
 
             {#if pestanaForm === 'pago'}
-            <section class="rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-                <h3 class="mb-3 text-sm font-semibold text-slate-700">Datos de pago</h3>
-                <div class="grid gap-3 sm:grid-cols-2">
-                    <label class="block text-sm">
-                        <span class="mb-1 block font-medium text-slate-600">Monto</span>
-                        <input class="campo" type="number" min="0" step="0.01" bind:value={form.monto} required />
-                    </label>
-                    <label class="block text-sm">
-                        <span class="mb-1 block font-medium text-slate-600">Número de cuenta</span>
-                        <input class="campo" maxlength="50" bind:value={form.numero_cuenta} />
-                    </label>
-                    <label class="block text-sm">
-                        <span class="mb-1 block font-medium text-slate-600">Banco</span>
-                        <input class="campo" bind:value={form.banco} />
-                    </label>
-                </div>
-            </section>
+                <section class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                    <div class="mb-4">
+                        <h3 class="text-sm font-semibold text-slate-800">Datos de pago</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Importe, cuenta y banco destino para la transferencia.
+                        </p>
+                    </div>
+                    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        <label class="block text-sm">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Monto</span>
+                            <div class="relative">
+                                <span
+                                    class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-500"
+                                    aria-hidden="true"
+                                >
+                                    $
+                                </span>
+                                <input
+                                    class="campo pl-7 font-mono"
+                                    type="number"
+                                    inputmode="decimal"
+                                    min="0"
+                                    step="0.01"
+                                    bind:value={form.monto}
+                                    required
+                                />
+                            </div>
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Número de cuenta</span>
+                            <input
+                                class="campo font-mono"
+                                maxlength="50"
+                                bind:value={form.numero_cuenta}
+                            />
+                        </label>
+                        <label class="block text-sm sm:col-span-2 lg:col-span-1">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Banco</span>
+                            <input class="campo" bind:value={form.banco} placeholder="Banco destino" />
+                        </label>
+                    </div>
+                </section>
             {/if}
 
             {#if pestanaForm === 'contacto'}
-            <section class="rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-                <h3 class="mb-3 text-sm font-semibold text-slate-700">Datos personales y contacto</h3>
-                <div class="grid gap-3 sm:grid-cols-2">
-                    <label class="block text-sm sm:col-span-2">
-                        <span class="mb-1 block font-medium text-slate-600">Número de expediente</span>
-                        <input
-                            class="campo"
-                            maxlength="200"
-                            bind:value={form.expediente}
-                            onblur={() => (form.expediente = normalizarExpediente(form.expediente))}
-                        />
-                        <div class="mt-1 flex flex-wrap items-center gap-2">
-                            <button
-                                class="btn-secundario px-2 py-1 text-xs"
-                                type="button"
-                                onclick={consultarExpediente}
-                                disabled={consultandoExpediente}
-                            >
-                                {consultandoExpediente ? 'Consultando…' : 'Consultar expediente'}
-                            </button>
-                            {#if avisoConsulta}
-                                <span class="text-xs text-slate-500">{avisoConsulta}</span>
-                            {/if}
-                        </div>
-                    </label>
-                    <label class="block text-sm sm:col-span-2">
-                        <span class="mb-1 block font-medium text-slate-600">Número de registro</span>
-                        <input class="campo" maxlength="100" bind:value={form.registro} />
-                    </label>
-                    <label class="block text-sm sm:col-span-2">
-                        <span class="mb-1 block font-medium text-slate-600">CURP</span>
-                        <input class="campo font-mono uppercase" maxlength="18" bind:value={form.curp} />
-                    </label>
-                    <label class="block text-sm sm:col-span-2">
-                        <span class="mb-1 block font-medium text-slate-600">RFC</span>
-                        <input class="campo font-mono uppercase" maxlength="13" bind:value={form.rfc} />
-                    </label>
-                    <label class="block text-sm">
-                        <span class="mb-1 block font-medium text-slate-600">Teléfono</span>
-                        <input
-                            class="campo"
-                            type="tel"
-                            maxlength="30"
-                            bind:value={form.telefono}
-                            placeholder="55 5555 5555"
-                        />
-                    </label>
-                    <label class="block text-sm">
-                        <span class="mb-1 block font-medium text-slate-600">Correo</span>
-                        <input
-                            class="campo"
-                            type="email"
-                            maxlength="200"
-                            bind:value={form.correo}
-                            placeholder="persona@ejemplo.mx"
-                        />
-                    </label>
-                </div>
-            </section>
+                <section class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                    <div class="mb-4">
+                        <h3 class="text-sm font-semibold text-slate-800">Datos personales y contacto</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Datos de contacto y del expediente relacionado con el DARFE.
+                        </p>
+                    </div>
+                    <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                        <label class="block text-sm md:col-span-2">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                Número de expediente
+                            </span>
+                            <input
+                                class="campo"
+                                maxlength="200"
+                                bind:value={form.expediente}
+                                onblur={() => (form.expediente = normalizarExpediente(form.expediente))}
+                            />
+                            <div class="mt-2 flex flex-wrap items-center gap-2">
+                                <button
+                                    class="btn-secundario px-2.5 py-1.5 text-xs"
+                                    type="button"
+                                    onclick={consultarExpediente}
+                                    disabled={consultandoExpediente}
+                                >
+                                    {consultandoExpediente ? 'Consultando…' : 'Consultar expediente'}
+                                </button>
+                                {#if avisoConsulta}
+                                    <span class="text-xs text-slate-500">{avisoConsulta}</span>
+                                {/if}
+                            </div>
+                        </label>
+                        <label class="block text-sm md:col-span-2">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                Número de registro
+                            </span>
+                            <input class="campo" maxlength="100" bind:value={form.registro} />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">CURP</span>
+                            <input class="campo font-mono uppercase" maxlength="18" bind:value={form.curp} />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">RFC</span>
+                            <input class="campo font-mono uppercase" maxlength="13" bind:value={form.rfc} />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Teléfono</span>
+                            <input
+                                class="campo"
+                                type="tel"
+                                maxlength="30"
+                                bind:value={form.telefono}
+                                placeholder="55 5555 5555"
+                            />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Correo</span>
+                            <input
+                                class="campo"
+                                type="email"
+                                maxlength="200"
+                                bind:value={form.correo}
+                                placeholder="persona@ejemplo.mx"
+                            />
+                        </label>
+                    </div>
+                </section>
             {/if}
 
             {#if pestanaForm === 'documentos'}
-            <section class="space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-                <div class="flex items-center justify-between">
-                    <h3 class="text-sm font-semibold text-slate-700">Documentos</h3>
-                    {#if editandoId}
-                        <span class="text-xs text-slate-500">Los archivos nuevos reemplazan al existente.</span>
-                    {/if}
-                </div>
-
-                {#if editandoId}
-                    <div class="rounded-lg border border-slate-200 bg-white p-3">
-                        <p class="text-sm font-medium text-slate-700">Importar desde Paperless-ngx</p>
-                        <div class="mt-2 flex flex-wrap items-end gap-2">
-                            <label class="block text-sm">
-                                <span class="mb-1 block text-xs text-slate-500">ID del documento</span>
-                                <input
-                                    class="campo w-40"
-                                    inputmode="numeric"
-                                    bind:value={paperlessId}
-                                    placeholder="123"
-                                />
-                            </label>
-                            <label class="block text-sm">
-                                <span class="mb-1 block text-xs text-slate-500">Campo destino</span>
-                                <select class="campo w-48" bind:value={paperlessCampo}>
-                                    {#each CAMPOS_DOCUMENTO as campo}
-                                        <option value={campo.clave}>{campo.etiqueta}</option>
-                                    {/each}
-                                </select>
-                            </label>
-                            <button
-                                class="btn-secundario"
-                                type="button"
-                                onclick={importarPaperless}
-                                disabled={importandoPaperless}
-                            >
-                                {importandoPaperless ? 'Importando…' : 'Importar'}
-                            </button>
+                <section class="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                    <div class="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+                        <div>
+                            <h3 class="text-sm font-semibold text-slate-800">Documentos</h3>
+                            <p class="mt-0.5 text-xs text-slate-500">
+                                Adjunta archivos PDF o imágenes para cada tipo de documento.
+                            </p>
                         </div>
+                        {#if editandoId}
+                            <span class="text-xs text-slate-500">
+                                Los archivos nuevos reemplazan al existente.
+                            </span>
+                        {/if}
                     </div>
-                {:else}
-                    <p class="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
-                        Guarde el DARFE para importar documentos desde Paperless-ngx.
-                    </p>
-                {/if}
-                <div class="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                    {#each CAMPOS_DOCUMENTO as campo}
-                        <div
-                            class="rounded-lg border border-dashed border-slate-300 bg-white p-3 text-sm"
-                            role="group"
-                            ondragover={(evento) => evento.preventDefault()}
-                            ondrop={(evento) => soltarArchivo(evento, campo.clave)}
-                        >
-                            <p class="font-medium text-slate-700">{campo.etiqueta}</p>
-                            <p class="text-xs text-slate-500">Arrastra el archivo aquí o selecciónalo.</p>
-                            {#if documentosExistentes.includes(campo.clave)}
-                                <button
-                                    class="mt-1 text-xs underline text-institucional-600"
-                                    type="button"
-                                    onclick={() => verDocumento({ id: editandoId }, campo.clave)}
-                                >
-                                    Ver actual
-                                </button>
-                            {/if}
-                            <input
-                                class="campo mt-2 text-xs"
-                                type="file"
-                                accept="application/pdf,image/*"
-                                onchange={(evento) => seleccionarArchivo(evento, campo.clave)}
-                            />
-                            {#if archivos[campo.clave]}
-                                <p class="mt-1 truncate text-xs text-emerald-700">
-                                    {archivos[campo.clave]?.name}
-                                </p>
-                            {/if}
-                        </div>
-                    {/each}
-                </div>
-            </section>
 
+                    {#if editandoId}
+                        <div class="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+                            <p class="text-sm font-semibold text-slate-700">
+                                Importar desde Paperless-ngx
+                            </p>
+                            <div
+                                class="mt-3 grid gap-3 sm:grid-cols-[minmax(0,160px)_minmax(0,220px)_auto] sm:items-end"
+                            >
+                                <label class="block text-sm">
+                                    <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                        ID del documento
+                                    </span>
+                                    <input
+                                        class="campo"
+                                        inputmode="numeric"
+                                        bind:value={paperlessId}
+                                        placeholder="123"
+                                    />
+                                </label>
+                                <label class="block text-sm">
+                                    <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                        Campo destino
+                                    </span>
+                                    <select class="campo" bind:value={paperlessCampo}>
+                                        {#each CAMPOS_DOCUMENTO as campo}
+                                            <option value={campo.clave}>{campo.etiqueta}</option>
+                                        {/each}
+                                    </select>
+                                </label>
+                                <button
+                                    class="btn-secundario w-full sm:w-auto"
+                                    type="button"
+                                    onclick={importarPaperless}
+                                    disabled={importandoPaperless}
+                                >
+                                    {importandoPaperless ? 'Importando…' : 'Importar'}
+                                </button>
+                            </div>
+                        </div>
+                    {:else}
+                        <p class="rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-2.5 text-xs text-slate-500">
+                            Guarde el DARFE para importar documentos desde Paperless-ngx.
+                        </p>
+                    {/if}
+
+                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {#each CAMPOS_DOCUMENTO as campo}
+                            <div
+                                class="flex flex-col rounded-xl border border-dashed border-slate-300 bg-white p-3.5 text-sm transition hover:border-institucional-500/60 hover:bg-institucional-50/30"
+                                role="group"
+                                aria-label={campo.etiqueta}
+                                ondragover={(evento) => evento.preventDefault()}
+                                ondrop={(evento) => soltarArchivo(evento, campo.clave)}
+                            >
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <p class="truncate font-semibold text-slate-700">
+                                            {campo.etiqueta}
+                                        </p>
+                                        <p class="mt-0.5 text-xs text-slate-500">
+                                            Arrastra o selecciona PDF/imagen
+                                        </p>
+                                    </div>
+                                    {#if documentosExistentes.includes(campo.clave)}
+                                        <span class="insignia shrink-0 bg-emerald-50 text-emerald-700">
+                                            Guardado
+                                        </span>
+                                    {/if}
+                                </div>
+                                <div class="mt-3 flex flex-1 flex-col gap-2">
+                                    <label
+                                        class="btn-secundario w-full cursor-pointer justify-center text-xs focus-within:ring-2 focus-within:ring-institucional-500 focus-within:ring-offset-2"
+                                    >
+                                        {archivos[campo.clave]
+                                            ? 'Cambiar archivo'
+                                            : 'Seleccionar archivo'}
+                                        <input
+                                            class="sr-only"
+                                            type="file"
+                                            accept="application/pdf,image/*"
+                                            onchange={(evento) =>
+                                                seleccionarArchivo(evento, campo.clave)}
+                                        />
+                                    </label>
+                                    {#if archivos[campo.clave]}
+                                        <p
+                                            class="truncate text-xs font-medium text-emerald-700"
+                                            title={archivos[campo.clave]?.name}
+                                        >
+                                            {archivos[campo.clave]?.name}
+                                        </p>
+                                    {:else if documentosExistentes.includes(campo.clave)}
+                                        <p class="text-xs text-slate-500">Archivo actual guardado</p>
+                                    {/if}
+                                    {#if documentosExistentes.includes(campo.clave)}
+                                        <button
+                                            class="text-left text-xs font-medium text-institucional-600 underline underline-offset-2 hover:text-institucional-700"
+                                            type="button"
+                                            onclick={() => verDocumento({ id: editandoId }, campo.clave)}
+                                        >
+                                            Ver actual
+                                        </button>
+                                    {/if}
+                                </div>
+                            </div>
+                        {/each}
+                    </div>
+                </section>
             {/if}
 
             {#if pestanaForm === 'campos'}
-            <section class="space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-4">
-                <div class="flex items-center justify-between">
-                    <h3 class="text-sm font-semibold text-slate-700">Campos adicionales</h3>
-                    <button class="btn-secundario" type="button" onclick={agregarCampo}>Agregar campo</button>
-                </div>
-                {#each form.campos_extra as campo, indice}
-                    <div class="flex gap-2">
-                        <input class="campo" placeholder="Nombre del campo" bind:value={campo.nombre} />
-                        <input class="campo" placeholder="Valor" bind:value={campo.valor} />
-                        <button class="btn-secundario" type="button" onclick={() => quitarCampo(indice)}>
-                            Quitar
+                <section class="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <h3 class="text-sm font-semibold text-slate-800">Campos adicionales</h3>
+                            <p class="mt-0.5 text-xs text-slate-500">
+                                Agrega pares de nombre y valor para información extra del DARFE.
+                            </p>
+                        </div>
+                        <button
+                            class="btn-secundario w-full sm:w-auto"
+                            type="button"
+                            onclick={agregarCampo}
+                        >
+                            Agregar campo
                         </button>
                     </div>
-                {/each}
-            </section>
+                    {#if form.campos_extra.length === 0}
+                        <div
+                            class="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-6 text-center text-sm text-slate-500"
+                        >
+                            Aún no hay campos adicionales. Usa “Agregar campo” para registrar
+                            información extra.
+                        </div>
+                    {:else}
+                        <div class="space-y-3">
+                            {#each form.campos_extra as campo, indice}
+                                <div
+                                    class="grid gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+                                >
+                                    <label class="block text-sm">
+                                        <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                            Nombre del campo
+                                        </span>
+                                        <input
+                                            class="campo"
+                                            placeholder="Ej. Referencia"
+                                            bind:value={campo.nombre}
+                                        />
+                                    </label>
+                                    <label class="block text-sm">
+                                        <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                            Valor
+                                        </span>
+                                        <input class="campo" placeholder="Valor" bind:value={campo.valor} />
+                                    </label>
+                                    <button
+                                        class="btn-secundario w-full sm:w-auto"
+                                        type="button"
+                                        onclick={() => quitarCampo(indice)}
+                                    >
+                                        Quitar
+                                    </button>
+                                </div>
+                            {/each}
+                        </div>
+                    {/if}
+                </section>
             {/if}
+            </div>
 
             {#if errorFormulario}
-                <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{errorFormulario}</p>
+                <div
+                    class="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-700"
+                    role="alert"
+                >
+                    <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        class="mt-0.5 h-4 w-4 shrink-0"
+                        aria-hidden="true"
+                    >
+                        <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"
+                        />
+                    </svg>
+                    <p class="min-w-0 break-words">{errorFormulario}</p>
+                </div>
             {/if}
 
-            <div class="flex flex-wrap justify-end gap-2">
+            <div
+                class="sticky bottom-0 z-20 -mx-4 -mb-4 grid grid-cols-2 gap-2 rounded-b-xl border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-5 sm:-mb-5 sm:flex sm:flex-wrap sm:justify-end sm:px-5"
+            >
                 {#if editandoId && app.permiso('darfes:duplicar')}
                     <button
-                        class="btn-secundario"
+                        class="btn-secundario col-span-2 w-full sm:w-auto"
                         type="button"
                         onclick={duplicar}
                         disabled={guardando}
@@ -1898,7 +2100,7 @@
                     </button>
                 {/if}
                 <button
-                    class="btn-secundario"
+                    class="btn-secundario col-span-2 w-full sm:w-auto"
                     type="button"
                     onclick={generarFormato}
                     disabled={guardando}
@@ -1906,10 +2108,15 @@
                 >
                     Descargar formato DOCX
                 </button>
-                <button class="btn-secundario" type="button" onclick={() => (modal = false)} disabled={guardando}>
+                <button
+                    class="btn-secundario w-full sm:w-auto"
+                    type="button"
+                    onclick={() => (modal = false)}
+                    disabled={guardando}
+                >
                     Cancelar
                 </button>
-                <button class="btn-primario" type="submit" disabled={guardando}>
+                <button class="btn-primario w-full sm:w-auto" type="submit" disabled={guardando}>
                     {guardando ? 'Guardando…' : 'Guardar'}
                 </button>
             </div>

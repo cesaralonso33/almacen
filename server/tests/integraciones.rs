@@ -170,10 +170,26 @@ async fn importa_un_documento_desde_paperless() {
         "PUT",
         "/api/v1/integraciones/PAPERLESS",
         Some(&tok_admin),
-        Some(json!({ "url": url, "token": "token-paperless", "activo": true })),
+        Some(json!({
+            "url": format!("{url}/api/"),
+            "token": "token-paperless",
+            "activo": true
+        })),
     )
     .await;
     assert_eq!(estado, StatusCode::OK, "{configurada}");
+    assert_eq!(configurada["url"], url, "debe quitar el sufijo /api");
+
+    let (estado, probado) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/integraciones/paperless/probar",
+        Some(&tok_admin),
+        None,
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{probado}");
+    assert_eq!(probado["ok"], true);
 
     let (estado, creado) = pedir(
         &t.app,

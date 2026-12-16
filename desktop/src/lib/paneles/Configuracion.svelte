@@ -56,7 +56,9 @@
         }
     }
 
-    async function guardar(clave: 'EXPEDIENTE' | 'PAPERLESS') {
+    async function guardarIntegracion(
+        clave: 'EXPEDIENTE' | 'PAPERLESS'
+    ): Promise<Integracion | null> {
         const esExpediente = clave === 'EXPEDIENTE';
         const url = esExpediente ? urlExpediente : urlPaperless;
         const token = esExpediente ? tokenExpediente : tokenPaperless;
@@ -76,12 +78,18 @@
             aplicar(actualizada);
             if (esExpediente) tokenExpediente = '';
             else tokenPaperless = '';
-            app.avisar('Configuración guardada');
+            return actualizada;
         } catch (error) {
             app.avisar(String(error), 'error');
+            return null;
         } finally {
             guardando = null;
         }
+    }
+
+    async function guardar(clave: 'EXPEDIENTE' | 'PAPERLESS') {
+        const actualizada = await guardarIntegracion(clave);
+        if (actualizada) app.avisar('Configuración guardada');
     }
 
     async function probarExpediente() {
@@ -109,6 +117,12 @@
     async function probarPaperless() {
         probandoPaperless = true;
         try {
+            const guardada = await guardarIntegracion('PAPERLESS');
+            if (!guardada) return;
+            if (!guardada.activo) {
+                app.avisar('Active la integración Paperless-ngx antes de probar', 'error');
+                return;
+            }
             await api('POST', '/api/v1/integraciones/paperless/probar', {});
             app.avisar('Conexión con Paperless-ngx correcta');
         } catch (error) {
@@ -225,6 +239,7 @@
                 <p class="mt-1 text-sm text-slate-500">
                     Permite importar un documento por su ID desde Paperless hacia un campo de
                     documentos del DARFE. Use la URL base del servidor, sin <code>/api</code>.
+                    Al probar la conexión se guardan primero los datos capturados.
                 </p>
             </div>
 
@@ -237,6 +252,9 @@
                         bind:value={urlPaperless}
                         placeholder="https://paperless.institucional.mx"
                     />
+                    <span class="mt-1 block text-xs text-slate-500">
+                        Si pega la URL terminada en <code>/api</code>, se ajustará automáticamente.
+                    </span>
                 </label>
 
                 <label class="block text-sm">
@@ -271,7 +289,7 @@
                     class="btn-secundario px-3 py-1.5 text-xs"
                     type="button"
                     onclick={probarPaperless}
-                    disabled={probandoPaperless || !activoPaperless}
+                    disabled={probandoPaperless || guardando === 'PAPERLESS'}
                 >
                     {probandoPaperless ? 'Probando…' : 'Probar conexión'}
                 </button>

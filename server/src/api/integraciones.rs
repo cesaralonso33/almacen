@@ -21,6 +21,24 @@ use crate::{
 const CLAVE_EXPEDIENTE: &str = "EXPEDIENTE";
 const CLAVE_PAPERLESS: &str = "PAPERLESS";
 
+/// Quita la barra final y el sufijo `/api` que suele copiarse de la
+/// documentación de Paperless-ngx; las rutas se construyen con `/api/...`.
+fn normalizar_url(url: &str) -> String {
+    let mut valor = url.trim().trim_end_matches('/');
+    if valor.len() >= 4 && valor[valor.len() - 4..].eq_ignore_ascii_case("/api") {
+        valor = valor[..valor.len() - 4].trim_end_matches('/');
+    }
+    valor.to_string()
+}
+
+fn detalle_http_paperless(estado: reqwest::StatusCode) -> &'static str {
+    match estado.as_u16() {
+        401 | 403 => "verifique el token de API",
+        404 => "verifique la URL base, sin /api",
+        _ => "revise la configuración y el servidor de Paperless-ngx",
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntegracionInput {
@@ -101,7 +119,7 @@ pub async fn guardar(
         return Err(ApiError::no_encontrado("Integración no encontrada"));
     }
 
-    let url = input.url.trim().trim_end_matches('/').to_string();
+    let url = normalizar_url(&input.url);
     if !url.is_empty() {
         let analizada = url::Url::parse(&url)
             .map_err(|_| ApiError::inprocesable("La URL de la integración no es válida"))?;
@@ -193,7 +211,7 @@ async fn configurar(app: &AppState, clave: &str) -> Result<IntegracionConfig, Ap
     }
 
     Ok(IntegracionConfig {
-        url: url.trim().trim_end_matches('/').to_string(),
+        url: normalizar_url(&url),
         token,
     })
 }
@@ -294,14 +312,19 @@ pub async fn probar_paperless(
         .await
         .map_err(|error| {
             tracing::error!(?error, "falló la conexión con Paperless");
-            ApiError::interno("No se pudo conectar con Paperless-ngx")
+            ApiError::interno(format!(
+                "No se pudo conectar con Paperless-ngx: {error}"
+            ))
         })?;
 
-    if !respuesta.status().is_success() {
-        tracing::warn!(estado = %respuesta.status(), "Paperless rechazó la prueba");
+    let estado = respuesta.status();
+    if !estado.is_success() {
+        let cuerpo = respuesta.text().await.unwrap_or_default();
+        tracing::warn!(%estado, respuesta = %cuerpo, "Paperless rechazó la prueba");
         return Err(ApiError::interno(format!(
-            "Paperless-ngx respondió con HTTP {}",
-            respuesta.status().as_u16()
+            "Paperless-ngx respondió con HTTP {} ({})",
+            estado.as_u16(),
+            detalle_http_paperless(estado)
         )));
     }
 
@@ -364,17 +387,23 @@ pub async fn importar_paperless(
         .await
         .map_err(|error| {
             tracing::error!(?error, "falló la conexión con Paperless");
-            ApiError::interno("No se pudo conectar con Paperless-ngx")
+            ApiError::interno(format!(
+                "No se pudo conectar con Paperless-ngx: {error}"
+            ))
         })?;
 
-    if !respuesta.status().is_success() {
+    let estado = respuesta.status();
+    if !estado.is_success() {
+        let cuerpo = respuesta.text().await.unwrap_or_default();
         tracing::warn!(
-            estado = %respuesta.status(),
+            %estado,
+            respuesta = %cuerpo,
             "Paperless rechazó la descarga del documento"
         );
         return Err(ApiError::interno(format!(
-            "Paperless-ngx respondió con HTTP {}",
-            respuesta.status().as_u16()
+            "Paperless-ngx respondió con HTTP {} ({})",
+            estado.as_u16(),
+            detalle_http_paperless(estado)
         )));
     }
 

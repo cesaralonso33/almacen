@@ -2281,4 +2281,31 @@ Importe a Transferir $1,234.56";
         assert_eq!(coincide, Some(false), "{extraidos}");
         assert_eq!(extraidos["diferencias"][0], "El monto no coincide");
     }
+
+    #[test]
+    fn genera_recibo_docx_valido() {
+        let docx = generar_recibo_docx(
+            557,
+            "DARFE-PRUEBA-1",
+            "EXP-DARFE-1",
+            "María López & Hernández",
+            1234.56,
+            "Apoyo de prueba <2026>",
+            "REEMBOLSO",
+            None,
+            NaiveDate::from_ymd_opt(2026, 11, 18).expect("fecha"),
+        )
+        .expect("recibo DOCX");
+        assert!(docx.starts_with(b"PK"), "debe ser un ZIP/DOCX");
+        let mut archivo =
+            zip::ZipArchive::new(std::io::Cursor::new(docx)).expect("DOCX válido");
+        let mut xml = String::new();
+        archivo
+            .by_name("word/document.xml")
+            .expect("document.xml")
+            .read_to_string(&mut xml)
+            .expect("leer document.xml");
+        assert!(xml.contains("557"), "folio en el recibo");
+        assert!(xml.contains("MARIA") || xml.contains("María"), "beneficiario");
+    }
 }

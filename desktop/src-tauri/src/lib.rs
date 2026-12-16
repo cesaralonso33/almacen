@@ -10,8 +10,8 @@ use std::sync::Mutex;
 
 use chrono::{DateTime, Utc};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use rusqlite::params;
-use serde::Serialize;
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::Manager;
 use uuid::Uuid;
@@ -559,13 +559,42 @@ async fn guardar_documento_pa(
     Ok(ruta.to_string_lossy().to_string())
 }
 
+fn limpiar_nombre_descarga(nombre: &str) -> String {
+    let limpio = nombre.replace('/', "_").replace('\\', "_");
+    let limpio = limpio.trim().trim_matches('"').trim();
+    if limpio.is_empty() {
+        "documento".to_string()
+    } else {
+        limpio.to_string()
+    }
+}
+
+fn guardar_bytes_descarga(
+    app: &tauri::AppHandle,
+    nombre: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let directorio = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&directorio).map_err(|error| error.to_string())?;
+    let ruta = directorio.join(limpiar_nombre_descarga(nombre));
+    std::fs::write(&ruta, bytes).map_err(|error| error.to_string())?;
+    Ok(ruta.to_string_lossy().to_string())
+}
+
 async fn guardar_descarga(
     respuesta: reqwest::Response,
     app: &tauri::AppHandle,
     nombre_predeterminado: &str,
 ) -> Result<String, String> {
     if !respuesta.status().is_success() {
-        return Err(format!("No se pudo obtener el archivo (HTTP {})", respuesta.status()));
+        return Err(format!(
+            "No se pudo obtener el archivo (HTTP {})",
+            respuesta.status()
+        ));
     }
 
     let nombre = respuesta
@@ -575,18 +604,459 @@ async fn guardar_descarga(
         .and_then(|valor| valor.split("filename=\"").nth(1))
         .and_then(|valor| valor.split('"').next())
         .unwrap_or(nombre_predeterminado)
-        .replace('/', "_")
-        .replace('\\', "_");
+        .to_string();
     let bytes = respuesta.bytes().await.map_err(|error| error.to_string())?;
-    let directorio = app
-        .path()
-        .download_dir()
-        .or_else(|_| app.path().app_data_dir())
+    guardar_bytes_descarga(app, &nombre, &bytes)
+}
+
+#[derive(Deserialize)]
+struct DocumentoLocalInput {
+    titulo: String,
+    #[serde(default)]
+    descripcion: String,
+    #[serde(default)]
+    archivo_nombre: Option<String>,
+    #[serde(default)]
+    archivo_mime: Option<String>,
+    #[serde(default)]
+    archivo_base64: Option<String>,
+}
+
+const CAMPOS_DOCUMENTO_LOCAL: &str = "id, titulo, descripcion, archivo_nombre, archivo_mime, archivo_tamano, archivo_version, microsoft_task_id, microsoft_list_id, sync_estado, sync_error, sincronizado_en, creado_en, actualizado_en, local_pendiente, (archivo_contenido IS NOT NULL)";
+
+fn documento_local_json(fila: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let id: String = fila.get(0)?;
+    let titulo: String = fila.get(1)?;
+    let descripcion: String = fila.get(2)?;
+    let archivo_nombre: Option<String> = fila.get(3)?;
+    let archivo_mime: Option<String> = fila.get(4)?;
+    let archivo_tamano: Option<i64> = fila.get(5)?;
+    let archivo_version: i64 = fila.get(6)?;
+    let microsoft_task_id: Option<String> = fila.get(7)?;
+    let microsoft_list_id: Option<String> = fila.get(8)?;
+    let sync_estado: String = fila.get(9)?;
+    let sync_error: Option<String> = fila.get(10)?;
+    let sincronizado_en: Option<String> = fila.get(11)?;
+    let creado_en: String = fila.get(12)?;
+    let actualizado_en: String = fila.get(13)?;
+    let local_pendiente: i64 = fila.get(14)?;
+    let tiene_blob: i64 = fila.get(15)?;
+    let tiene_archivo =
+        tiene_blob != 0 || archivo_nombre.as_deref().is_some_and(|valor| !valor.is_empty());
+
+    Ok(json!({
+        "id": id,
+        "titulo": titulo,
+        "descripcion": descripcion,
+        "archivo_nombre": archivo_nombre,
+        "archivo_mime": archivo_mime,
+        "archivo_tamano": archivo_tamano,
+        "archivo_version": archivo_version,
+        "tiene_archivo": tiene_archivo,
+        "microsoft_task_id": microsoft_task_id,
+        "microsoft_list_id": microsoft_list_id,
+        "sync_estado": sync_estado,
+        "sync_error": sync_error,
+        "sincronizado_en": sincronizado_en,
+        "creado_en": creado_en,
+        "actualizado_en": actualizado_en,
+        "local_pendiente": local_pendiente != 0,
+    }))
+}
+
+fn validar_documento_local(input: &DocumentoLocalInput) -> Result<(String, String), String> {
+    let titulo = input.titulo.trim().to_string();
+    if titulo.is_empty() || titulo.chars().count() > 200 {
+        return Err("El título es obligatorio y debe tener máximo 200 caracteres".to_string());
+    }
+    let descripcion = input.descripcion.trim().to_string();
+    if descripcion.chars().count() > 4000 {
+        return Err("La descripción debe tener máximo 4000 caracteres".to_string());
+    }
+    Ok((titulo, descripcion))
+}
+
+fn limpiar_nombre_archivo_local(nombre: &str) -> String {
+    let base = nombre
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("documento")
+        .chars()
+        .filter(|c| !c.is_control() && *c != '"')
+        .collect::<String>();
+    let limpio: String = base.trim().chars().take(200).collect();
+    if limpio.is_empty() {
+        "documento".to_string()
+    } else {
+        limpio
+    }
+}
+
+fn preparar_archivo_local(
+    input: &DocumentoLocalInput,
+) -> Result<Option<(String, String, Vec<u8>)>, String> {
+    let Some(contenido_base64) = input
+        .archivo_base64
+        .as_deref()
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+    else {
+        return Ok(None);
+    };
+    let bytes = BASE64
+        .decode(contenido_base64)
+        .map_err(|_| "El archivo no es base64 válido".to_string())?;
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return Err("El archivo debe pesar entre 1 byte y 8 MiB".to_string());
+    }
+    let nombre = limpiar_nombre_archivo_local(
+        input.archivo_nombre.as_deref().unwrap_or("documento"),
+    );
+    let mime = input
+        .archivo_mime
+        .as_deref()
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    Ok(Some((nombre, mime, bytes)))
+}
+
+fn obtener_documento_local(
+    conexion: &rusqlite::Connection,
+    id: &str,
+) -> Result<Value, String> {
+    conexion
+        .query_row(
+            &format!(
+                "SELECT {CAMPOS_DOCUMENTO_LOCAL} FROM documentos WHERE id = ?1 AND eliminado_en IS NULL"
+            ),
+            params![id],
+            documento_local_json,
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "Documento local no encontrado".to_string())
+}
+
+#[tauri::command]
+fn listar_documentos_locales(
+    filtro: Option<String>,
+    sincronizacion: Option<String>,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Vec<Value>, String> {
+    let conexion = abrir(&estado)?;
+    let patron = filtro
+        .map(|valor| valor.trim().to_string())
+        .filter(|valor| !valor.is_empty())
+        .map(|valor| format!("%{valor}%"));
+    let sincronizacion = sincronizacion
+        .map(|valor| valor.trim().to_string())
+        .filter(|valor| !valor.is_empty());
+    let mut sentencia = conexion
+        .prepare(&format!(
+            "SELECT {CAMPOS_DOCUMENTO_LOCAL}
+             FROM documentos
+             WHERE eliminado_en IS NULL
+               AND pendiente_eliminar = 0
+               AND (?1 IS NULL OR titulo LIKE ?1 OR descripcion LIKE ?1)
+               AND (?2 IS NULL OR sync_estado = ?2)
+             ORDER BY actualizado_en DESC, creado_en DESC"
+        ))
         .map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&directorio).map_err(|error| error.to_string())?;
-    let ruta = directorio.join(nombre);
-    std::fs::write(&ruta, &bytes).map_err(|error| error.to_string())?;
-    Ok(ruta.to_string_lossy().to_string())
+    let filas = sentencia
+        .query_map(params![patron, sincronizacion], documento_local_json)
+        .map_err(|error| error.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|error| error.to_string())?;
+    Ok(filas)
+}
+
+#[tauri::command]
+fn crear_documento_local(
+    input: DocumentoLocalInput,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let (titulo, descripcion) = validar_documento_local(&input)?;
+    let archivo = preparar_archivo_local(&input)?;
+    let id = Uuid::new_v4().to_string();
+    let mut conexion = abrir(&estado)?;
+    let tx = conexion.transaction().map_err(|error| error.to_string())?;
+    let version = if archivo.is_some() { 1 } else { 0 };
+    let (nombre, mime, tamano, contenido) = match &archivo {
+        Some((nombre, mime, bytes)) => (
+            Some(nombre.clone()),
+            Some(mime.clone()),
+            Some(bytes.len() as i64),
+            Some(bytes.clone()),
+        ),
+        None => (None, None, None, None),
+    };
+    tx.execute(
+        "INSERT INTO documentos (
+            id, titulo, descripcion, archivo_nombre, archivo_mime, archivo_tamano,
+            archivo_contenido, archivo_version, sync_estado, creado_en, actualizado_en,
+            local_pendiente, pendiente_eliminar
+         ) VALUES (
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'PENDIENTE',
+            strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+            1, 0
+         )",
+        params![
+            &id,
+            &titulo,
+            &descripcion,
+            &nombre,
+            &mime,
+            &tamano,
+            &contenido,
+            version
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    let archivo_payload = archivo.as_ref().map(|(nombre, mime, bytes)| {
+        json!({
+            "nombre": nombre,
+            "mime": mime,
+            "contenido_base64": BASE64.encode(bytes),
+        })
+    });
+    let payload = json!({
+        "id": &id,
+        "titulo": &titulo,
+        "descripcion": &descripcion,
+        "archivo": archivo_payload,
+    });
+    sync::encolar(&tx, "CREAR_DOCUMENTO", &payload)?;
+    tx.commit().map_err(|error| error.to_string())?;
+    obtener_documento_local(&conexion, &id)
+}
+
+#[tauri::command]
+fn actualizar_documento_local(
+    id: String,
+    input: DocumentoLocalInput,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let id = Uuid::parse_str(&id)
+        .map_err(|_| "Identificador de documento inválido".to_string())?
+        .to_string();
+    let (titulo, descripcion) = validar_documento_local(&input)?;
+    let archivo = preparar_archivo_local(&input)?;
+    let mut conexion = abrir(&estado)?;
+    let tx = conexion.transaction().map_err(|error| error.to_string())?;
+    let actual: Option<(i64, Option<String>, Option<String>, Option<Vec<u8>>)> = tx
+        .query_row(
+            "SELECT archivo_version, archivo_nombre, archivo_mime, archivo_contenido
+             FROM documentos
+             WHERE id = ?1 AND eliminado_en IS NULL AND pendiente_eliminar = 0",
+            params![&id],
+            |fila| Ok((fila.get(0)?, fila.get(1)?, fila.get(2)?, fila.get(3)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some((version_actual, nombre_actual, mime_actual, contenido_actual)) = actual else {
+        return Err("Documento local no encontrado".to_string());
+    };
+    let pendiente_crear: Option<String> = tx
+        .query_row(
+            "SELECT id FROM outbox
+             WHERE tipo = 'CREAR_DOCUMENTO'
+               AND estado = 'PENDIENTE'
+               AND json_extract(payload, '$.id') = ?1
+             LIMIT 1",
+            params![&id],
+            |fila| fila.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+
+    let archivo_payload = if let Some((nombre, mime, bytes)) = &archivo {
+        let version = version_actual + 1;
+        tx.execute(
+            "UPDATE documentos
+             SET titulo = ?2, descripcion = ?3, archivo_nombre = ?4, archivo_mime = ?5,
+                 archivo_tamano = ?6, archivo_contenido = ?7, archivo_version = ?8,
+                 sync_estado = 'PENDIENTE', sync_error = NULL,
+                 actualizado_en = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+                 local_pendiente = 1
+             WHERE id = ?1",
+            params![
+                &id,
+                &titulo,
+                &descripcion,
+                nombre,
+                mime,
+                bytes.len() as i64,
+                bytes,
+                version
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+        Some(json!({
+            "nombre": nombre,
+            "mime": mime,
+            "contenido_base64": BASE64.encode(bytes),
+        }))
+    } else {
+        tx.execute(
+            "UPDATE documentos
+             SET titulo = ?2, descripcion = ?3, sync_estado = 'PENDIENTE', sync_error = NULL,
+                 actualizado_en = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+                 local_pendiente = 1
+             WHERE id = ?1",
+            params![&id, &titulo, &descripcion],
+        )
+        .map_err(|error| error.to_string())?;
+        if pendiente_crear.is_some() {
+            contenido_actual.as_ref().map(|bytes| {
+                json!({
+                    "nombre": nombre_actual.as_deref().unwrap_or("documento"),
+                    "mime": mime_actual.as_deref().unwrap_or("application/octet-stream"),
+                    "contenido_base64": BASE64.encode(bytes),
+                })
+            })
+        } else {
+            None
+        }
+    };
+
+    let payload = json!({
+        "id": &id,
+        "titulo": &titulo,
+        "descripcion": &descripcion,
+        "archivo": archivo_payload,
+    });
+    if let Some(outbox_id) = pendiente_crear {
+        tx.execute(
+            "UPDATE outbox SET payload = ?2 WHERE id = ?1",
+            params![outbox_id, payload.to_string()],
+        )
+        .map_err(|error| error.to_string())?;
+    } else {
+        sync::encolar(&tx, "ACTUALIZAR_DOCUMENTO", &payload)?;
+    }
+    tx.commit().map_err(|error| error.to_string())?;
+    obtener_documento_local(&conexion, &id)
+}
+
+#[tauri::command]
+fn eliminar_documento_local(
+    id: String,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let id = Uuid::parse_str(&id)
+        .map_err(|_| "Identificador de documento inválido".to_string())?
+        .to_string();
+    let mut conexion = abrir(&estado)?;
+    let tx = conexion.transaction().map_err(|error| error.to_string())?;
+    let pendiente_crear: Option<String> = tx
+        .query_row(
+            "SELECT id FROM outbox
+             WHERE tipo = 'CREAR_DOCUMENTO'
+               AND estado = 'PENDIENTE'
+               AND json_extract(payload, '$.id') = ?1
+             LIMIT 1",
+            params![&id],
+            |fila| fila.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    if let Some(outbox_id) = pendiente_crear {
+        tx.execute("DELETE FROM outbox WHERE id = ?1", params![outbox_id])
+            .map_err(|error| error.to_string())?;
+        tx.execute("DELETE FROM documentos WHERE id = ?1", params![&id])
+            .map_err(|error| error.to_string())?;
+    } else {
+        let existe: Option<String> = tx
+            .query_row(
+                "SELECT id FROM documentos WHERE id = ?1 AND eliminado_en IS NULL",
+                params![&id],
+                |fila| fila.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        if existe.is_none() {
+            return Err("Documento local no encontrado".to_string());
+        }
+        tx.execute(
+            "UPDATE documentos
+             SET eliminado_en = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+                 pendiente_eliminar = 1,
+                 actualizado_en = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+             WHERE id = ?1",
+            params![&id],
+        )
+        .map_err(|error| error.to_string())?;
+        sync::encolar(
+            &tx,
+            "ELIMINAR_DOCUMENTO",
+            &json!({ "id": &id }),
+        )?;
+    }
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(json!({ "id": id, "eliminado": true }))
+}
+
+#[tauri::command]
+async fn guardar_archivo_documento(
+    id: String,
+    app: tauri::AppHandle,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<String, String> {
+    Uuid::parse_str(&id).map_err(|_| "Identificador de documento inválido".to_string())?;
+    let conexion = abrir(&estado)?;
+    let local: Option<(Option<String>, Option<Vec<u8>>)> = conexion
+        .query_row(
+            "SELECT archivo_nombre, archivo_contenido
+             FROM documentos
+             WHERE id = ?1 AND eliminado_en IS NULL",
+            params![&id],
+            |fila| Ok((fila.get(0)?, fila.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    if let Some((nombre, Some(contenido))) = &local {
+        if !contenido.is_empty() {
+            let predeterminado = format!("documento-{id}");
+            let nombre = nombre.as_deref().unwrap_or(&predeterminado);
+            return guardar_bytes_descarga(&app, nombre, contenido);
+        }
+    }
+
+    let base = base_url(&estado)?;
+    let token = token_actual(&estado, &base).await?;
+    let respuesta = reqwest::Client::new()
+        .get(format!(
+            "{}/api/v1/documentos/{id}/archivo",
+            base.trim_end_matches('/')
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(api::describir)?;
+    if !respuesta.status().is_success() {
+        return Err(format!(
+            "No se pudo obtener el archivo (HTTP {})",
+            respuesta.status()
+        ));
+    }
+    let nombre = respuesta
+        .headers()
+        .get("content-disposition")
+        .and_then(|valor| valor.to_str().ok())
+        .and_then(|valor| valor.split("filename=\"").nth(1))
+        .and_then(|valor| valor.split('"').next())
+        .unwrap_or(&format!("documento-{id}"))
+        .to_string();
+    let bytes = respuesta.bytes().await.map_err(|error| error.to_string())?;
+    let _ = conexion.execute(
+        "UPDATE documentos
+         SET archivo_contenido = ?2, archivo_tamano = ?3
+         WHERE id = ?1",
+        params![&id, bytes.as_ref(), bytes.len() as i64],
+    );
+    guardar_bytes_descarga(&app, &nombre, bytes.as_ref())
 }
 
 #[tauri::command]
@@ -829,6 +1299,11 @@ pub fn run() {
             listar_conflictos,
             peticion,
             guardar_documento_pa,
+            listar_documentos_locales,
+            crear_documento_local,
+            actualizar_documento_local,
+            eliminar_documento_local,
+            guardar_archivo_documento,
             guardar_documento_darfe,
             ver_documento_darfe,
             guardar_exportacion_darfes,

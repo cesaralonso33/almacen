@@ -4,10 +4,12 @@ pub mod consultas;
 pub mod darfes;
 pub mod devoluciones;
 pub mod directorio;
+pub mod documentos;
 pub mod entrada;
 pub mod entregas;
 pub mod expedientes;
 pub mod integraciones;
+pub mod microsoft_todo;
 pub mod pa;
 pub mod pedidos;
 pub mod reportes;
@@ -134,6 +136,44 @@ pub fn router(estado: AppState) -> Router {
         .route(
             "/api/v1/integraciones/paperless/probar",
             post(integraciones::probar_paperless),
+        )
+        .route(
+            "/api/v1/microsoft-todo",
+            get(microsoft_todo::obtener).put(microsoft_todo::guardar),
+        )
+        .route(
+            "/api/v1/microsoft-todo/dispositivo",
+            post(microsoft_todo::iniciar_dispositivo),
+        )
+        .route(
+            "/api/v1/microsoft-todo/dispositivo/completar",
+            post(microsoft_todo::completar_dispositivo),
+        )
+        .route(
+            "/api/v1/microsoft-todo/desconectar",
+            post(microsoft_todo::desconectar),
+        )
+        .route(
+            "/api/v1/microsoft-todo/probar",
+            post(microsoft_todo::probar),
+        )
+        .route(
+            "/api/v1/documentos",
+            get(documentos::listar).post(documentos::crear),
+        )
+        .route(
+            "/api/v1/documentos/sincronizar",
+            post(documentos::sincronizar_pendientes),
+        )
+        .route(
+            "/api/v1/documentos/{id}",
+            get(documentos::detalle)
+                .put(documentos::actualizar)
+                .delete(documentos::eliminar),
+        )
+        .route(
+            "/api/v1/documentos/{id}/archivo",
+            get(documentos::archivo),
         )
         .route(
             "/api/v1/darfes/{id}/documentos/{campo}",

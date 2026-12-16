@@ -8,7 +8,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-pub const VERSION_ESQUEMA: i64 = 1;
+pub const VERSION_ESQUEMA: i64 = 2;
 
 pub fn abrir(ruta: &Path) -> Result<Connection, String> {
     let clave = crate::seguridad::clave_sqlite()?;
@@ -107,10 +107,41 @@ pub fn migrar(conexion: &mut Connection) -> rusqlite::Result<()> {
 
     if version < 1 {
         aplicar_v1(conexion)?;
-        conexion.pragma_update(None, "user_version", VERSION_ESQUEMA)?;
     }
+    if version < 2 {
+        aplicar_v2(conexion)?;
+    }
+    conexion.pragma_update(None, "user_version", VERSION_ESQUEMA)?;
 
     Ok(())
+}
+
+fn aplicar_v2(conexion: &mut Connection) -> rusqlite::Result<()> {
+    conexion.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS documentos (
+            id                TEXT PRIMARY KEY,
+            titulo            TEXT NOT NULL,
+            descripcion       TEXT NOT NULL DEFAULT '',
+            archivo_nombre    TEXT,
+            archivo_mime      TEXT,
+            archivo_tamano    INTEGER,
+            archivo_contenido BLOB,
+            archivo_version   INTEGER NOT NULL DEFAULT 0,
+            microsoft_task_id TEXT,
+            microsoft_list_id TEXT,
+            sync_estado       TEXT NOT NULL DEFAULT 'PENDIENTE',
+            sync_error        TEXT,
+            sincronizado_en   TEXT,
+            creado_en         TEXT NOT NULL DEFAULT (datetime('now')),
+            actualizado_en    TEXT NOT NULL DEFAULT (datetime('now')),
+            local_pendiente   INTEGER NOT NULL DEFAULT 0,
+            pendiente_eliminar INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS documentos_actualizados
+            ON documentos (actualizado_en DESC);
+        "#,
+    )
 }
 
 fn aplicar_v1(conexion: &mut Connection) -> rusqlite::Result<()> {

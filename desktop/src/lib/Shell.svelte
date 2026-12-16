@@ -9,6 +9,7 @@
     import Expedientes from './paneles/Expedientes.svelte';
     import Pa from './paneles/Pa.svelte';
     import Darfes from './paneles/Darfes.svelte';
+    import Documentos from './paneles/Documentos.svelte';
     import Pedidos from './paneles/Pedidos.svelte';
     import Asignaciones from './paneles/Asignaciones.svelte';
     import Almacen from './paneles/Almacen.svelte';
@@ -24,6 +25,7 @@
         { id: 'expedientes', etiqueta: 'Expedientes', permiso: 'expedientes:leer', grupo: 'General', icono: 'carpeta' },
         { id: 'pa', etiqueta: 'P.A.', permiso: 'pa:leer', grupo: 'General', icono: 'persona' },
         { id: 'darfes', etiqueta: 'DARFES', permiso: 'darfes:leer', grupo: 'General', icono: 'documento' },
+        { id: 'documentos', etiqueta: 'Documentos', permiso: 'documentos:leer', grupo: 'General', icono: 'documento' },
         { id: 'pedidos', etiqueta: 'Mis pedidos', permiso: 'pedidos:leer', grupo: 'Operación', icono: 'lista' },
         { id: 'asignaciones', etiqueta: 'Asignaciones', permiso: 'pedidos:asignar', grupo: 'Operación', icono: 'transferir' },
         { id: 'almacen', etiqueta: 'Almacén', permiso: 'pedidos:preparar', grupo: 'Operación', icono: 'caja' },
@@ -190,6 +192,7 @@
             {#if app.panel === 'expedientes'}<Expedientes />{/if}
             {#if app.panel === 'pa'}<Pa />{/if}
             {#if app.panel === 'darfes'}<Darfes />{/if}
+            {#if app.panel === 'documentos'}<Documentos />{/if}
             {#if app.panel === 'pedidos'}<Pedidos />{/if}
             {#if app.panel === 'asignaciones'}<Asignaciones />{/if}
             {#if app.panel === 'almacen'}<Almacen />{/if}

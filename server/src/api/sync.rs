@@ -253,6 +253,76 @@ pub async fn snapshot(
         }));
     }
 
+    let mut documentos = Vec::new();
+    if user.puede("documentos:leer") {
+        let filas: Vec<(
+            Uuid,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i32>,
+            i32,
+            Option<String>,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<DateTime<Utc>>,
+            DateTime<Utc>,
+            DateTime<Utc>,
+        )> = sqlx::query_as(
+            "SELECT id, titulo, descripcion, archivo_nombre, archivo_mime,
+                    archivo_tamano, archivo_version, microsoft_task_id,
+                    microsoft_list_id, sync_estado, sync_error, sincronizado_en,
+                    creado_en, actualizado_en
+             FROM documentos
+             WHERE eliminado_en IS NULL
+             ORDER BY actualizado_en DESC",
+        )
+        .fetch_all(&app.db)
+        .await?;
+        documentos = filas
+            .into_iter()
+            .map(
+                |(
+                    id,
+                    titulo,
+                    descripcion,
+                    archivo_nombre,
+                    archivo_mime,
+                    archivo_tamano,
+                    archivo_version,
+                    microsoft_task_id,
+                    microsoft_list_id,
+                    sync_estado,
+                    sync_error,
+                    sincronizado_en,
+                    creado_en,
+                    actualizado_en,
+                )| {
+                    let tiene_archivo = archivo_nombre.is_some();
+                    json!({
+                        "id": id,
+                        "titulo": titulo,
+                        "descripcion": descripcion,
+                        "archivo_nombre": archivo_nombre,
+                        "archivo_mime": archivo_mime,
+                        "archivo_tamano": archivo_tamano,
+                        "archivo_version": archivo_version,
+                        "tiene_archivo": tiene_archivo,
+                        "microsoft_task_id": microsoft_task_id,
+                        "microsoft_list_id": microsoft_list_id,
+                        "sync_estado": sync_estado,
+                        "sync_error": sync_error,
+                        "sincronizado_en": sincronizado_en,
+                        "creado_en": creado_en,
+                        "actualizado_en": actualizado_en,
+                    })
+                },
+            )
+            .collect();
+    }
+
     let cursor: i64 = sqlx::query_scalar("SELECT COALESCE(max(secuencia),0) FROM sync_events")
         .fetch_one(&app.db)
         .await?;
@@ -260,6 +330,7 @@ pub async fn snapshot(
     Ok(Json(json!({
         "expedientes": expedientes,
         "pedidos": pedidos,
+        "documentos": documentos,
         "cursor": cursor,
     })))
 }
@@ -377,10 +448,49 @@ async fn ejecutar(
 ) -> Result<Value, ApiError> {
     match operacion.tipo.as_str() {
         "CREAR_PEDIDO" => crear_pedido_offline(app, user, operacion).await,
+        "CREAR_DOCUMENTO" => crear_documento_offline(app, user, operacion).await,
+        "ACTUALIZAR_DOCUMENTO" => actualizar_documento_offline(app, user, operacion).await,
+        "ELIMINAR_DOCUMENTO" => eliminar_documento_offline(app, user, operacion).await,
         otro => Err(ApiError::inprocesable(format!(
             "La operación {otro} no se permite sin conexión al servidor"
         ))),
     }
+}
+
+async fn crear_documento_offline(
+    app: &AppState,
+    user: &AuthUser,
+    operacion: &OperacionEntrante,
+) -> Result<Value, ApiError> {
+    let input: crate::api::documentos::DocumentoOfflineInput =
+        serde_json::from_value(operacion.payload.clone())
+            .map_err(|_| ApiError::solicitud_invalida("El documento offline no es válido"))?;
+    let clave = operacion.clave.to_string();
+    crate::api::documentos::crear_offline(app, user, input, &clave).await
+}
+
+async fn actualizar_documento_offline(
+    app: &AppState,
+    user: &AuthUser,
+    operacion: &OperacionEntrante,
+) -> Result<Value, ApiError> {
+    let input: crate::api::documentos::DocumentoOfflineInput =
+        serde_json::from_value(operacion.payload.clone())
+            .map_err(|_| ApiError::solicitud_invalida("El documento offline no es válido"))?;
+    let clave = operacion.clave.to_string();
+    crate::api::documentos::actualizar_offline(app, user, input, &clave).await
+}
+
+async fn eliminar_documento_offline(
+    app: &AppState,
+    user: &AuthUser,
+    operacion: &OperacionEntrante,
+) -> Result<Value, ApiError> {
+    let input: crate::api::documentos::DocumentoOfflineId =
+        serde_json::from_value(operacion.payload.clone())
+            .map_err(|_| ApiError::solicitud_invalida("El documento offline no es válido"))?;
+    let clave = operacion.clave.to_string();
+    crate::api::documentos::eliminar_offline(app, user, input, &clave).await
 }
 
 async fn crear_pedido_offline(

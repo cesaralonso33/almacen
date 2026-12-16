@@ -637,3 +637,16 @@ servidor Debian de destino.
   `infra/updates/`. **Pendiente**: publicar `0.1.29` en el VPS; el servidor responde por HTTPS y
   sigue sirviendo `0.1.17`, pero el puerto SSH `2702` presenta una clave de host distinta a la
   registrada, por lo que no se desplegó sin validarla.
+- Versión `0.1.32` (en desarrollo): nuevo módulo **Documentos** para crear, editar, eliminar y
+  consultar registros con título, descripción y archivo opcional (hasta 8 MiB), con descarga local y
+  permisos `documentos:leer`, `documentos:crear`, `documentos:editar` y `documentos:eliminar`. La
+  migración `0024_documentos.sql` crea la tabla y la configuración de la integración. La integración
+  con **Microsoft To Do** (exclusiva de `ADMINISTRADOR` en **Configuración**) usa OAuth 2.0 con flujo
+  de código de dispositivo y Microsoft Graph para crear, actualizar y eliminar tareas y adjuntar
+  archivos; los documentos creados o editados se sincronizan automáticamente si la integración está
+  activa y conectada, y `POST /api/v1/documentos/sincronizar` reintenta los pendientes o con error.
+  Requiere una aplicación registrada en Microsoft Entra ID con permisos delegados
+  `Tasks.ReadWrite`, `offline_access` y `User.Read`, y flujos de cliente público habilitados.
+
+- Documentos offline (0.1.32): caché SQLite local (esquema v2), creación/edición/eliminación local con outbox CREAR_DOCUMENTO/ACTUALIZAR_DOCUMENTO/ELIMINAR_DOCUMENTO, snapshot/eventos globales y reconciliación al sincronizar; UI con respaldo local, banner sin conexión y estado pendiente de sincronizar.
+

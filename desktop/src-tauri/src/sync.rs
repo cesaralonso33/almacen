@@ -113,6 +113,58 @@ pub fn aplicar_snapshot(conexion: &mut Connection, snapshot: &Value) -> Result<(
         }
     }
 
+    if let Some(documentos) = snapshot.get("documentos").and_then(Value::as_array) {
+        tx.execute(
+            "DELETE FROM documentos WHERE local_pendiente = 0 AND pendiente_eliminar = 0",
+            [],
+        )
+        .map_err(error_texto)?;
+        for documento in documentos {
+            let id = texto(documento, "id")?;
+            tx.execute(
+                "INSERT INTO documentos
+                    (id, titulo, descripcion, archivo_nombre, archivo_mime, archivo_tamano,
+                     archivo_version, microsoft_task_id, microsoft_list_id, sync_estado,
+                     sync_error, sincronizado_en, creado_en, actualizado_en,
+                     local_pendiente, pendiente_eliminar)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,
+                         COALESCE(?13, datetime('now')), COALESCE(?14, datetime('now')), 0, 0)
+                 ON CONFLICT(id) DO UPDATE SET
+                    titulo=excluded.titulo,
+                    descripcion=excluded.descripcion,
+                    archivo_nombre=excluded.archivo_nombre,
+                    archivo_mime=excluded.archivo_mime,
+                    archivo_tamano=excluded.archivo_tamano,
+                    archivo_version=excluded.archivo_version,
+                    microsoft_task_id=excluded.microsoft_task_id,
+                    microsoft_list_id=excluded.microsoft_list_id,
+                    sync_estado=excluded.sync_estado,
+                    sync_error=excluded.sync_error,
+                    sincronizado_en=excluded.sincronizado_en,
+                    creado_en=excluded.creado_en,
+                    actualizado_en=excluded.actualizado_en
+                 WHERE documentos.local_pendiente = 0 AND documentos.pendiente_eliminar = 0",
+                params![
+                    id,
+                    texto(documento, "titulo")?,
+                    documento.get("descripcion").and_then(Value::as_str).unwrap_or(""),
+                    opcional(documento, "archivo_nombre"),
+                    opcional(documento, "archivo_mime"),
+                    entero(documento, "archivo_tamano"),
+                    entero(documento, "archivo_version").unwrap_or(0),
+                    opcional(documento, "microsoft_task_id"),
+                    opcional(documento, "microsoft_list_id"),
+                    documento.get("sync_estado").and_then(Value::as_str).unwrap_or("PENDIENTE"),
+                    opcional(documento, "sync_error"),
+                    opcional(documento, "sincronizado_en"),
+                    opcional(documento, "creado_en"),
+                    opcional(documento, "actualizado_en"),
+                ],
+            )
+            .map_err(error_texto)?;
+        }
+    }
+
     db::escribir_meta(&tx, "cursor", &cursor.to_string()).map_err(error_texto)?;
     tx.commit().map_err(error_texto)?;
     Ok(())
@@ -287,6 +339,49 @@ fn aplicar_evento(tx: &Connection, evento: &Value) -> Result<(), String> {
             )
             .map_err(error_texto)?;
         }
+        "documento" => {
+            tx.execute(
+                "INSERT INTO documentos
+                    (id, titulo, descripcion, archivo_nombre, archivo_mime, archivo_tamano,
+                     archivo_version, microsoft_task_id, microsoft_list_id, sync_estado,
+                     sync_error, sincronizado_en, creado_en, actualizado_en,
+                     local_pendiente, pendiente_eliminar)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,
+                         COALESCE(?13, datetime('now')), COALESCE(?14, datetime('now')), 0, 0)
+                 ON CONFLICT(id) DO UPDATE SET
+                    titulo=excluded.titulo,
+                    descripcion=excluded.descripcion,
+                    archivo_nombre=excluded.archivo_nombre,
+                    archivo_mime=excluded.archivo_mime,
+                    archivo_tamano=excluded.archivo_tamano,
+                    archivo_version=excluded.archivo_version,
+                    microsoft_task_id=excluded.microsoft_task_id,
+                    microsoft_list_id=excluded.microsoft_list_id,
+                    sync_estado=excluded.sync_estado,
+                    sync_error=excluded.sync_error,
+                    sincronizado_en=excluded.sincronizado_en,
+                    creado_en=excluded.creado_en,
+                    actualizado_en=excluded.actualizado_en
+                 WHERE documentos.local_pendiente = 0 AND documentos.pendiente_eliminar = 0",
+                params![
+                    entidad_id,
+                    payload.get("titulo").and_then(Value::as_str).unwrap_or(""),
+                    payload.get("descripcion").and_then(Value::as_str).unwrap_or(""),
+                    payload.get("archivo_nombre").and_then(Value::as_str),
+                    payload.get("archivo_mime").and_then(Value::as_str),
+                    payload.get("archivo_tamano").and_then(Value::as_i64),
+                    payload.get("archivo_version").and_then(Value::as_i64).unwrap_or(0),
+                    payload.get("microsoft_task_id").and_then(Value::as_str),
+                    payload.get("microsoft_list_id").and_then(Value::as_str),
+                    payload.get("sync_estado").and_then(Value::as_str).unwrap_or("PENDIENTE"),
+                    payload.get("sync_error").and_then(Value::as_str),
+                    payload.get("sincronizado_en").and_then(Value::as_str),
+                    payload.get("creado_en").and_then(Value::as_str),
+                    payload.get("actualizado_en").and_then(Value::as_str),
+                ],
+            )
+            .map_err(error_texto)?;
+        }
         // Entidades no proyectadas se ignoran para permitir que el servidor evolucione.
         _ => {}
     }
@@ -300,6 +395,7 @@ fn borrar_entidad(tx: &Connection, entidad: &str, id: &str) -> Result<(), String
         "pedido" => "pedidos",
         "pedido_item" => "pedido_items",
         "entrega" => "entregas",
+        "documento" => "documentos",
         _ => return Ok(()),
     };
     tx.execute(&format!("DELETE FROM {tabla} WHERE id = ?1"), [id])
@@ -531,6 +627,12 @@ async fn sincronizar_push<T: Transporte>(
 
         match resultados.get(&operacion.clave) {
             Some(resultado) if resultado.get("estado").and_then(Value::as_str) == Some("ACEPTADA") => {
+                reconciliar_resultado_documento(
+                    conexion,
+                    &operacion.tipo,
+                    &operacion.payload,
+                    resultado.get("resultado").unwrap_or(&Value::Null),
+                )?;
                 completar(conexion, &operacion.id)?;
                 resumen.operaciones_aceptadas += 1;
             }
@@ -547,6 +649,80 @@ async fn sincronizar_push<T: Transporte>(
                 resumen.operaciones_con_error += 1;
             }
         }
+    }
+
+    Ok(())
+}
+
+/// Actualiza la copia local de un documento cuando el servidor acepta una
+/// operación del outbox (crear, actualizar o eliminar).
+fn reconciliar_resultado_documento(
+    conexion: &Connection,
+    tipo: &str,
+    payload: &Value,
+    resultado: &Value,
+) -> Result<(), String> {
+    let documento = resultado.get("documento").unwrap_or(resultado);
+    let Some(id) = documento
+        .get("id")
+        .and_then(Value::as_str)
+        .or_else(|| payload.get("id").and_then(Value::as_str))
+    else {
+        return Ok(());
+    };
+
+    match tipo {
+        "CREAR_DOCUMENTO" | "ACTUALIZAR_DOCUMENTO" => {
+            let Some(titulo) = documento.get("titulo").and_then(Value::as_str) else {
+                return Ok(());
+            };
+            conexion
+                .execute(
+                    "UPDATE documentos
+                     SET titulo = ?2,
+                         descripcion = ?3,
+                         archivo_nombre = ?4,
+                         archivo_mime = ?5,
+                         archivo_tamano = ?6,
+                         archivo_version = ?7,
+                         microsoft_task_id = ?8,
+                         microsoft_list_id = ?9,
+                         sync_estado = ?10,
+                         sync_error = ?11,
+                         sincronizado_en = ?12,
+                         creado_en = COALESCE(?13, creado_en),
+                         actualizado_en = COALESCE(?14, actualizado_en),
+                         local_pendiente = 0,
+                         pendiente_eliminar = 0
+                     WHERE id = ?1",
+                    params![
+                        id,
+                        titulo,
+                        documento.get("descripcion").and_then(Value::as_str).unwrap_or(""),
+                        documento.get("archivo_nombre").and_then(Value::as_str),
+                        documento.get("archivo_mime").and_then(Value::as_str),
+                        documento.get("archivo_tamano").and_then(Value::as_i64),
+                        documento.get("archivo_version").and_then(Value::as_i64).unwrap_or(0),
+                        documento.get("microsoft_task_id").and_then(Value::as_str),
+                        documento.get("microsoft_list_id").and_then(Value::as_str),
+                        documento
+                            .get("sync_estado")
+                            .and_then(Value::as_str)
+                            .unwrap_or("PENDIENTE"),
+                        documento.get("sync_error").and_then(Value::as_str),
+                        documento.get("sincronizado_en").and_then(Value::as_str),
+                        documento.get("creado_en").and_then(Value::as_str),
+                        documento.get("actualizado_en").and_then(Value::as_str),
+                    ],
+                )
+                .map_err(error_texto)?;
+        }
+        "ELIMINAR_DOCUMENTO" => {
+            conexion
+                .execute("DELETE FROM documentos WHERE id = ?1", [id])
+                .map_err(error_texto)?;
+        }
+        _ => {}
     }
 
     Ok(())

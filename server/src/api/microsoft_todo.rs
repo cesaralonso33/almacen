@@ -777,7 +777,7 @@ async fn resolver_lista(
     }
     let respuesta = cliente
         .get(format!(
-            "{}/me/todo/lists?$top=50&$select=id,displayName,wellknownListName",
+            "{}/me/todo/lists?$top=50",
             config.graph_url.trim_end_matches('/')
         ))
         .bearer_auth(access_token)
@@ -1097,7 +1097,7 @@ pub async fn probar(State(app): State<AppState>, user: AuthUser) -> Result<Json<
     let access_token = refrescar_token(&app, &cliente, &config).await?;
     let respuesta = cliente
         .get(format!(
-            "{}/me/todo/lists?$top=100&$select=id,displayName,wellknownListName",
+            "{}/me/todo/lists?$top=100",
             config.graph_url.trim_end_matches('/')
         ))
         .bearer_auth(access_token)

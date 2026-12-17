@@ -562,6 +562,16 @@
                 </span>
             </div>
 
+            <div class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                <p class="font-medium">Antes de conectar revise su registro en Microsoft Entra ID:</p>
+                <ul class="mt-1 list-disc space-y-0.5 pl-4">
+                    <li>Autenticación → Permitir flujos de cliente público (Allow public client flows): Sí.</li>
+                    <li>Permisos de API → Microsoft Graph → Permisos delegados: <code>Tasks.ReadWrite</code>, <code>User.Read</code> y <code>offline_access</code>.</li>
+                    <li>Si la institución lo requiere, solicite consentimiento de administrador para esos permisos.</li>
+                    <li>Después use <strong>Conectar cuenta</strong> y capture el código en la página de Microsoft.</li>
+                </ul>
+            </div>
+
             {#if todoConectado && todoCuenta}
                 <p class="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
                     Cuenta conectada: <strong class="text-slate-700">{todoCuenta}</strong>
@@ -590,7 +600,7 @@
                 </label>
 
                 <label class="block text-sm">
-                    <span class="mb-1 block font-medium text-slate-600">Secreto del cliente</span>
+                    <span class="mb-1 block font-medium text-slate-600">Secreto del cliente (opcional)</span>
                     <input
                         class="campo"
                         type="password"
@@ -598,10 +608,10 @@
                         bind:value={todoClientSecret}
                         placeholder={todoClientSecretConfigurado
                             ? 'Secreto configurado; deje vacío para conservarlo'
-                            : 'Secreto de la aplicación (opcional para flujo público)'}
+                            : 'No requerido para código de dispositivo'}
                     />
                     <span class="mt-1 block text-xs text-slate-500">
-                        Se guarda en el servidor y no se vuelve a mostrar.
+                        No es necesario para el flujo de código de dispositivo; déjelo vacío. Si ya había capturado un valor, el flujo de código de dispositivo no lo utiliza.
                     </span>
                 </label>
 

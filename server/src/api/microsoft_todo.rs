@@ -177,6 +177,28 @@ async fn leer_error(respuesta: reqwest::Response) -> String {
     }
 }
 
+fn pista_oauth(detalle: &str) -> Option<&'static str> {
+    let texto = detalle.to_lowercase();
+    if texto.contains("aadsts7000215") {
+        Some("El secreto del cliente configurado no es válido (puede haber capturado el ID en lugar del valor). En el flujo de código de dispositivo no se usa secreto; puede dejarlo vacío o eliminarlo.")
+    } else if texto.contains("aadsts7000218") {
+        Some("Habilite \"Permitir flujos de cliente público\" (Allow public client flows) en Autenticación de la aplicación de Microsoft Entra ID y vuelva a intentar.")
+    } else if texto.contains("aadsts700016") || texto.contains("invalid_client") {
+        Some("Verifique el Directorio (tenant) y el ID de aplicación; si la aplicación es confidencial, capture el secreto del cliente.")
+    } else if texto.contains("aadsts65001")
+        || texto.contains("consent_required")
+        || texto.contains("invalid_scope")
+    {
+        Some("Conceda consentimiento a los permisos delegados Tasks.ReadWrite, User.Read y offline_access en Microsoft Entra ID.")
+    } else if texto.contains("expired_token") || texto.contains("bad_verification_code") {
+        Some("El código expiró o no es válido; haga clic en \"Conectar cuenta\" para generar uno nuevo.")
+    } else if texto.contains("authorization_declined") {
+        Some("La autorización fue rechazada en el navegador. Vuelva a intentarlo y acepte los permisos.")
+    } else {
+        None
+    }
+}
+
 async fn cargar_config(app: &AppState) -> Result<ConfigTodo, ApiError> {
     let fila: Option<(String, bool, Value, Value)> = sqlx::query_as(
         "SELECT token, activo, config, credenciales FROM integraciones WHERE clave=$1",
@@ -354,9 +376,11 @@ pub async fn iniciar_dispositivo(
         })?;
     if !respuesta.status().is_success() {
         let detalle = leer_error(respuesta).await;
-        return Err(ApiError::solicitud_invalida(format!(
-            "Microsoft rechazó la solicitud de código: {detalle}"
-        )));
+        let mensaje = match pista_oauth(&detalle) {
+            Some(pista) => format!("Microsoft rechazó la solicitud de código: {detalle}. {pista}"),
+            None => format!("Microsoft rechazó la solicitud de código: {detalle}"),
+        };
+        return Err(ApiError::solicitud_invalida(mensaje));
     }
     let datos: Value = respuesta
         .json()
@@ -529,14 +553,11 @@ pub async fn completar_dispositivo(
     }
 
     let cliente = cliente_http()?;
-    let mut pares = vec![
+    let pares = vec![
         ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
         ("client_id", config.client_id.as_str()),
         ("device_code", device_code.as_str()),
     ];
-    if !config.client_secret.is_empty() {
-        pares.push(("client_secret", config.client_secret.as_str()));
-    }
     let cuerpo = formulario(&pares);
     let respuesta = cliente
         .post(oauth_endpoint(&config, "token"))
@@ -580,9 +601,13 @@ pub async fn completar_dispositivo(
             .or_else(|| datos["error"].as_str())
             .unwrap_or("Error al conectar con Microsoft");
         let recorte: String = detalle.chars().take(300).collect();
-        return Err(ApiError::solicitud_invalida(format!(
-            "No se pudo conectar con Microsoft To Do: {recorte}"
-        )));
+        let mensaje = match pista_oauth(&recorte) {
+            Some(pista) => {
+                format!("No se pudo conectar con Microsoft To Do: {recorte}. {pista}")
+            }
+            None => format!("No se pudo conectar con Microsoft To Do: {recorte}"),
+        };
+        return Err(ApiError::solicitud_invalida(mensaje));
     }
 
     let access_token = datos["access_token"]
@@ -667,15 +692,12 @@ async fn refrescar_token(
             "Microsoft To Do no está conectado; conéctelo desde Configuración",
         ));
     }
-    let mut pares = vec![
+    let pares = vec![
         ("grant_type", "refresh_token"),
         ("client_id", config.client_id.as_str()),
         ("refresh_token", config.refresh_token.as_str()),
         ("scope", SCOPE),
     ];
-    if !config.client_secret.is_empty() {
-        pares.push(("client_secret", config.client_secret.as_str()));
-    }
     let cuerpo = formulario(&pares);
     let respuesta = cliente
         .post(oauth_endpoint(config, "token"))
@@ -711,9 +733,11 @@ async fn refrescar_token(
             .or_else(|| datos["error"].as_str())
             .unwrap_or("Error al renovar el acceso");
         let recorte: String = detalle.chars().take(300).collect();
-        return Err(ApiError::interno(format!(
-            "Microsoft rechazó la renovación del token: {recorte}"
-        )));
+        let mensaje = match pista_oauth(&recorte) {
+            Some(pista) => format!("Microsoft rechazó la renovación del token: {recorte}. {pista}"),
+            None => format!("Microsoft rechazó la renovación del token: {recorte}"),
+        };
+        return Err(ApiError::interno(mensaje));
     }
     let access_token = datos["access_token"]
         .as_str()

@@ -45,6 +45,10 @@
     let activoPaperless = $state(false);
     let probandoPaperless = $state(false);
 
+    let urlNetbird = $state('');
+    let activoNetbird = $state(false);
+    let probandoNetbird = $state(false);
+
     let todoTenant = $state('common');
     let todoClientId = $state('');
     let todoClientSecret = $state('');
@@ -84,6 +88,9 @@
             urlPaperless = integracion.url;
             tokenPaperlessConfigurado = integracion.token_configurado;
             activoPaperless = integracion.activo;
+        } else if (integracion.clave === 'NETBIRD') {
+            urlNetbird = integracion.url;
+            activoNetbird = integracion.activo;
         }
     }
 
@@ -190,6 +197,55 @@
             app.avisar(String(error), 'error');
         } finally {
             probandoPaperless = false;
+        }
+    }
+
+    async function guardarNetbird(): Promise<Integracion | null> {
+        guardando = 'NETBIRD';
+        try {
+            const actualizada = await api<Integracion>(
+                'PUT',
+                '/api/v1/integraciones/NETBIRD',
+                {
+                    url: urlNetbird.trim(),
+                    token: null,
+                    activo: activoNetbird
+                }
+            );
+            aplicar(actualizada);
+            return actualizada;
+        } catch (error) {
+            app.avisar(String(error), 'error');
+            return null;
+        } finally {
+            guardando = null;
+        }
+    }
+
+    async function guardarNetbirdConfig() {
+        const actualizada = await guardarNetbird();
+        if (actualizada) app.avisar('Configuración de NetBird guardada');
+    }
+
+    async function probarNetbird() {
+        probandoNetbird = true;
+        try {
+            const guardada = await guardarNetbird();
+            if (!guardada) return;
+            if (!guardada.activo) {
+                app.avisar('Active la integración NetBird antes de probar', 'error');
+                return;
+            }
+            const resultado = await api<{ ok: boolean; mensaje: string }>(
+                'POST',
+                '/api/v1/integraciones/netbird/probar',
+                {}
+            );
+            app.avisar(resultado.mensaje || 'Conexión a través de NetBird correcta');
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            probandoNetbird = false;
         }
     }
 
@@ -541,6 +597,64 @@
                     <span class="insignia bg-emerald-100 text-emerald-700">Token configurado</span>
                 {/if}
             </div>
+        </section>
+
+        <section class="tarjeta space-y-4 p-4">
+            <div>
+                <h3 class="text-sm font-semibold text-slate-700">NetBird (proxy de salida)</h3>
+                <p class="mt-1 text-sm text-slate-500">
+                    Si el servidor ya está conectado a NetBird mediante un proxy SOCKS5 o HTTP,
+                    configúrelo aquí para que la API envíe por ese proxy las conexiones a
+                    Paperless-ngx y a la API de consulta de expedientes. Esta pantalla no instala
+                    ni administra el cliente NetBird.
+                </p>
+            </div>
+
+            <div class="grid gap-3 md:grid-cols-2">
+                <label class="block text-sm md:col-span-2">
+                    <span class="mb-1 block font-medium text-slate-600">URL del proxy NetBird</span>
+                    <input
+                        class="campo font-mono text-xs"
+                        type="text"
+                        bind:value={urlNetbird}
+                        placeholder="socks5h://netbird:1080"
+                    />
+                    <span class="mt-1 block text-xs text-slate-500">
+                        Esquemas permitidos: <code>socks5</code>, <code>socks5h</code>,
+                        <code>http</code> y <code>https</code>; incluya host y puerto. No escriba
+                        usuario ni contraseña en la URL.
+                    </span>
+                </label>
+
+                <label class="flex items-end gap-2 pb-2 text-sm text-slate-700">
+                    <input type="checkbox" bind:checked={activoNetbird} />
+                    Integración activa
+                </label>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <button
+                    class="btn-primario px-3 py-1.5 text-xs"
+                    type="button"
+                    onclick={guardarNetbirdConfig}
+                    disabled={guardando === 'NETBIRD'}
+                >
+                    {guardando === 'NETBIRD' ? 'Guardando…' : 'Guardar'}
+                </button>
+                <button
+                    class="btn-secundario px-3 py-1.5 text-xs"
+                    type="button"
+                    onclick={probarNetbird}
+                    disabled={probandoNetbird || guardando === 'NETBIRD'}
+                >
+                    {probandoNetbird ? 'Probando…' : 'Probar conexión'}
+                </button>
+            </div>
+
+            <p class="text-xs text-slate-500">
+                Probar conexión guarda primero estos datos y verifica, a través del proxy, que la
+                API alcanza la URL base configurada de Paperless-ngx.
+            </p>
         </section>
 
         <section class="tarjeta space-y-4 p-4">

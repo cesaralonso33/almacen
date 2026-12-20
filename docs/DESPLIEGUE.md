@@ -317,6 +317,21 @@ Alternativas recomendadas, en orden:
 
 Planifique migrar a TLS: el modo HTTP es una contingencia, no un estado final.
 
+## NetBird para integraciones privadas
+
+La API puede usar un proxy SOCKS5 o HTTP de NetBird para alcanzar Paperless-ngx o la API de
+consulta de expedientes en una red privada. El cliente NetBird y su proxy se instalan y conectan
+fuera de esta aplicación; después, en **Configuración → NetBird (proxy de salida)**:
+
+1. Capture la URL del proxy, por ejemplo `socks5h://netbird:1080` o `http://127.0.0.1:3128`.
+2. Active la integración y guarde. La API usará el proxy en Paperless-ngx y en la consulta de
+   expedientes; Microsoft To Do no lo usa.
+3. Use **Probar conexión** para verificar, a través del proxy, que el servidor alcanza la URL base
+   configurada de Paperless-ngx.
+
+No escriba usuario ni contraseña en la URL. Si la integración está inactiva, la API se conecta
+directamente como antes.
+
 ## Coexistencia con Portainer
 
 Portainer usa por omisión **9443** (interfaz), **8000** (Edge) y opcionalmente **9000**; este

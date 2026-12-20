@@ -183,7 +183,8 @@ manda la dirección guardada en la pantalla de acceso.
 - Expedientes con total, resumen por estado, filtros avanzados compactos y paginación del servidor; la tabla ocupa la altura disponible y se desplaza internamente.
 - **Exportar Excel** en Expedientes (solo administrador): descarga el inventario con los filtros activos.
 - **Editar descripción** de un expediente desde su detalle (Administrador y Almacén), con registro en el historial.
-- **Configuración de integraciones** (solo administrador, con validación de rol en servidor e interfaz): URL y token de la API que consulta expedientes y de Paperless-ngx.
+- **Configuración de integraciones** (solo administrador, con validación de rol en servidor e interfaz): URL y token de la API que consulta expedientes y de Paperless-ngx, y proxy NetBird opcional para las llamadas a servicios privados.
+- **NetBird (proxy de salida)**: en Configuración se registra la URL de un proxy SOCKS5/HTTP (`socks5`, `socks5h`, `http` o `https`) ya disponible en el servidor; cuando está activo, la API lo usa para Paperless-ngx y la consulta de expedientes. Incluye prueba de conexión contra la URL configurada de Paperless-ngx.
 - En DARFES, **Consultar expediente** llena nombre, correo y teléfono desde la API externa (la CURP solo si la API la devuelve), y **Importar desde Paperless** adjunta un documento por su ID.
 - Sesión de 24 horas y cierre automático tras 18 horas sin actividad. El escritorio renueva el token de acceso automáticamente.
 - Actualización firmada del escritorio desde `https://<dominio>/updates/latest.json`.

@@ -138,6 +138,10 @@ pub fn router(estado: AppState) -> Router {
             post(integraciones::probar_paperless),
         )
         .route(
+            "/api/v1/integraciones/netbird/probar",
+            post(integraciones::probar_netbird),
+        )
+        .route(
             "/api/v1/microsoft-todo",
             get(microsoft_todo::obtener).put(microsoft_todo::guardar),
         )

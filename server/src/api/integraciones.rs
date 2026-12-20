@@ -20,6 +20,129 @@ use crate::{
 
 const CLAVE_EXPEDIENTE: &str = "EXPEDIENTE";
 const CLAVE_PAPERLESS: &str = "PAPERLESS";
+const CLAVE_NETBIRD: &str = "NETBIRD";
+
+/// Valida la URL del proxy NetBird. No admite credenciales incrustadas para
+/// evitar secretos en la URL, la respuesta de configuración y la auditoría.
+fn validar_url_proxy(valor: &str, activo: bool) -> Result<String, ApiError> {
+    let url = valor.trim().trim_end_matches('/').to_string();
+    if url.is_empty() {
+        if activo {
+            return Err(ApiError::inprocesable(
+                "La URL del proxy NetBird es obligatoria cuando la integración está activa",
+            ));
+        }
+        return Ok(url);
+    }
+    if url.chars().count() > 500 {
+        return Err(ApiError::inprocesable("La URL del proxy NetBird es demasiado larga"));
+    }
+    let analizada = url::Url::parse(&url)
+        .map_err(|_| ApiError::inprocesable("La URL del proxy NetBird no es válida"))?;
+    if !matches!(analizada.scheme(), "socks5" | "socks5h" | "http" | "https") {
+        return Err(ApiError::inprocesable(
+            "El proxy NetBird debe usar socks5, socks5h, http o https",
+        ));
+    }
+    if analizada.host_str().map(str::is_empty).unwrap_or(true) {
+        return Err(ApiError::inprocesable(
+            "La URL del proxy NetBird debe incluir el host",
+        ));
+    }
+    if analizada.port().is_none() {
+        return Err(ApiError::inprocesable(
+            "La URL del proxy NetBird debe incluir el puerto",
+        ));
+    }
+    if !analizada.username().is_empty() || analizada.password().is_some() {
+        return Err(ApiError::inprocesable(
+            "La URL del proxy NetBird no debe incluir usuario ni contraseña",
+        ));
+    }
+    if !analizada.path().is_empty() && analizada.path() != "/" {
+        return Err(ApiError::inprocesable(
+            "La URL del proxy NetBird no debe incluir una ruta",
+        ));
+    }
+    if analizada.query().is_some() || analizada.fragment().is_some() {
+        return Err(ApiError::inprocesable(
+            "La URL del proxy NetBird no debe incluir consulta ni fragmento",
+        ));
+    }
+    Ok(url)
+}
+
+fn proxy_activo(url: &str, activo: bool) -> Result<Option<String>, ApiError> {
+    if !activo {
+        return Ok(None);
+    }
+    let url = validar_url_proxy(url, true).map_err(|error| {
+        ApiError::conflicto(format!(
+            "La configuración del proxy NetBird no es válida: {}",
+            error.mensaje
+        ))
+    })?;
+    Ok(Some(url))
+}
+
+async fn cargar_proxy_netbird(app: &AppState) -> Result<Option<String>, ApiError> {
+    let fila: Option<(String, bool)> = sqlx::query_as(
+        "SELECT url, activo FROM integraciones WHERE clave = $1",
+    )
+    .bind(CLAVE_NETBIRD)
+    .fetch_optional(&app.db)
+    .await?;
+    match fila {
+        Some((url, activo)) => proxy_activo(&url, activo),
+        None => Ok(None),
+    }
+}
+
+fn construir_cliente_http(
+    proxy: Option<&str>,
+    timeout: Duration,
+) -> Result<reqwest::Client, reqwest::Error> {
+    let mut constructor = reqwest::Client::builder().timeout(timeout);
+    if let Some(url) = proxy {
+        constructor = constructor.proxy(reqwest::Proxy::all(url)?);
+    }
+    constructor.build()
+}
+
+async fn cliente_integracion(
+    app: &AppState,
+    timeout: Duration,
+) -> Result<reqwest::Client, ApiError> {
+    let proxy = cargar_proxy_netbird(app).await?;
+    construir_cliente_http(proxy.as_deref(), timeout).map_err(|error| {
+        ApiError::interno(format!("No se pudo preparar la conexión HTTP: {error}"))
+    })
+}
+
+fn evaluar_estado_prueba_proxy(estado: reqwest::StatusCode) -> Result<String, ApiError> {
+    if estado == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        return Err(ApiError::interno(
+            "El proxy NetBird solicitó autenticación (HTTP 407); el configurador no admite credenciales en el proxy",
+        ));
+    }
+    if estado.is_server_error() {
+        return Err(ApiError::interno(format!(
+            "El proxy NetBird o Paperless-ngx respondió con HTTP {}; verifique que NetBird esté conectado y la URL de Paperless",
+            estado.as_u16()
+        )));
+    }
+    if estado.is_success() {
+        Ok(format!(
+            "Conexión a través del proxy NetBird correcta (Paperless-ngx respondió HTTP {})",
+            estado.as_u16()
+        ))
+    } else {
+        Ok(format!(
+            "El proxy NetBird funcionó; Paperless-ngx respondió HTTP {} (revise la URL y el token de Paperless)",
+            estado.as_u16()
+        ))
+    }
+}
 
 /// Quita la barra final y el sufijo `/api` que suele copiarse de la
 /// documentación de Paperless-ngx; las rutas se construyen con `/api/...`.
@@ -37,6 +160,22 @@ fn detalle_http_paperless(estado: reqwest::StatusCode) -> &'static str {
         404 => "verifique la URL base, sin /api",
         _ => "revise la configuración y el servidor de Paperless-ngx",
     }
+}
+
+/// Recorre la cadena de causas para mostrar el motivo real de un fallo de red
+/// (por ejemplo, conexión rechazada, timeout o error de resolución DNS).
+fn describir_error(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut detalle = error.to_string();
+    let mut fuente = error.source();
+    while let Some(causa) = fuente {
+        let texto = causa.to_string();
+        if !texto.is_empty() && !detalle.contains(&texto) {
+            detalle.push_str(": ");
+            detalle.push_str(&texto);
+        }
+        fuente = causa.source();
+    }
+    detalle
 }
 
 #[derive(Deserialize)]
@@ -115,29 +254,33 @@ pub async fn guardar(
         ));
     }
     let clave = clave.trim().to_uppercase();
-    if clave != CLAVE_EXPEDIENTE && clave != CLAVE_PAPERLESS {
+    if clave != CLAVE_EXPEDIENTE && clave != CLAVE_PAPERLESS && clave != CLAVE_NETBIRD {
         return Err(ApiError::no_encontrado("Integración no encontrada"));
     }
 
-    let url = normalizar_url(&input.url);
-    if !url.is_empty() {
-        let analizada = url::Url::parse(&url)
-            .map_err(|_| ApiError::inprocesable("La URL de la integración no es válida"))?;
-        if !matches!(analizada.scheme(), "http" | "https") {
-            return Err(ApiError::inprocesable(
-                "La URL de la integración debe usar http o https",
-            ));
+    let (url, token) = if clave == CLAVE_NETBIRD {
+        (validar_url_proxy(&input.url, input.activo)?, None)
+    } else {
+        let url = normalizar_url(&input.url);
+        if !url.is_empty() {
+            let analizada = url::Url::parse(&url)
+                .map_err(|_| ApiError::inprocesable("La URL de la integración no es válida"))?;
+            if !matches!(analizada.scheme(), "http" | "https") {
+                return Err(ApiError::inprocesable(
+                    "La URL de la integración debe usar http o https",
+                ));
+            }
+            if url.chars().count() > 500 {
+                return Err(ApiError::inprocesable("La URL es demasiado larga"));
+            }
         }
-        if url.chars().count() > 500 {
-            return Err(ApiError::inprocesable("La URL es demasiado larga"));
-        }
-    }
-
-    let token = input
-        .token
-        .as_deref()
-        .map(str::trim)
-        .filter(|valor| !valor.is_empty());
+        let token = input
+            .token
+            .as_deref()
+            .map(str::trim)
+            .filter(|valor| !valor.is_empty());
+        (url, token)
+    };
 
     let fila = sqlx::query_as::<_, (String, String, bool, bool, Value, DateTime<Utc>)>(
         "UPDATE integraciones
@@ -230,10 +373,7 @@ pub async fn consultar_expediente(
     }
 
     let integracion = configurar(&app, CLAVE_EXPEDIENTE).await?;
-    let cliente = reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|error| ApiError::interno(format!("No se pudo preparar la consulta: {error}")))?;
+    let cliente = cliente_integracion(&app, Duration::from_secs(12)).await?;
 
     let respuesta = cliente
         .post(&integracion.url)
@@ -242,8 +382,11 @@ pub async fn consultar_expediente(
         .send()
         .await
         .map_err(|error| {
-            tracing::error!(?error, "falló la conexión con la API de expedientes");
-            ApiError::interno("No se pudo conectar con la API de expedientes")
+            let detalle = describir_error(&error);
+            tracing::error!(error = %detalle, "falló la conexión con la API de expedientes");
+            ApiError::interno(format!(
+                "No se pudo conectar con la API de expedientes: {detalle}"
+            ))
         })?;
 
     let estado = respuesta.status();
@@ -297,10 +440,7 @@ pub async fn probar_paperless(
         ));
     }
     let integracion = configurar(&app, CLAVE_PAPERLESS).await?;
-    let cliente = reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|error| ApiError::interno(format!("No se pudo preparar la prueba: {error}")))?;
+    let cliente = cliente_integracion(&app, Duration::from_secs(12)).await?;
 
     let respuesta = cliente
         .get(format!("{}/api/documents/?page_size=1", integracion.url))
@@ -311,9 +451,10 @@ pub async fn probar_paperless(
         .send()
         .await
         .map_err(|error| {
-            tracing::error!(?error, "falló la conexión con Paperless");
+            let detalle = describir_error(&error);
+            tracing::error!(error = %detalle, "falló la conexión con Paperless");
             ApiError::interno(format!(
-                "No se pudo conectar con Paperless-ngx: {error}"
+                "No se pudo conectar con Paperless-ngx: {detalle}"
             ))
         })?;
 
@@ -331,6 +472,70 @@ pub async fn probar_paperless(
     Ok(Json(json!({
         "ok": true,
         "mensaje": "Conexión con Paperless-ngx correcta"
+    })))
+}
+
+pub async fn probar_netbird(
+    State(app): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, ApiError> {
+    user.exigir("admin:integraciones")?;
+    if !user.es_administrador() {
+        return Err(ApiError::prohibido(
+            "Solo el administrador puede probar la configuración de NetBird",
+        ));
+    }
+    let Some(proxy) = cargar_proxy_netbird(&app).await? else {
+        return Err(ApiError::conflicto(
+            "La integración NetBird no está activa o no tiene URL de proxy configurada",
+        ));
+    };
+    let cliente = construir_cliente_http(Some(&proxy), Duration::from_secs(12)).map_err(
+        |error| ApiError::interno(format!("No se pudo preparar la prueba del proxy: {error}")),
+    )?;
+
+    let paperless: Option<(String, String)> = sqlx::query_as(
+        "SELECT url, token FROM integraciones WHERE clave = $1",
+    )
+    .bind(CLAVE_PAPERLESS)
+    .fetch_optional(&app.db)
+    .await?;
+    let Some((url_paperless, token_paperless)) = paperless else {
+        return Err(ApiError::conflicto(
+            "Configure la URL base de Paperless-ngx antes de probar NetBird",
+        ));
+    };
+    let url_paperless = normalizar_url(&url_paperless);
+    if url_paperless.is_empty() {
+        return Err(ApiError::conflicto(
+            "Configure la URL base de Paperless-ngx antes de probar NetBird",
+        ));
+    }
+
+    let mut solicitud = cliente.get(format!(
+        "{}/api/documents/?page_size=1",
+        url_paperless
+    ));
+    if !token_paperless.is_empty() {
+        solicitud = solicitud.header(
+            "Authorization",
+            format!("Token {}", token_paperless),
+        );
+    }
+    let respuesta = solicitud.send().await.map_err(|error| {
+        let detalle = describir_error(&error);
+        tracing::error!(error = %detalle, "falló la conexión a través del proxy NetBird");
+        ApiError::interno(format!(
+            "No se pudo conectar a través del proxy NetBird: {detalle}"
+        ))
+    })?;
+    let estado = respuesta.status();
+    let mensaje = evaluar_estado_prueba_proxy(estado)?;
+
+    Ok(Json(json!({
+        "ok": true,
+        "estado_http": estado.as_u16(),
+        "mensaje": mensaje,
     })))
 }
 
@@ -369,10 +574,7 @@ pub async fn importar_paperless(
     };
 
     let integracion = configurar(&app, CLAVE_PAPERLESS).await?;
-    let cliente = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| ApiError::interno(format!("No se pudo preparar la importación: {error}")))?;
+    let cliente = cliente_integracion(&app, Duration::from_secs(30)).await?;
 
     let respuesta = cliente
         .get(format!(
@@ -386,9 +588,10 @@ pub async fn importar_paperless(
         .send()
         .await
         .map_err(|error| {
-            tracing::error!(?error, "falló la conexión con Paperless");
+            let detalle = describir_error(&error);
+            tracing::error!(error = %detalle, "falló la conexión con Paperless");
             ApiError::interno(format!(
-                "No se pudo conectar con Paperless-ngx: {error}"
+                "No se pudo conectar con Paperless-ngx: {detalle}"
             ))
         })?;
 
@@ -493,4 +696,125 @@ pub async fn importar_paperless(
         "tamano": bytes.len(),
         "coincide": coincide,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        construir_cliente_http, describir_error, evaluar_estado_prueba_proxy, proxy_activo,
+        validar_url_proxy,
+    };
+    use std::fmt;
+    use std::time::Duration;
+
+    #[derive(Debug)]
+    struct ErrorExterno {
+        fuente: std::io::Error,
+    }
+
+    impl fmt::Display for ErrorExterno {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("fallo de conexión")
+        }
+    }
+
+    impl std::error::Error for ErrorExterno {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.fuente)
+        }
+    }
+
+    #[test]
+    fn incluye_las_causas_subyacentes() {
+        let error = ErrorExterno {
+            fuente: std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "conexión rechazada",
+            ),
+        };
+        assert_eq!(
+            describir_error(&error),
+            "fallo de conexión: conexión rechazada"
+        );
+    }
+
+    #[test]
+    fn acepta_proxies_socks_y_http() {
+        assert_eq!(
+            validar_url_proxy(" socks5h://netbird:1080 ", true).unwrap(),
+            "socks5h://netbird:1080"
+        );
+        assert_eq!(
+            validar_url_proxy("http://127.0.0.1:3128/", true).unwrap(),
+            "http://127.0.0.1:3128"
+        );
+        assert!(validar_url_proxy("socks5://10.0.0.2:1080", false).is_ok());
+        assert_eq!(validar_url_proxy("   ", false).unwrap(), "");
+    }
+
+    #[test]
+    fn rechaza_proxies_invalidos() {
+        let invalidos = [
+            "",
+            "ftp://host:21",
+            "socks5h://host",
+            "http://host",
+            "socks5h://usuario:clave@host:1080",
+            "socks5h://host:1080/ruta",
+            "socks5h://host:1080?consulta=1",
+            "socks5h://host:1080#fragmento",
+        ];
+        for url in invalidos {
+            assert!(validar_url_proxy(url, true).is_err(), "debió rechazar {url}");
+        }
+    }
+
+    #[test]
+    fn construye_cliente_con_y_sin_proxy() {
+        let con_socks = construir_cliente_http(
+            Some("socks5h://127.0.0.1:1080"),
+            Duration::from_secs(5),
+        )
+        .expect("debe aceptar proxy socks5h");
+        drop(con_socks);
+        let con_http = construir_cliente_http(
+            Some("http://127.0.0.1:3128"),
+            Duration::from_secs(5),
+        )
+        .expect("debe aceptar proxy http");
+        drop(con_http);
+        let sin_proxy = construir_cliente_http(None, Duration::from_secs(5))
+            .expect("debe construir cliente sin proxy");
+        drop(sin_proxy);
+    }
+
+    #[test]
+    fn proxy_inactivo_no_se_aplica() {
+        assert!(proxy_activo("socks5h://netbird:1080", false)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            proxy_activo("socks5h://netbird:1080", true)
+                .unwrap()
+                .as_deref(),
+            Some("socks5h://netbird:1080")
+        );
+    }
+
+    #[test]
+    fn proxy_activo_sin_url_falla() {
+        assert!(proxy_activo("", true).is_err());
+    }
+
+    #[test]
+    fn clasifica_la_respuesta_de_la_prueba_del_proxy() {
+        assert!(evaluar_estado_prueba_proxy(reqwest::StatusCode::OK)
+            .unwrap()
+            .contains("HTTP 200"));
+        assert!(evaluar_estado_prueba_proxy(reqwest::StatusCode::UNAUTHORIZED)
+            .unwrap()
+            .contains("HTTP 401"));
+        assert!(evaluar_estado_prueba_proxy(reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED).is_err());
+        assert!(evaluar_estado_prueba_proxy(reqwest::StatusCode::BAD_GATEWAY).is_err());
+    }
 }

@@ -151,6 +151,15 @@
             (valor) => Boolean(valor)
         ).length
     );
+    const maxPorBanco = $derived(
+        Math.max(
+            1,
+            ...(reportes?.por_banco ?? []).map((item: any) => Number(item.total) || 0)
+        )
+    );
+    const maxDocumentos = $derived(
+        Math.max(1, ...pares(reportes?.documentos).map((item) => item.total || 0))
+    );
 
     onMount(() => {
         cargarColumnas();
@@ -162,6 +171,10 @@
         return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(
             hoy.getDate()
         ).padStart(2, '0')}`;
+    }
+
+    function mayusculas(valor: unknown): string {
+        return valor === null || valor === undefined ? '' : String(valor).toUpperCase();
     }
 
     function vacioArchivos(): Archivos {
@@ -273,23 +286,26 @@
         archivos = vacioArchivos();
         errorFormulario = '';
         form = {
-            numero_darfe: registro.numero_darfe,
+            numero_darfe: mayusculas(registro.numero_darfe),
             fecha: registro.fecha,
-            nombre: registro.nombre,
-            expediente: registro.expediente ?? '',
-            registro: registro.registro ?? '',
-            banco: registro.banco ?? '',
-            curp: registro.curp ?? '',
-            rfc: registro.rfc ?? '',
-            telefono: registro.telefono ?? '',
-            correo: registro.correo ?? '',
-            descripcion: registro.descripcion ?? '',
+            nombre: mayusculas(registro.nombre),
+            expediente: mayusculas(registro.expediente),
+            registro: mayusculas(registro.registro),
+            banco: mayusculas(registro.banco),
+            curp: mayusculas(registro.curp),
+            rfc: mayusculas(registro.rfc),
+            telefono: mayusculas(registro.telefono),
+            correo: mayusculas(registro.correo),
+            descripcion: mayusculas(registro.descripcion),
             monto: String(registro.monto ?? ''),
-            numero_cuenta: registro.numero_cuenta ?? '',
-            tipo: registro.tipo ?? 'REEMBOLSO',
-            estatus: registro.estatus,
+            numero_cuenta: mayusculas(registro.numero_cuenta),
+            tipo: mayusculas(registro.tipo ?? 'REEMBOLSO'),
+            estatus: mayusculas(registro.estatus),
             campos_extra: Array.isArray(registro.campos_extra)
-                ? registro.campos_extra.map((campo: any) => ({ nombre: campo.nombre, valor: campo.valor }))
+                ? registro.campos_extra.map((campo: any) => ({
+                      nombre: mayusculas(campo.nombre),
+                      valor: mayusculas(campo.valor)
+                  }))
                 : []
         };
         modal = true;
@@ -489,7 +505,7 @@
 
         const nombre = textoDeposito(datos?.nombre);
         if (nombre) {
-            form.nombre = nombre.slice(0, 200);
+            form.nombre = mayusculas(nombre).slice(0, 200);
             cargados.push('Nombre del beneficiario');
         } else {
             ausentes.push('Nombre del beneficiario');
@@ -497,7 +513,7 @@
 
         const cuenta = textoDeposito(datos?.numero_cuenta);
         if (cuenta) {
-            form.numero_cuenta = cuenta.slice(0, 50);
+            form.numero_cuenta = mayusculas(cuenta).slice(0, 50);
             cargados.push('Cuenta/CLABE/Celular');
         } else {
             ausentes.push('Cuenta/CLABE/Celular');
@@ -505,7 +521,7 @@
 
         const rfc = textoDeposito(datos?.rfc);
         if (rfc) {
-            form.rfc = rfc.toUpperCase().slice(0, 13);
+            form.rfc = mayusculas(rfc).slice(0, 13);
             cargados.push('RFC del beneficiario');
         } else {
             ausentes.push('RFC del beneficiario');
@@ -513,7 +529,7 @@
 
         const banco = textoDeposito(datos?.banco);
         if (banco) {
-            form.banco = banco.slice(0, 120);
+            form.banco = mayusculas(banco).slice(0, 120);
             cargados.push('Banco destino');
         } else {
             ausentes.push('Banco destino');
@@ -544,7 +560,7 @@
             notaCanasta =
                 ' El concepto no se copió porque el tipo CANASTA genera la descripción automáticamente.';
         } else if (concepto) {
-            form.descripcion = concepto.slice(0, 500);
+            form.descripcion = mayusculas(concepto).slice(0, 500);
             cargados.push('Concepto de la transferencia');
         } else {
             ausentes.push('Concepto de la transferencia');
@@ -611,24 +627,27 @@
 
     async function persistir(): Promise<{ ids: string[]; depositoCoincide: boolean | null }> {
         const cuerpo = {
-            numero_darfe: form.numero_darfe,
+            numero_darfe: mayusculas(form.numero_darfe),
             fecha: form.fecha,
-            nombre: form.nombre,
+            nombre: mayusculas(form.nombre),
             expediente: normalizarExpediente(form.expediente),
-            registro: form.registro,
-            banco: form.banco,
-            curp: form.curp,
-            rfc: form.rfc,
-            telefono: form.telefono,
-            correo: form.correo,
-            descripcion: form.descripcion,
+            registro: mayusculas(form.registro),
+            banco: mayusculas(form.banco),
+            curp: mayusculas(form.curp),
+            rfc: mayusculas(form.rfc),
+            telefono: mayusculas(form.telefono),
+            correo: mayusculas(form.correo),
+            descripcion: mayusculas(form.descripcion),
             monto: Number(form.monto),
-            numero_cuenta: form.numero_cuenta,
-            tipo: form.tipo,
-            estatus: form.estatus,
-            campos_extra: form.campos_extra.filter(
-                (campo) => campo.nombre.trim() !== '' || campo.valor.trim() !== ''
-            )
+            numero_cuenta: mayusculas(form.numero_cuenta),
+            tipo: mayusculas(form.tipo),
+            estatus: mayusculas(form.estatus),
+            campos_extra: form.campos_extra
+                .filter((campo) => campo.nombre.trim() !== '' || campo.valor.trim() !== '')
+                .map((campo) => ({
+                    nombre: mayusculas(campo.nombre),
+                    valor: mayusculas(campo.valor)
+                }))
         };
         let ids: string[] = [];
         if (editandoId) {
@@ -838,7 +857,7 @@
     }
 
     function normalizarExpediente(valor: string): string {
-        const texto = valor.trim();
+        const texto = valor.trim().toUpperCase();
         const indice = texto.indexOf('/');
         if (indice <= 0) return texto;
         const prefijo = texto.slice(0, indice);
@@ -861,10 +880,10 @@
                 '/api/v1/integraciones/expediente/consultar',
                 { expediente: numero }
             );
-            if (datos.nombre) form.nombre = datos.nombre;
-            if (datos.correo) form.correo = datos.correo;
-            if (datos.telefono) form.telefono = datos.telefono;
-            if (datos.curp) form.curp = datos.curp;
+            if (datos.nombre) form.nombre = mayusculas(datos.nombre);
+            if (datos.correo) form.correo = mayusculas(datos.correo);
+            if (datos.telefono) form.telefono = mayusculas(datos.telefono);
+            if (datos.curp) form.curp = mayusculas(datos.curp);
             avisoConsulta = datos.curp
                 ? 'Datos cargados desde la API'
                 : 'Datos cargados; la API no devolvió CURP';
@@ -963,41 +982,48 @@
     }
 
     function claseEstatus(estatus: string): string {
-        if (estatus === 'COMPLETO') return 'bg-emerald-100 text-emerald-700';
-        if (estatus === 'INCOMPLETO') return 'bg-amber-100 text-amber-700';
-        return 'bg-red-100 text-red-700';
+        if (estatus === 'COMPLETO') return 'bg-emerald-50 text-emerald-700';
+        if (estatus === 'INCOMPLETO') return 'bg-amber-50 text-amber-700';
+        return 'bg-rose-50 text-rose-700';
     }
 
     function pares(valor: any): Array<{ clave: string; total: number }> {
         if (!valor || typeof valor !== 'object') return [];
         return Object.entries(valor).map(([clave, total]) => ({ clave, total: Number(total) }));
     }
+
+    function anchoBarra(total: number, maximo: number): string {
+        if (!total || total <= 0) return '0%';
+        return `${Math.max(4, Math.round((total / maximo) * 100))}%`;
+    }
 </script>
 
 <svelte:window onclick={cerrarMenuColumnas} onkeydown={alPresionarTecla} />
 
-<div class="space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-            <p class="text-sm text-slate-500">
+<div class="space-y-5">
+    <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div class="min-w-0">
+            <h2 class="text-lg font-semibold tracking-tight text-slate-900">DARFEs</h2>
+            <p class="mt-0.5 text-sm text-slate-500">
                 {#if pestana === 'registros'}
-                    {total} {total === 1 ? 'registro' : 'registros'} · registro, documentos y reportes
+                    {total} {total === 1 ? 'registro' : 'registros'} · Apoyos, documentos y
+                    comprobantes
                 {:else}
-                    Reportes e indicadores
+                    Resumen e indicadores de los DARFEs
                 {/if}
             </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
             <div
-                class="inline-flex rounded-lg bg-slate-100 p-0.5"
+                class="inline-flex rounded-lg border border-slate-200 bg-white p-0.5"
                 role="tablist"
                 aria-label="Vista de DARFES"
             >
                 <button
                     class="rounded-md px-3 py-1.5 text-xs font-medium transition {pestana ===
                     'registros'
-                        ? 'bg-white text-slate-800 shadow-sm'
-                        : 'text-slate-500 hover:text-slate-700'}"
+                        ? 'bg-institucional-50 text-institucional-700'
+                        : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'}"
                     type="button"
                     role="tab"
                     aria-selected={pestana === 'registros'}
@@ -1011,8 +1037,8 @@
                 <button
                     class="rounded-md px-3 py-1.5 text-xs font-medium transition {pestana ===
                     'reportes'
-                        ? 'bg-white text-slate-800 shadow-sm'
-                        : 'text-slate-500 hover:text-slate-700'}"
+                        ? 'bg-institucional-50 text-institucional-700'
+                        : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'}"
                     type="button"
                     role="tab"
                     aria-selected={pestana === 'reportes'}
@@ -1025,7 +1051,7 @@
                 </button>
             </div>
             {#if pestana === 'registros' && app.permiso('darfes:crear')}
-                <button class="btn-primario px-3 py-1.5 text-xs" type="button" onclick={abrirNuevo}>
+                <button class="btn-primario px-3.5 py-2 text-xs" type="button" onclick={abrirNuevo}>
                     <svg
                         class="h-3.5 w-3.5"
                         viewBox="0 0 24 24"
@@ -1041,16 +1067,19 @@
                 </button>
             {/if}
         </div>
-    </div>
+    </header>
 
     {#if pestana === 'registros'}
-        <section class="tarjeta overflow-hidden" aria-busy={cargando}>
+        <section
+            class="tarjeta {menuColumnas ? 'overflow-visible' : 'overflow-hidden'}"
+            aria-busy={cargando}
+        >
             {#if cargando}
                 <div class="h-0.5 w-full overflow-hidden bg-slate-100" aria-hidden="true">
                     <div class="h-full w-1/3 animate-pulse rounded-full bg-institucional-500"></div>
                 </div>
             {/if}
-            <div class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2">
+            <div class="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4">
                 <div class="relative min-w-0 flex-1 sm:min-w-64">
                     <svg
                         class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -1065,37 +1094,24 @@
                         <path d="m20 20-3.5-3.5" />
                     </svg>
                     <input
-                        class="campo border-transparent bg-slate-50 pl-9 focus:bg-white"
-                        placeholder="Buscar número, nombre, expediente, CURP, RFC, teléfono, correo o banco…"
+                        class="campo h-9 border-slate-200 bg-slate-50/70 py-1.5 pl-9 text-sm focus:bg-white"
+                        placeholder="Buscar por número, nombre, expediente, CURP, RFC o banco…"
                         aria-label="Buscar DARFES"
                         bind:value={filtros.buscar}
                         onkeydown={(evento) => evento.key === 'Enter' && buscar()}
                     />
                 </div>
                 <button
-                    class="boton-icono"
+                    class="btn-secundario h-9 px-3 py-1.5 text-xs"
                     type="button"
                     onclick={buscar}
                     disabled={cargando}
-                    aria-label="Buscar"
-                    title={cargando ? 'Buscando…' : 'Buscar'}
                 >
-                    <svg
-                        class="h-4 w-4"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        aria-hidden="true"
-                    >
-                        <circle cx="11" cy="11" r="7" />
-                        <path d="m20 20-3.5-3.5" />
-                    </svg>
+                    {cargando ? 'Buscando…' : 'Buscar'}
                 </button>
-                <div class="ml-auto flex items-center gap-1">
+                <div class="ml-auto flex items-center gap-0.5 border-l border-slate-100 pl-1.5">
                     <button
-                        class="boton-icono relative {avanzado ? 'boton-icono-activo' : ''}"
+                        class="boton-icono relative h-9 w-9 {avanzado ? 'boton-icono-activo' : ''}"
                         type="button"
                         onclick={() => (avanzado = !avanzado)}
                         aria-expanded={avanzado}
@@ -1125,7 +1141,7 @@
                     </button>
                     <div class="relative" bind:this={menuColumnasEl}>
                         <button
-                            class="boton-icono {menuColumnas ? 'boton-icono-activo' : ''}"
+                            class="boton-icono h-9 w-9 {menuColumnas ? 'boton-icono-activo' : ''}"
                             type="button"
                             onclick={() => (menuColumnas = !menuColumnas)}
                             aria-expanded={menuColumnas}
@@ -1148,16 +1164,16 @@
                         </button>
                         {#if menuColumnas}
                             <div
-                                class="absolute right-0 z-20 mt-1 w-64 rounded-lg border border-slate-200 bg-white p-3 shadow-xl"
+                                class="absolute right-0 z-20 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-3 shadow-lg"
                                 role="group"
                                 aria-label="Columnas visibles"
                             >
-                                <p class="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                <p class="mb-2 px-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                                     Columnas visibles
                                 </p>
-                                <div class="space-y-1">
+                                <div class="space-y-0.5">
                                     {#each COLUMNAS as columna}
-                                        <label class="flex items-center gap-2 text-sm text-slate-700">
+                                        <label class="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm text-slate-700 hover:bg-slate-50">
                                             <input
                                                 type="checkbox"
                                                 checked={columnas[columna.clave]}
@@ -1177,7 +1193,7 @@
                     </div>
                     {#if app.permiso('darfes:exportar')}
                         <button
-                            class="boton-icono"
+                            class="boton-icono h-9 w-9"
                             type="button"
                             onclick={exportar}
                             aria-label="Exportar a Excel"
@@ -1203,18 +1219,18 @@
             </div>
 
             {#if avanzado}
-                <div class="grid gap-3 border-b border-slate-100 bg-slate-50/60 px-3 py-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div class="grid gap-3 border-t border-slate-100 bg-slate-50/40 px-3 py-4 sm:grid-cols-2 sm:px-4 lg:grid-cols-5">
                     <label class="block">
-                        <span class="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">Fecha desde</span>
-                        <input class="campo py-1.5 text-xs" type="date" bind:value={filtros.fecha_desde} />
+                        <span class="mb-1 block text-xs font-medium text-slate-600">Fecha desde</span>
+                        <input class="campo h-9 py-1.5 text-xs" type="date" bind:value={filtros.fecha_desde} />
                     </label>
                     <label class="block">
-                        <span class="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">Fecha hasta</span>
-                        <input class="campo py-1.5 text-xs" type="date" bind:value={filtros.fecha_hasta} />
+                        <span class="mb-1 block text-xs font-medium text-slate-600">Fecha hasta</span>
+                        <input class="campo h-9 py-1.5 text-xs" type="date" bind:value={filtros.fecha_hasta} />
                     </label>
                     <label class="block">
-                        <span class="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">Estatus</span>
-                        <select class="campo py-1.5 text-xs" bind:value={filtros.estatus}>
+                        <span class="mb-1 block text-xs font-medium text-slate-600">Estatus</span>
+                        <select class="campo h-9 py-1.5 text-xs" bind:value={filtros.estatus}>
                             <option value="">Todos</option>
                             {#each ESTATUS as estatus}
                                 <option value={estatus}>{estatus}</option>
@@ -1222,30 +1238,30 @@
                         </select>
                     </label>
                     <label class="block">
-                        <span class="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">Banco</span>
-                        <input class="campo py-1.5 text-xs" bind:value={filtros.banco} />
+                        <span class="mb-1 block text-xs font-medium text-slate-600">Banco</span>
+                        <input class="campo h-9 py-1.5 text-xs" bind:value={filtros.banco} />
                     </label>
                     <label class="block">
-                        <span class="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">Tipo</span>
-                        <select class="campo py-1.5 text-xs" bind:value={filtros.tipo}>
+                        <span class="mb-1 block text-xs font-medium text-slate-600">Tipo</span>
+                        <select class="campo h-9 py-1.5 text-xs" bind:value={filtros.tipo}>
                             <option value="">Todos</option>
                             {#each TIPOS as tipo}
                                 <option value={tipo}>{tipo}</option>
                             {/each}
                         </select>
                     </label>
-                    <div class="flex items-end gap-2 sm:col-span-2 lg:col-span-5">
+                    <div class="flex items-end justify-end gap-2 sm:col-span-2 lg:col-span-5">
                         <button class="btn-secundario px-3 py-1.5 text-xs" type="button" onclick={limpiarFiltros}>
-                            Limpiar
+                            Limpiar filtros
                         </button>
                         <button class="btn-primario px-3 py-1.5 text-xs" type="button" onclick={buscar}>
-                            Aplicar
+                            Aplicar filtros
                         </button>
                     </div>
                 </div>
             {/if}
 
-            <div class="max-h-[62vh] overflow-auto">
+            <div class="max-h-[62vh] overflow-auto border-t border-slate-100">
                 <table class="tabla min-w-[1180px]">
                     <thead>
                         <tr>
@@ -1268,23 +1284,19 @@
                         {#each registros as registro (registro.id)}
                             <tr>
                                 {#if columnas.numero_darfe}
-                                    <td class="whitespace-nowrap text-xs leading-5">
-                                        <span class="block font-mono font-medium text-institucional-600">
+                                    <td class="whitespace-nowrap align-top text-xs leading-5">
+                                        <span class="block font-mono font-semibold uppercase text-institucional-700">
                                             {registro.numero_darfe}
                                         </span>
-                                        <span class="block text-slate-500">
-                                            Registro: {registro.registro || '—'}
-                                        </span>
-                                        <span class="block text-slate-500">
-                                            CURP: {registro.curp || '—'}
-                                        </span>
-                                        <span class="block text-slate-500">
-                                            RFC: {registro.rfc || '—'}
+                                        <span class="mt-1 block space-y-0.5 text-[11px] uppercase leading-4 text-slate-500">
+                                            <span class="block">Registro: {registro.registro || '—'}</span>
+                                            <span class="block">CURP: {registro.curp || '—'}</span>
+                                            <span class="block">RFC: {registro.rfc || '—'}</span>
                                         </span>
                                     </td>
                                 {/if}
                                 {#if columnas.folio_formato}
-                                    <td class="whitespace-nowrap font-mono text-xs">
+                                    <td class="whitespace-nowrap font-mono text-xs uppercase">
                                         {registro.folio_formato ?? '—'}
                                     </td>
                                 {/if}
@@ -1292,15 +1304,15 @@
                                     <td>{fechaVisible(registro.fecha)}</td>
                                 {/if}
                                 {#if columnas.nombre}
-                                    <td>{registro.nombre}</td>
+                                    <td class="uppercase">{registro.nombre}</td>
                                 {/if}
                                 {#if columnas.expediente}
-                                    <td class="whitespace-nowrap text-xs text-slate-700">
+                                    <td class="whitespace-nowrap text-xs uppercase text-slate-700">
                                         {registro.expediente || '—'}
                                     </td>
                                 {/if}
                                 {#if columnas.descripcion}
-                                    <td>{registro.descripcion || '—'}</td>
+                                    <td class="uppercase">{registro.descripcion || '—'}</td>
                                 {/if}
                                 {#if columnas.monto}
                                     <td>
@@ -1310,19 +1322,19 @@
                                     </td>
                                 {/if}
                                 {#if columnas.numero_cuenta}
-                                    <td class="whitespace-nowrap font-mono text-xs">
+                                    <td class="whitespace-nowrap font-mono text-xs uppercase">
                                         {registro.numero_cuenta || '—'}
                                     </td>
                                 {/if}
                                 {#if columnas.tipo}
-                                    <td>{registro.tipo}</td>
+                                    <td class="uppercase">{registro.tipo}</td>
                                 {/if}
                                 {#if columnas.banco}
-                                    <td>{registro.banco || '—'}</td>
+                                    <td class="uppercase">{registro.banco || '—'}</td>
                                 {/if}
                                 {#if columnas.estatus}
                                     <td>
-                                        <span class="insignia {claseEstatus(registro.estatus)}">
+                                        <span class="insignia uppercase {claseEstatus(registro.estatus)}">
                                             {registro.estatus}
                                         </span>
                                     </td>
@@ -1333,7 +1345,7 @@
                                             {#each CAMPOS_DOCUMENTO as campo}
                                                 {#if registro.documentos?.includes(campo.clave)}
                                                     <button
-                                                        class="text-xs underline text-institucional-600"
+                                                        class="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-institucional-200 hover:bg-institucional-50 hover:text-institucional-700"
                                                         type="button"
                                                         title={`Ver ${campo.etiqueta}`}
                                                         onclick={() => verDocumento(registro, campo.clave)}
@@ -1345,9 +1357,9 @@
                                             {#if registro.documentos?.includes('DEPOSITO')}
                                                 <span
                                                     class="insignia {registro.deposito_coincide === true
-                                                        ? 'bg-emerald-100 text-emerald-700'
+                                                        ? 'bg-emerald-50 text-emerald-700'
                                                         : registro.deposito_coincide === false
-                                                          ? 'bg-red-100 text-red-700'
+                                                          ? 'bg-rose-50 text-rose-700'
                                                           : 'bg-slate-100 text-slate-600'}"
                                                     title={registro.deposito_coincide === true
                                                         ? 'Cuenta, monto y nombre del depósito coinciden'
@@ -1444,9 +1456,9 @@
                             </tr>
                         {:else}
                             <tr>
-                                <td colspan={columnasVisibles + 1} class="py-8 text-center text-sm text-slate-500">
+                                <td colspan={columnasVisibles + 1} class="px-4 py-14 text-center">
                                     {#if cargando}
-                                        <span class="inline-flex items-center gap-2">
+                                        <span class="inline-flex items-center gap-2 text-sm text-slate-500">
                                             <svg
                                                 class="h-4 w-4 animate-spin text-institucional-500"
                                                 viewBox="0 0 24 24"
@@ -1461,7 +1473,40 @@
                                             Buscando…
                                         </span>
                                     {:else}
-                                        No hay DARFES con esos filtros.
+                                        <div class="mx-auto flex max-w-sm flex-col items-center gap-2">
+                                            <span
+                                                class="flex h-10 w-10 items-center justify-center rounded-full bg-slate-50 text-slate-400 ring-1 ring-inset ring-slate-100"
+                                                aria-hidden="true"
+                                            >
+                                                <svg
+                                                    class="h-5 w-5"
+                                                    viewBox="0 0 24 24"
+                                                    fill="none"
+                                                    stroke="currentColor"
+                                                    stroke-width="1.8"
+                                                    stroke-linecap="round"
+                                                    stroke-linejoin="round"
+                                                >
+                                                    <path d="M14 3v4a1 1 0 0 0 1 1h4" />
+                                                    <path d="M5 3h9l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+                                                    <path d="M8 13h8M8 17h5" />
+                                                </svg>
+                                            </span>
+                                            <p class="text-sm font-medium text-slate-700">Sin resultados</p>
+                                            <p class="text-xs text-slate-500">
+                                                No hay DARFEs que coincidan con la búsqueda o los
+                                                filtros.
+                                            </p>
+                                            {#if filtrosAvanzados > 0 || filtros.buscar.trim()}
+                                                <button
+                                                    class="btn-secundario mt-1 px-3 py-1.5 text-xs"
+                                                    type="button"
+                                                    onclick={limpiarFiltros}
+                                                >
+                                                    Limpiar filtros
+                                                </button>
+                                            {/if}
+                                        </div>
                                     {/if}
                                 </td>
                             </tr>
@@ -1480,57 +1525,89 @@
             />
         </section>
     {:else}
-        <section class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <div class="tarjeta p-4">
-                <p class="text-xs uppercase tracking-wide text-slate-500">Total</p>
-                <p class="mt-1 text-2xl font-semibold text-institucional-600">{reportes?.total ?? 0}</p>
+        <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                <p class="text-xs font-medium text-slate-500">Total</p>
+                <p class="mt-2 text-2xl font-semibold tracking-tight text-institucional-700">
+                    {reportes?.total ?? 0}
+                </p>
             </div>
             {#each pares(reportes?.por_estatus) as item}
-                <div class="tarjeta p-4">
-                    <p class="text-xs uppercase tracking-wide text-slate-500">{item.clave}</p>
-                    <p class="mt-1 text-2xl font-semibold text-institucional-600">{item.total}</p>
+                <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <p class="text-xs font-medium text-slate-500">{item.clave}</p>
+                    <p class="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+                        {item.total}
+                    </p>
                 </div>
             {/each}
         </section>
 
         <div class="grid gap-4 lg:grid-cols-2">
-            <section class="tarjeta p-4">
-                <h3 class="mb-3 text-sm font-semibold text-slate-700">Por banco</h3>
-                {#each reportes?.por_banco ?? [] as item}
-                    <div class="mb-2 flex items-center justify-between gap-3 text-sm">
-                        <span class="truncate text-slate-600">{item.clave}</span>
-                        <span class="font-semibold text-slate-800">{item.total}</span>
-                    </div>
-                {:else}
-                    <p class="text-sm text-slate-500">Sin datos.</p>
-                {/each}
+            <section class="tarjeta p-5">
+                <h3 class="mb-4 text-sm font-semibold text-slate-800">Por banco</h3>
+                <div class="space-y-3">
+                    {#each reportes?.por_banco ?? [] as item}
+                        <div>
+                            <div class="flex items-center justify-between gap-3 text-sm">
+                                <span class="truncate text-slate-600">{item.clave}</span>
+                                <span class="font-semibold tabular-nums text-slate-800">
+                                    {item.total}
+                                </span>
+                            </div>
+                            <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                    class="h-full rounded-full bg-institucional-500 transition-all"
+                                    style:width={anchoBarra(item.total, maxPorBanco)}
+                                ></div>
+                            </div>
+                        </div>
+                    {:else}
+                        <p class="text-sm text-slate-500">Sin datos.</p>
+                    {/each}
+                </div>
             </section>
 
-            <section class="tarjeta p-4">
-                <h3 class="mb-3 text-sm font-semibold text-slate-700">Documentos cargados</h3>
-                {#each pares(reportes?.documentos) as item}
-                    <div class="mb-2 flex items-center justify-between gap-3 text-sm">
-                        <span class="text-slate-600">{item.clave.replaceAll('_', ' ')}</span>
-                        <span class="font-semibold text-slate-800">{item.total}</span>
-                    </div>
-                {:else}
-                    <p class="text-sm text-slate-500">Sin documentos.</p>
-                {/each}
+            <section class="tarjeta p-5">
+                <h3 class="mb-4 text-sm font-semibold text-slate-800">Documentos cargados</h3>
+                <div class="space-y-3">
+                    {#each pares(reportes?.documentos) as item}
+                        <div>
+                            <div class="flex items-center justify-between gap-3 text-sm">
+                                <span class="truncate text-slate-600">
+                                    {item.clave.replaceAll('_', ' ')}
+                                </span>
+                                <span class="font-semibold tabular-nums text-slate-800">
+                                    {item.total}
+                                </span>
+                            </div>
+                            <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                    class="h-full rounded-full bg-institucional-500 transition-all"
+                                    style:width={anchoBarra(item.total, maxDocumentos)}
+                                ></div>
+                            </div>
+                        </div>
+                    {:else}
+                        <p class="text-sm text-slate-500">Sin documentos.</p>
+                    {/each}
+                </div>
             </section>
         </div>
 
-        <section class="tarjeta p-4">
-            <h3 class="mb-3 text-sm font-semibold text-slate-700">Últimos DARFES</h3>
-            <ul class="space-y-2 text-sm">
+        <section class="tarjeta p-5">
+            <h3 class="mb-2 text-sm font-semibold text-slate-800">Últimos DARFEs</h3>
+            <ul class="divide-y divide-slate-100">
                 {#each reportes?.recientes ?? [] as item}
-                    <li class="flex items-center justify-between gap-3 border-b border-slate-100 pb-2">
-                        <span class="font-mono text-xs text-institucional-600">{item.numero_darfe}</span>
-                        <span class="flex-1 truncate text-slate-600">{item.nombre}</span>
-                        <span class="text-slate-500">{fechaVisible(item.fecha)}</span>
+                    <li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
+                        <span class="font-mono text-xs font-semibold text-institucional-700">
+                            {item.numero_darfe}
+                        </span>
+                        <span class="min-w-0 flex-1 truncate uppercase text-slate-600">{item.nombre}</span>
+                        <span class="text-xs text-slate-500">{fechaVisible(item.fecha)}</span>
                         <span class="insignia {claseEstatus(item.estatus)}">{item.estatus}</span>
                     </li>
                 {:else}
-                    <li class="text-slate-500">Sin registros.</li>
+                    <li class="py-4 text-sm text-slate-500">Sin registros.</li>
                 {/each}
             </ul>
         </section>
@@ -1551,11 +1628,11 @@
             }}
         >
             {#if app.esAdministrador()}
-                <section class="rounded-xl border border-institucional-100 bg-gradient-to-br from-institucional-50 via-white to-white p-4 sm:p-5">
+                <section class="rounded-xl border border-slate-200 bg-slate-50/50 p-4 sm:p-5">
                     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div class="flex items-start gap-3">
                             <span
-                                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-institucional-500 text-white shadow-sm"
+                                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-institucional-600 ring-1 ring-slate-200"
                                 aria-hidden="true"
                             >
                                 <svg
@@ -1573,10 +1650,10 @@
                                 </svg>
                             </span>
                             <div class="min-w-0">
-                                <h3 class="text-sm font-semibold text-institucional-700">
+                                <h3 class="text-sm font-semibold text-slate-800">
                                     Leer PDF del depósito
                                 </h3>
-                                <p class="mt-0.5 text-xs leading-relaxed text-slate-600">
+                                <p class="mt-0.5 text-xs leading-relaxed text-slate-500">
                                     Seleccione el comprobante para completar los datos del formulario.
                                     El PDF quedará adjunto como documento de depósito al guardar.
                                 </p>
@@ -1610,7 +1687,7 @@
                     </div>
                     {#if avisoDeposito}
                         <p
-                            class="mt-3 rounded-lg border border-institucional-100 bg-white/80 px-3 py-2 text-xs leading-relaxed text-slate-600"
+                            class="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs leading-relaxed text-slate-600"
                             role="status"
                         >
                             {avisoDeposito}
@@ -1620,20 +1697,20 @@
             {/if}
 
             <div
-                class="sticky top-0 z-10 -mx-4 border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur sm:-mx-5 sm:px-5"
+                class="sticky top-0 z-10 -mx-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:-mx-5 sm:px-5"
             >
                 <div
-                    class="flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1"
+                    class="flex gap-5 overflow-x-auto"
                     role="tablist"
                     aria-label="Secciones del formulario DARFE"
                 >
                     {#each PESTANAS_FORM as pestana}
                         <button
                             id={`tab-${pestana.clave}`}
-                            class="shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition {pestanaForm ===
+                            class="-mb-px shrink-0 whitespace-nowrap border-b-2 py-2.5 text-sm font-medium transition {pestanaForm ===
                             pestana.clave
-                                ? 'bg-white text-institucional-700 shadow-sm'
-                                : 'text-slate-600 hover:bg-white/60'}"
+                                ? 'border-institucional-500 text-institucional-700'
+                                : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'}"
                             type="button"
                             role="tab"
                             aria-selected={pestanaForm === pestana.clave}
@@ -1653,7 +1730,7 @@
                 class="space-y-4"
             >
             {#if pestanaForm === 'generales'}
-                <section class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                <section class="space-y-4">
                     <div class="mb-4">
                         <h3 class="text-sm font-semibold text-slate-800">Identificación del DARFE</h3>
                         <p class="mt-0.5 text-xs text-slate-500">
@@ -1662,20 +1739,20 @@
                     </div>
                     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">No. de DARFE</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">No. de DARFE</span>
                             <input
-                                class="campo font-mono"
+                                class="campo font-mono uppercase"
                                 maxlength="100"
                                 bind:value={form.numero_darfe}
                                 required
                             />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Fecha</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Fecha</span>
                             <input class="campo" type="date" bind:value={form.fecha} required />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Tipo</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Tipo</span>
                             <select class="campo" bind:value={form.tipo} disabled={Boolean(editandoId)}>
                                 {#each TIPOS as tipo}
                                     <option value={tipo}>{tipo}</option>
@@ -1688,7 +1765,7 @@
                             {/if}
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Estatus</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Estatus</span>
                             <select class="campo" bind:value={form.estatus}>
                                 {#each ESTATUS as estatus}
                                     <option value={estatus}>{estatus}</option>
@@ -1696,13 +1773,18 @@
                             </select>
                         </label>
                         <label class="block text-sm md:col-span-2 xl:col-span-4">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Nombre</span>
-                            <input class="campo" maxlength="200" bind:value={form.nombre} required />
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Nombre</span>
+                            <input
+                                class="campo uppercase"
+                                maxlength="200"
+                                bind:value={form.nombre}
+                                required
+                            />
                         </label>
                         <label class="block text-sm md:col-span-2 xl:col-span-4">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Descripción</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Descripción</span>
                             <textarea
-                                class="campo min-h-[88px] resize-y"
+                                class="campo min-h-[88px] resize-y uppercase"
                                 maxlength="500"
                                 bind:value={form.descripcion}
                                 disabled={form.tipo === 'CANASTA'}
@@ -1715,7 +1797,7 @@
                 </section>
 
                 {#if editandoId && app.permiso('darfes:folio')}
-                    <section class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                    <section class="space-y-4">
                         <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
                             <div>
                                 <h3 class="text-sm font-semibold text-slate-800">Folio del recibo</h3>
@@ -1726,7 +1808,7 @@
                             </div>
                             <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
                                 <label class="block w-full text-sm sm:w-auto">
-                                    <span class="mb-1.5 block text-xs font-semibold text-slate-600">Folio</span>
+                                    <span class="mb-1.5 block text-xs font-medium text-slate-600">Folio</span>
                                     <input
                                         class="campo w-full font-mono sm:w-32"
                                         type="number"
@@ -1760,7 +1842,7 @@
             {/if}
 
             {#if pestanaForm === 'pago'}
-                <section class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                <section class="space-y-4">
                     <div class="mb-4">
                         <h3 class="text-sm font-semibold text-slate-800">Datos de pago</h3>
                         <p class="mt-0.5 text-xs text-slate-500">
@@ -1769,7 +1851,7 @@
                     </div>
                     <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Monto</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Monto</span>
                             <div class="relative">
                                 <span
                                     class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-500"
@@ -1789,23 +1871,27 @@
                             </div>
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Número de cuenta</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Número de cuenta</span>
                             <input
-                                class="campo font-mono"
+                                class="campo font-mono uppercase"
                                 maxlength="50"
                                 bind:value={form.numero_cuenta}
                             />
                         </label>
                         <label class="block text-sm sm:col-span-2 lg:col-span-1">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Banco</span>
-                            <input class="campo" bind:value={form.banco} placeholder="Banco destino" />
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Banco</span>
+                            <input
+                                class="campo uppercase"
+                                bind:value={form.banco}
+                                placeholder="Banco destino"
+                            />
                         </label>
                     </div>
                 </section>
             {/if}
 
             {#if pestanaForm === 'contacto'}
-                <section class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                <section class="space-y-4">
                     <div class="mb-4">
                         <h3 class="text-sm font-semibold text-slate-800">Datos personales y contacto</h3>
                         <p class="mt-0.5 text-xs text-slate-500">
@@ -1814,11 +1900,11 @@
                     </div>
                     <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                         <label class="block text-sm md:col-span-2">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Número de expediente
                             </span>
                             <input
-                                class="campo"
+                                class="campo uppercase"
                                 maxlength="200"
                                 bind:value={form.expediente}
                                 onblur={() => (form.expediente = normalizarExpediente(form.expediente))}
@@ -1838,23 +1924,27 @@
                             </div>
                         </label>
                         <label class="block text-sm md:col-span-2">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Número de registro
                             </span>
-                            <input class="campo" maxlength="100" bind:value={form.registro} />
+                            <input
+                                class="campo uppercase"
+                                maxlength="100"
+                                bind:value={form.registro}
+                            />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">CURP</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">CURP</span>
                             <input class="campo font-mono uppercase" maxlength="18" bind:value={form.curp} />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">RFC</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">RFC</span>
                             <input class="campo font-mono uppercase" maxlength="13" bind:value={form.rfc} />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Teléfono</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Teléfono</span>
                             <input
-                                class="campo"
+                                class="campo uppercase"
                                 type="tel"
                                 maxlength="30"
                                 bind:value={form.telefono}
@@ -1862,9 +1952,9 @@
                             />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1.5 block text-xs font-semibold text-slate-600">Correo</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">Correo</span>
                             <input
-                                class="campo"
+                                class="campo uppercase"
                                 type="email"
                                 maxlength="200"
                                 bind:value={form.correo}
@@ -1876,7 +1966,7 @@
             {/if}
 
             {#if pestanaForm === 'documentos'}
-                <section class="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                <section class="space-y-4">
                     <div class="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
                         <div>
                             <h3 class="text-sm font-semibold text-slate-800">Documentos</h3>
@@ -1892,15 +1982,15 @@
                     </div>
 
                     {#if editandoId}
-                        <div class="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
-                            <p class="text-sm font-semibold text-slate-700">
+                        <div class="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
+                            <p class="text-sm font-semibold text-slate-800">
                                 Importar desde Paperless-ngx
                             </p>
                             <div
                                 class="mt-3 grid gap-3 sm:grid-cols-[minmax(0,160px)_minmax(0,220px)_auto] sm:items-end"
                             >
                                 <label class="block text-sm">
-                                    <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                    <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                         ID del documento
                                     </span>
                                     <input
@@ -1911,7 +2001,7 @@
                                     />
                                 </label>
                                 <label class="block text-sm">
-                                    <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                    <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                         Campo destino
                                     </span>
                                     <select class="campo" bind:value={paperlessCampo}>
@@ -1931,7 +2021,7 @@
                             </div>
                         </div>
                     {:else}
-                        <p class="rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-2.5 text-xs text-slate-500">
+                        <p class="rounded-lg border border-dashed border-slate-200 bg-slate-50/40 px-3 py-2.5 text-xs text-slate-500">
                             Guarde el DARFE para importar documentos desde Paperless-ngx.
                         </p>
                     {/if}
@@ -1939,7 +2029,7 @@
                     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {#each CAMPOS_DOCUMENTO as campo}
                             <div
-                                class="flex flex-col rounded-xl border border-dashed border-slate-300 bg-white p-3.5 text-sm transition hover:border-institucional-500/60 hover:bg-institucional-50/30"
+                                class="flex flex-col rounded-lg border border-dashed border-slate-200 bg-white p-3.5 text-sm transition hover:border-institucional-500/60 hover:bg-institucional-50/30"
                                 role="group"
                                 aria-label={campo.etiqueta}
                                 ondragover={(evento) => evento.preventDefault()}
@@ -2002,7 +2092,7 @@
             {/if}
 
             {#if pestanaForm === 'campos'}
-                <section class="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                <section class="space-y-4">
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h3 class="text-sm font-semibold text-slate-800">Campos adicionales</h3>
@@ -2020,7 +2110,7 @@
                     </div>
                     {#if form.campos_extra.length === 0}
                         <div
-                            class="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-6 text-center text-sm text-slate-500"
+                            class="rounded-lg border border-dashed border-slate-200 bg-slate-50/40 px-4 py-6 text-center text-sm text-slate-500"
                         >
                             Aún no hay campos adicionales. Usa “Agregar campo” para registrar
                             información extra.
@@ -2029,23 +2119,27 @@
                         <div class="space-y-3">
                             {#each form.campos_extra as campo, indice}
                                 <div
-                                    class="grid gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+                                    class="grid gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
                                 >
                                     <label class="block text-sm">
-                                        <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                        <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                             Nombre del campo
                                         </span>
                                         <input
-                                            class="campo"
+                                            class="campo uppercase"
                                             placeholder="Ej. Referencia"
                                             bind:value={campo.nombre}
                                         />
                                     </label>
                                     <label class="block text-sm">
-                                        <span class="mb-1.5 block text-xs font-semibold text-slate-600">
+                                        <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                             Valor
                                         </span>
-                                        <input class="campo" placeholder="Valor" bind:value={campo.valor} />
+                                        <input
+                                            class="campo uppercase"
+                                            placeholder="Valor"
+                                            bind:value={campo.valor}
+                                        />
                                     </label>
                                     <button
                                         class="btn-secundario w-full sm:w-auto"

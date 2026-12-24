@@ -35,6 +35,8 @@ use tower_http::{
 use crate::{error::ApiError, AppState};
 
 const LIMITE_CUERPO: usize = 12 * 1024 * 1024;
+const LIMITE_RESTAURACION: usize = 512 * 1024 * 1024;
+const TIMEOUT_RESTAURACION_SEGS: u64 = 900;
 
 async fn cabeceras_seguridad(solicitud: Request, siguiente: Next) -> Response {
     let mut respuesta = siguiente.run(solicitud).await;
@@ -73,7 +75,7 @@ pub fn router(estado: AppState) -> Router {
     let directorio_actualizaciones =
         std::env::var("UPDATES_DIR").unwrap_or_else(|_| "/updates".to_string());
 
-    Router::new()
+    let rutas_principales = Router::new()
         .nest_service("/updates", ServeDir::new(directorio_actualizaciones))
         .route("/health", get(health))
         .route("/api/v1/auth/login", post(auth::login))
@@ -263,7 +265,21 @@ pub fn router(estado: AppState) -> Router {
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(60),
-        ))
+        ));
+
+    // La restauración requiere límites y timeout propios: sube hasta 512 MiB
+    // y puede tardar varios minutos en un respaldo institucional completo.
+    let rutas_restauracion = Router::new()
+        .route("/api/v1/admin/restaurar", post(admin::restaurar_base))
+        .layer(DefaultBodyLimit::max(LIMITE_RESTAURACION))
+        .layer(RequestBodyLimitLayer::new(LIMITE_RESTAURACION))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(TIMEOUT_RESTAURACION_SEGS),
+        ));
+
+    rutas_principales
+        .merge(rutas_restauracion)
         .layer(CatchPanicLayer::new())
         .layer(middleware::from_fn(cabeceras_seguridad))
         .with_state(estado)

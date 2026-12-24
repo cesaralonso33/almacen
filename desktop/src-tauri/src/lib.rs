@@ -1244,6 +1244,132 @@ async fn guardar_respaldo_base(
     guardar_descarga(respuesta, &app, "respaldo.dump").await
 }
 
+const MAX_RESTAURACION_BYTES: usize = 512 * 1024 * 1024;
+const TIMEOUT_RESTAURACION_SEGUNDOS: u64 = 30 * 60;
+
+fn extraer_mensaje_error_restauracion(estado_http: reqwest::StatusCode, texto: &str) -> String {
+    let mensaje = serde_json::from_str::<Value>(texto)
+        .ok()
+        .and_then(|valor| {
+            valor
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .or_else(|| valor.get("message").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|valor| !valor.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| {
+            let limpio = texto.trim();
+            if limpio.is_empty() {
+                estado_http
+                    .canonical_reason()
+                    .unwrap_or("Error del servidor")
+                    .to_string()
+            } else {
+                limpio.chars().take(300).collect()
+            }
+        });
+    format!("HTTP {estado_http}: {mensaje}")
+}
+
+#[tauri::command]
+async fn restaurar_base_datos(
+    archivo_base64: String,
+    nombre: Option<String>,
+    _app: tauri::AppHandle,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<serde_json::Value, String> {
+    let nombre = nombre
+        .as_deref()
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .map(|valor| valor.chars().take(120).collect::<String>());
+    let etiqueta = nombre
+        .as_deref()
+        .map(|valor| format!(" «{valor}»"))
+        .unwrap_or_default();
+
+    let codificado = archivo_base64
+        .split_once(',')
+        .map(|(_, datos)| datos)
+        .unwrap_or(archivo_base64.as_str())
+        .trim();
+    if codificado.is_empty() {
+        return Err("El archivo de respaldo está vacío o no se pudo leer".to_string());
+    }
+    let max_codificado = MAX_RESTAURACION_BYTES.saturating_div(3).saturating_mul(4).saturating_add(4);
+    if codificado.len() > max_codificado {
+        return Err(format!(
+            "El archivo de respaldo{etiqueta} supera el máximo permitido de 512 MiB"
+        ));
+    }
+
+    let bytes = BASE64
+        .decode(codificado)
+        .map_err(|_| format!("El archivo de respaldo{etiqueta} no tiene base64 válido"))?;
+    drop(archivo_base64);
+    if bytes.is_empty() {
+        return Err("El archivo de respaldo está vacío".to_string());
+    }
+    if bytes.len() > MAX_RESTAURACION_BYTES {
+        return Err(format!(
+            "El archivo de respaldo{etiqueta} supera el máximo permitido de 512 MiB"
+        ));
+    }
+
+    let base = base_url(&estado)?;
+    let token = token_actual(&estado, &base).await?;
+    let cliente = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_secs(TIMEOUT_RESTAURACION_SEGUNDOS))
+        .build()
+        .map_err(|error| format!("No se pudo preparar la conexión con el servidor: {error}"))?;
+    let url = format!("{}/api/v1/admin/restaurar", base.trim_end_matches('/'));
+
+    let enviar = |token: String, cuerpo: Vec<u8>| {
+        let cliente = cliente.clone();
+        let url = url.clone();
+        async move {
+            cliente
+                .post(&url)
+                .bearer_auth(token)
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .body(cuerpo)
+                .send()
+                .await
+                .map_err(api::describir)
+        }
+    };
+
+    let mut respuesta = enviar(token.clone(), bytes.clone()).await?;
+    if respuesta.status() == reqwest::StatusCode::UNAUTHORIZED {
+        let token_nuevo = renovar_sesion(&estado, &base, Some(&token)).await?;
+        respuesta = enviar(token_nuevo, bytes).await?;
+    }
+
+    let estado_http = respuesta.status();
+    let texto = respuesta.text().await.map_err(api::describir)?;
+    if !estado_http.is_success() {
+        let detalle = extraer_mensaje_error_restauracion(estado_http, &texto);
+        if estado_http == reqwest::StatusCode::UNAUTHORIZED {
+            limpiar_sesion(&estado)?;
+            return Err(format!("SESION_EXPIRADA: no se pudo autenticar la restauración ({detalle})"));
+        }
+        return Err(format!(
+            "No se pudo restaurar la base de datos{etiqueta} ({detalle})"
+        ));
+    }
+
+    if texto.trim().is_empty() {
+        return Ok(json!({ "ok": true, "mensaje": "Base de datos restaurada correctamente" }));
+    }
+    let cuerpo: Value = serde_json::from_str(&texto).map_err(|error| {
+        format!("El servidor respondió correctamente pero con un cuerpo no JSON: {error}")
+    })?;
+    Ok(cuerpo)
+}
+
 #[tauri::command]
 async fn guardar_exportacion_expedientes(
     consulta: String,
@@ -1335,6 +1461,7 @@ pub fn run() {
             guardar_exportacion_darfes,
             guardar_formato_darfe,
             guardar_respaldo_base,
+            restaurar_base_datos,
             guardar_exportacion_expedientes,
             servidor_actual,
             configurar_servidor,

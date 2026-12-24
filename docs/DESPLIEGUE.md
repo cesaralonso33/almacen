@@ -797,6 +797,13 @@ Si el stack no se llama `expedientes`, agregue `--proyecto NOMBRE`.
   desde **Administración → Respaldo de la base de datos**: la API ejecuta
   `pg_dump --format=custom` y entrega un archivo `.dump` que se guarda en el equipo del usuario.
   La imagen de la API incluye `postgresql-client-17`; restaure con `pg_restore`.
+- Además del script, el administrador puede restaurar un `.dump` desde **Administración → Restaurar
+  base de datos**: selecciona el archivo (cabecera `PGDMP`, máximo 512 MiB), escribe `RESTAURAR`
+  para confirmar y el escritorio envía el binario a `POST /api/v1/admin/restaurar`
+  (`application/octet-stream`). Reemplaza toda la base operativa (incluidas sesiones y bitácora),
+  no toca la base FUD externa ni RustFS, puede tardar varios minutos y requiere ventana de
+  mantenimiento y un respaldo previo; si la sesión se invalida, vuelva a iniciar sesión. Si la API
+  no está disponible, use `restore/restore.sh` por SSH como alternativa.
 - Antes de *Update the stack*, ejecute un respaldo. Las migraciones se aplican al iniciar la API y
   `restore/restore.sh` permite volver al respaldo previo si una falla.
 

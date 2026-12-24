@@ -30,6 +30,155 @@
     let generandoRespaldo = $state(false);
     let respaldoRuta = $state('');
 
+    const MAX_RESTAURACION_BYTES = 512 * 1024 * 1024;
+    let restaurando = $state(false);
+    let archivoRestauracion = $state<File | null>(null);
+    let nombreArchivoRestauracion = $state('');
+    let tamanoArchivoRestauracion = $state(0);
+    let fechaSeleccionArchivo = $state('');
+    let errorRestauracion = $state('');
+    let exitoRestauracion = $state('');
+    let confirmandoRestauracion = $state(false);
+    let textoConfirmacion = $state('');
+    let entradaArchivo = $state<HTMLInputElement | undefined>(undefined);
+
+    function formatearTamano(bytes: number): string {
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function limpiarSeleccionRestauracion() {
+        archivoRestauracion = null;
+        nombreArchivoRestauracion = '';
+        tamanoArchivoRestauracion = 0;
+        fechaSeleccionArchivo = '';
+        if (entradaArchivo) entradaArchivo.value = '';
+    }
+
+    async function seleccionarArchivoRestauracion(evento: Event) {
+        const entrada = evento.currentTarget as HTMLInputElement;
+        const archivo = entrada.files?.[0];
+        if (!archivo) return;
+
+        errorRestauracion = '';
+        exitoRestauracion = '';
+
+        if (archivo.size <= 0) {
+            limpiarSeleccionRestauracion();
+            errorRestauracion = 'El archivo seleccionado está vacío.';
+            app.avisar(errorRestauracion, 'error');
+            return;
+        }
+        if (archivo.size > MAX_RESTAURACION_BYTES) {
+            limpiarSeleccionRestauracion();
+            errorRestauracion = `El archivo supera el máximo de 512 MiB (${formatearTamano(archivo.size)}).`;
+            app.avisar(errorRestauracion, 'error');
+            return;
+        }
+
+        try {
+            const cabecera = await archivo.slice(0, 5).text();
+            if (cabecera !== 'PGDMP') {
+                limpiarSeleccionRestauracion();
+                errorRestauracion =
+                    'El archivo no parece un respaldo .dump de PostgreSQL (falta la cabecera PGDMP).';
+                app.avisar(errorRestauracion, 'error');
+                return;
+            }
+        } catch {
+            limpiarSeleccionRestauracion();
+            errorRestauracion = 'No se pudo leer el archivo seleccionado.';
+            app.avisar(errorRestauracion, 'error');
+            return;
+        }
+
+        archivoRestauracion = archivo;
+        nombreArchivoRestauracion = archivo.name;
+        tamanoArchivoRestauracion = archivo.size;
+        fechaSeleccionArchivo = new Date().toLocaleString('es-MX', {
+            dateStyle: 'short',
+            timeStyle: 'short'
+        });
+    }
+
+    function quitarArchivoRestauracion() {
+        if (restaurando) return;
+        limpiarSeleccionRestauracion();
+        errorRestauracion = '';
+    }
+
+    function abrirConfirmacionRestauracion() {
+        if (!archivoRestauracion || restaurando) return;
+        textoConfirmacion = '';
+        errorRestauracion = '';
+        confirmandoRestauracion = true;
+    }
+
+    function cerrarConfirmacionRestauracion() {
+        if (restaurando) return;
+        confirmandoRestauracion = false;
+        textoConfirmacion = '';
+    }
+
+    function leerArchivoComoBase64(archivo: File): Promise<string> {
+        return new Promise((resolve, reject) => {
+            const lector = new FileReader();
+            lector.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado'));
+            lector.onabort = () => reject(new Error('La lectura del archivo fue cancelada'));
+            lector.onload = () => {
+                const resultado = lector.result;
+                if (typeof resultado !== 'string' || !resultado) {
+                    reject(new Error('No se pudo leer el archivo seleccionado'));
+                    return;
+                }
+                const coma = resultado.indexOf(',');
+                const datos = coma >= 0 ? resultado.slice(coma + 1) : resultado;
+                if (!datos) {
+                    reject(new Error('No se pudo leer el archivo seleccionado'));
+                    return;
+                }
+                resolve(datos);
+            };
+            lector.readAsDataURL(archivo);
+        });
+    }
+
+    async function restaurarBaseDatos() {
+        if (restaurando || !archivoRestauracion) return;
+        if (textoConfirmacion.trim() !== 'RESTAURAR') return;
+
+        const archivo = archivoRestauracion;
+        restaurando = true;
+        errorRestauracion = '';
+        exitoRestauracion = '';
+
+        try {
+            const archivoBase64 = await leerArchivoComoBase64(archivo);
+            const respuesta = await invoke<{ ok?: boolean; mensaje?: string }>(
+                'restaurar_base_datos',
+                { archivoBase64, nombre: archivo.name }
+            );
+            const mensaje =
+                typeof respuesta?.mensaje === 'string' && respuesta.mensaje.trim()
+                    ? respuesta.mensaje.trim()
+                    : 'Base de datos restaurada correctamente.';
+            confirmandoRestauracion = false;
+            textoConfirmacion = '';
+            limpiarSeleccionRestauracion();
+            exitoRestauracion = /sesi[oó]n/i.test(mensaje)
+                ? mensaje
+                : `${mensaje} Vuelve a iniciar sesión si la sesión actual deja de ser válida.`;
+            app.avisar(mensaje, 'ok');
+        } catch (error) {
+            const texto = String(error);
+            errorRestauracion = texto || 'No se pudo restaurar la base de datos.';
+            app.avisar(errorRestauracion, 'error');
+        } finally {
+            restaurando = false;
+        }
+    }
+
     async function generarRespaldo() {
         generandoRespaldo = true;
         respaldoRuta = '';
@@ -253,6 +402,75 @@
                 {/if}
             </div>
         </section>
+
+        <section class="tarjeta space-y-3 p-4">
+            <div>
+                <h2 class="text-sm font-semibold text-slate-700">Restaurar base de datos</h2>
+                <p class="mt-1 text-sm text-slate-500">
+                    Reemplaza <strong class="text-slate-700">toda la base operativa actual</strong>
+                    (expedientes, pedidos, usuarios, sesiones y bitácora) por el contenido del archivo
+                    <code>.dump</code>. No incluye la base FUD externa ni los archivos de RustFS. Los
+                    usuarios deben volver a iniciar sesión si su sesión se invalida. Úsela en una
+                    ventana de mantenimiento y genere un respaldo previo.
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <input
+                    bind:this={entradaArchivo}
+                    id="archivo-restauracion"
+                    class="peer sr-only"
+                    type="file"
+                    accept=".dump,application/octet-stream"
+                    onchange={seleccionarArchivoRestauracion}
+                    disabled={restaurando}
+                />
+                <label
+                    for="archivo-restauracion"
+                    class="btn-secundario cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-institucional-500 peer-focus-visible:ring-offset-2 px-3 py-1.5 text-xs"
+                    class:pointer-events-none={restaurando}
+                    class:opacity-50={restaurando}
+                    aria-disabled={restaurando}
+                >
+                    Seleccionar archivo .dump
+                </label>
+                {#if archivoRestauracion}
+                    <button
+                        class="btn-secundario px-2.5 py-1.5 text-xs"
+                        type="button"
+                        onclick={quitarArchivoRestauracion}
+                        disabled={restaurando}
+                    >
+                        Quitar
+                    </button>
+                {/if}
+                <button
+                    class="btn-peligro px-3 py-1.5 text-xs"
+                    type="button"
+                    onclick={abrirConfirmacionRestauracion}
+                    disabled={!archivoRestauracion || restaurando}
+                >
+                    <Icono nombre="respaldo" clase="h-3.5 w-3.5" />
+                    Restaurar base de datos
+                </button>
+            </div>
+            {#if archivoRestauracion}
+                <p class="text-xs text-slate-500" aria-live="polite">
+                    Archivo seleccionado:
+                    <span class="font-medium text-slate-700">{nombreArchivoRestauracion}</span>
+                    ({formatearTamano(tamanoArchivoRestauracion)}) — {fechaSeleccionArchivo}
+                </p>
+            {/if}
+            {#if errorRestauracion && !confirmandoRestauracion}
+                <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">
+                    {errorRestauracion}
+                </p>
+            {/if}
+            {#if exitoRestauracion}
+                <p class="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800" role="status">
+                    {exitoRestauracion}
+                </p>
+            {/if}
+        </section>
     {/if}
 </div>
 
@@ -294,5 +512,83 @@
                 {guardandoEdicion ? 'Guardando…' : 'Guardar cambios'}
             </button>
         </form>
+    </Modal>
+{/if}
+
+{#if confirmandoRestauracion}
+    <Modal titulo="Restaurar base de datos" oncerrar={cerrarConfirmacionRestauracion}>
+        <div class="space-y-4">
+            <p class="text-sm text-slate-600">
+                Esta acción reemplazará
+                <strong class="text-slate-800">toda la base operativa actual</strong> por el contenido
+                del respaldo. No incluye la base FUD externa ni los archivos de RustFS. Genere un
+                respaldo previo y realícela en una ventana de mantenimiento; los usuarios deben volver a
+                iniciar sesión si su sesión se invalida.
+            </p>
+
+            {#if archivoRestauracion}
+                <dl class="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm sm:grid-cols-3">
+                    <div>
+                        <dt class="text-xs text-slate-500">Archivo</dt>
+                        <dd class="break-all font-medium text-slate-700">{nombreArchivoRestauracion}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-xs text-slate-500">Tamaño</dt>
+                        <dd class="font-medium text-slate-700">{formatearTamano(tamanoArchivoRestauracion)}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-xs text-slate-500">Seleccionado</dt>
+                        <dd class="font-medium text-slate-700">{fechaSeleccionArchivo}</dd>
+                    </div>
+                </dl>
+            {/if}
+
+            {#if restaurando}
+                <p class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800" role="status" aria-live="polite">
+                    Restaurando base de datos… esto puede tardar varios minutos; no cierre la aplicación.
+                </p>
+            {/if}
+
+            {#if errorRestauracion}
+                <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">
+                    {errorRestauracion}
+                </p>
+            {/if}
+
+            <label class="block text-sm">
+                <span class="mb-1 block font-medium text-slate-600">
+                    Escribe <code class="rounded bg-slate-100 px-1 py-0.5 font-semibold">RESTAURAR</code>
+                    para confirmar
+                </span>
+                <input
+                    class="campo"
+                    bind:value={textoConfirmacion}
+                    type="text"
+                    autocomplete="off"
+                    spellcheck="false"
+                    disabled={restaurando}
+                    aria-label="Confirmación para restaurar la base de datos"
+                />
+            </label>
+
+            <div class="flex flex-wrap justify-end gap-2">
+                <button
+                    class="btn-secundario"
+                    type="button"
+                    onclick={cerrarConfirmacionRestauracion}
+                    disabled={restaurando}
+                >
+                    Cancelar
+                </button>
+                <button
+                    class="btn-peligro"
+                    type="button"
+                    onclick={restaurarBaseDatos}
+                    disabled={restaurando || textoConfirmacion.trim() !== 'RESTAURAR'}
+                >
+                    {restaurando ? 'Restaurando…' : 'Restaurar base de datos'}
+                </button>
+            </div>
+        </div>
     </Modal>
 {/if}

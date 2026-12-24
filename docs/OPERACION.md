@@ -57,6 +57,21 @@ cursor inválido pedirá el snapshot y borrará su caché local de expedientes.
 
 ## Restauración (probada)
 
+### Desde Administración (aplicación de escritorio)
+
+1. Genere antes un respaldo actual y trabaje en una ventana de mantenimiento.
+2. En **Administración → Restaurar base de datos** (permiso `admin:backup`) pulse **Seleccionar
+   archivo .dump** y elija el archivo (cabecera `PGDMP`, máximo 512 MiB). La interfaz muestra
+   nombre, tamaño y fecha de selección; **Quitar** limpia la selección.
+3. Pulse **Restaurar base de datos**, revise la advertencia en el modal y escriba `RESTAURAR` para
+   habilitar la confirmación. La operación reemplaza **toda la base operativa actual** (incluidas
+   sesiones y bitácora); no incluye la base FUD externa ni los archivos de RustFS. Puede tardar
+   varios minutos: no cierre la aplicación mientras muestra «Restaurando base de datos…».
+4. Al terminar, verifique `/health`, el inicio de sesión y la bitácora. Si la sesión se invalida,
+   cierre sesión y vuelva a iniciar sesión.
+
+### Por SSH (`restore/restore.sh`, alternativa)
+
 ```bash
 cd /opt/expedientes/infra
 ./restore/restore.sh backup/salidas/expedientes_20260101T030000Z.dump

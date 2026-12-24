@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from 'svelte';
+    import { onMount, tick } from 'svelte';
     import { invoke } from '@tauri-apps/api/core';
     import { api } from '../api';
     import { app } from '../estado.svelte';
@@ -57,6 +57,18 @@
 
     type PestanaForm = (typeof PESTANAS_FORM)[number]['clave'];
 
+    const LIMITE_ARCHIVO = 8 * 1024 * 1024;
+    const PESTANAS_POR_CAMPO: Record<string, PestanaForm> = {
+        numero_darfe: 'generales',
+        fecha: 'generales',
+        tipo: 'generales',
+        estatus: 'generales',
+        nombre: 'generales',
+        monto: 'pago',
+        expediente: 'contacto',
+        correo: 'contacto'
+    };
+
     const COLUMNAS_PREDETERMINADAS: Record<ClaveColumna, boolean> = {
         numero_darfe: true,
         folio_formato: true,
@@ -81,6 +93,7 @@
     let pestana = $state<'registros' | 'reportes'>('registros');
     let avanzado = $state(false);
     let cargando = $state(false);
+    let cargandoReportes = $state(false);
     let filtros = $state({
         buscar: '',
         fecha_desde: '',
@@ -108,6 +121,7 @@
     let guardandoFolio = $state(false);
     let quitandoFolio = $state(false);
     let pestanaForm = $state<PestanaForm>('generales');
+    const ocupadoFormulario = $derived(guardando || guardandoFolio || quitandoFolio);
     let consultandoExpediente = $state(false);
     let avisoConsulta = $state('');
     let paperlessId = $state('');
@@ -123,6 +137,13 @@
     let columnas = $state<Record<ClaveColumna, boolean>>({ ...COLUMNAS_PREDETERMINADAS });
     let menuColumnas = $state(false);
     let menuColumnasEl = $state<HTMLDivElement | undefined>(undefined);
+    let secuenciaLista = 0;
+    let secuenciaReportes = 0;
+    let demoraBusqueda: ReturnType<typeof setTimeout> | undefined;
+    let arrastrando = $state<string | null>(null);
+    let erroresFormulario = $state<Record<string, string>>({});
+    let versionArchivos = $state(0);
+    let errorFolio = $state('');
     let form = $state({
         numero_darfe: '',
         fecha: fechaHoy(),
@@ -160,10 +181,73 @@
     const maxDocumentos = $derived(
         Math.max(1, ...pares(reportes?.documentos).map((item) => item.total || 0))
     );
+    const reportesEstatus = $derived(
+        ESTATUS.map((estatus) => ({
+            estatus,
+            total: Number(reportes?.por_estatus?.[estatus] ?? 0)
+        }))
+    );
+    const reportesPorTipo = $derived(
+        pares(reportes?.por_tipo).sort((a, b) => b.total - a.total)
+    );
+    const maxPorTipo = $derived(
+        Math.max(1, ...reportesPorTipo.map((item) => Number(item.total) || 0))
+    );
+    const reportesPorMes = $derived(
+        (Array.isArray(reportes?.por_mes) ? (reportes.por_mes as any[]) : []).map((item: any) => ({
+            clave: etiquetaMes(String(item.clave ?? '')),
+            total: Number(item.total) || 0
+        }))
+    );
+    const maxPorMes = $derived(
+        Math.max(1, ...reportesPorMes.map((item: { total: number }) => item.total || 0))
+    );
+    const documentosNuevos = $derived(
+        CAMPOS_DOCUMENTO.filter((campo) => Boolean(archivos[campo.clave])).length
+    );
+    const rangoFechasInvalido = $derived(
+        Boolean(filtros.fecha_desde && filtros.fecha_hasta && filtros.fecha_desde > filtros.fecha_hasta)
+    );
+    const filtrosActivos = $derived.by(() => {
+        const activos: Array<{ clave: keyof typeof filtros; etiqueta: string; valor: string }> = [];
+        if (filtros.buscar.trim()) {
+            activos.push({ clave: 'buscar', etiqueta: 'Búsqueda', valor: filtros.buscar.trim() });
+        }
+        if (filtros.fecha_desde) {
+            activos.push({
+                clave: 'fecha_desde',
+                etiqueta: 'Desde',
+                valor: fechaVisible(filtros.fecha_desde)
+            });
+        }
+        if (filtros.fecha_hasta) {
+            activos.push({
+                clave: 'fecha_hasta',
+                etiqueta: 'Hasta',
+                valor: fechaVisible(filtros.fecha_hasta)
+            });
+        }
+        if (filtros.estatus) {
+            activos.push({ clave: 'estatus', etiqueta: 'Estatus', valor: filtros.estatus });
+        }
+        if (filtros.banco.trim()) {
+            activos.push({ clave: 'banco', etiqueta: 'Banco', valor: filtros.banco.trim() });
+        }
+        if (filtros.tipo) {
+            activos.push({ clave: 'tipo', etiqueta: 'Tipo', valor: filtros.tipo });
+        }
+        return activos;
+    });
+    const pestanasConError = $derived(
+        new Set(Object.keys(erroresFormulario).map((clave) => clavePestanaError(clave)))
+    );
 
     onMount(() => {
         cargarColumnas();
         cargar();
+        return () => {
+            if (demoraBusqueda) clearTimeout(demoraBusqueda);
+        };
     });
 
     function fechaHoy(): string {
@@ -191,43 +275,230 @@
         return params.toString();
     }
 
+    function activarPestana(valor: 'registros' | 'reportes') {
+        pestana = valor;
+        if (valor === 'reportes') cargarReportes();
+        else cargar();
+    }
+
+    function moverPestana(evento: KeyboardEvent, indice: number) {
+        const claves: Array<'registros' | 'reportes'> = ['registros', 'reportes'];
+        let destino = indice;
+        if (evento.key === 'ArrowRight') destino = (indice + 1) % claves.length;
+        else if (evento.key === 'ArrowLeft') destino = (indice - 1 + claves.length) % claves.length;
+        else if (evento.key === 'Home') destino = 0;
+        else if (evento.key === 'End') destino = claves.length - 1;
+        else return;
+        evento.preventDefault();
+        activarPestana(claves[destino]);
+        document.getElementById(`tab-darfes-${claves[destino]}`)?.focus();
+    }
+
+    function moverPestanaForm(evento: KeyboardEvent, indice: number) {
+        let destino = indice;
+        if (evento.key === 'ArrowRight') destino = (indice + 1) % PESTANAS_FORM.length;
+        else if (evento.key === 'ArrowLeft') {
+            destino = (indice - 1 + PESTANAS_FORM.length) % PESTANAS_FORM.length;
+        } else if (evento.key === 'Home') destino = 0;
+        else if (evento.key === 'End') destino = PESTANAS_FORM.length - 1;
+        else return;
+        evento.preventDefault();
+        pestanaForm = PESTANAS_FORM[destino].clave;
+        document.getElementById(`tab-${PESTANAS_FORM[destino].clave}`)?.focus();
+    }
+
     async function cargar() {
         if (pestana === 'reportes') {
             await cargarReportes();
             return;
         }
+        const secuencia = ++secuenciaLista;
         cargando = true;
         try {
             const respuesta = await api<{ darfes: any[]; total: number }>(
                 'GET',
                 `/api/v1/darfes?${parametros()}`
             );
+            if (secuencia !== secuenciaLista) return;
             registros = respuesta.darfes;
             total = respuesta.total;
         } catch (fallo) {
+            if (secuencia !== secuenciaLista) return;
             app.avisar(String(fallo), 'error');
         } finally {
-            cargando = false;
+            if (secuencia === secuenciaLista) cargando = false;
         }
     }
 
     async function cargarReportes() {
+        const secuencia = ++secuenciaReportes;
+        cargandoReportes = true;
         try {
-            reportes = await api('GET', '/api/v1/darfes/reportes');
+            const respuesta = await api('GET', '/api/v1/darfes/reportes');
+            if (secuencia !== secuenciaReportes) return;
+            reportes = respuesta;
         } catch (fallo) {
+            if (secuencia !== secuenciaReportes) return;
             app.avisar(String(fallo), 'error');
+        } finally {
+            if (secuencia === secuenciaReportes) cargandoReportes = false;
         }
     }
 
+    function alCambiarBusqueda() {
+        if (demoraBusqueda) clearTimeout(demoraBusqueda);
+        demoraBusqueda = setTimeout(() => {
+            demoraBusqueda = undefined;
+            if (!rangoFechasInvalido) buscar();
+        }, 350);
+    }
+
     function buscar() {
+        if (demoraBusqueda) {
+            clearTimeout(demoraBusqueda);
+            demoraBusqueda = undefined;
+        }
+        if (rangoFechasInvalido) {
+            app.avisar('La fecha desde no puede ser posterior a la fecha hasta', 'error');
+            return;
+        }
         pagina = 1;
         cargar();
     }
 
     function limpiarFiltros() {
+        if (demoraBusqueda) {
+            clearTimeout(demoraBusqueda);
+            demoraBusqueda = undefined;
+        }
         filtros = { buscar: '', fecha_desde: '', fecha_hasta: '', estatus: '', banco: '', tipo: '' };
         pagina = 1;
         cargar();
+    }
+
+    function quitarFiltro(clave: keyof typeof filtros) {
+        filtros = { ...filtros, [clave]: '' };
+        buscar();
+    }
+
+    function limpiarBusqueda() {
+        filtros = { ...filtros, buscar: '' };
+        buscar();
+    }
+
+    function limpiarErrores() {
+        erroresFormulario = {};
+        errorFolio = '';
+        arrastrando = null;
+        versionArchivos++;
+    }
+
+    function limpiarError(clave: string) {
+        if (!erroresFormulario[clave]) return;
+        const copia = { ...erroresFormulario };
+        delete copia[clave];
+        erroresFormulario = copia;
+    }
+
+    function clavePestanaError(clave: string): PestanaForm {
+        if (clave.startsWith('doc_')) return 'documentos';
+        if (clave.startsWith('campo_') || clave === 'campos_extra') return 'campos';
+        return PESTANAS_POR_CAMPO[clave] ?? 'generales';
+    }
+
+    function idCampoError(clave: string): string {
+        if (clave.startsWith('campo_')) {
+            const [, indice, sub] = clave.split('_');
+            return `darfe-campo-${indice}-${sub}`;
+        }
+        if (clave.startsWith('doc_')) return `darfe-doc-${clave.slice(4)}`;
+        return `darfe-${clave}`;
+    }
+
+    function validarArchivo(archivo: File): string {
+        if (archivo.size === 0) return 'El archivo está vacío.';
+        if (archivo.size > LIMITE_ARCHIVO) return 'El archivo supera el límite de 8 MB.';
+        const tipo = archivo.type.toLowerCase();
+        const extension = archivo.name.split('.').pop()?.toLowerCase() ?? '';
+        const imagenes = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff'];
+        const permitido = tipo
+            ? tipo === 'application/pdf' || tipo.startsWith('image/')
+            : extension === 'pdf' || imagenes.includes(extension);
+        return permitido ? '' : 'Solo se permiten archivos PDF o imágenes.';
+    }
+
+    function validarFormulario(): Record<string, string> {
+        const errores: Record<string, string> = {};
+        const numero = mayusculas(form.numero_darfe).trim();
+        if (!numero) errores.numero_darfe = 'El número de DARFE es obligatorio.';
+        else if (numero.length > 100) {
+            errores.numero_darfe = 'El número de DARFE admite hasta 100 caracteres.';
+        }
+        if (!form.fecha || !/^\d{4}-\d{2}-\d{2}$/.test(form.fecha)) {
+            errores.fecha = 'Selecciona una fecha válida.';
+        }
+        if (!TIPOS.includes(form.tipo)) errores.tipo = 'Selecciona un tipo de apoyo.';
+        if (!ESTATUS.includes(form.estatus)) errores.estatus = 'Selecciona un estatus.';
+        if (!mayusculas(form.nombre).trim()) errores.nombre = 'El nombre es obligatorio.';
+        if (!String(form.monto ?? '').trim()) {
+            errores.monto = 'Captura el monto.';
+        } else {
+            const monto = Number(form.monto);
+            if (!Number.isFinite(monto) || monto < 0 || monto > 1_000_000_000_000) {
+                errores.monto = 'Captura un monto válido mayor o igual a 0.';
+            }
+        }
+        const correo = mayusculas(form.correo).trim();
+        if (
+            correo &&
+            (/\s/.test(correo) ||
+                !correo.includes('@') ||
+                correo.startsWith('@') ||
+                correo.endsWith('@'))
+        ) {
+            errores.correo = 'Escribe un correo válido, por ejemplo persona@ejemplo.mx.';
+        }
+        const filas = form.campos_extra
+            .map((campo, indice) => ({ campo, indice }))
+            .filter(({ campo }) => Boolean(campo.nombre.trim() || campo.valor.trim()));
+        if (filas.length > 30) {
+            errores.campos_extra = 'Solo se permiten 30 campos adicionales.';
+        }
+        for (const { campo, indice } of filas) {
+            if (!campo.nombre.trim()) {
+                errores[`campo_${indice}_nombre`] = 'Indica el nombre del campo.';
+            } else if (campo.nombre.trim().length > 80) {
+                errores[`campo_${indice}_nombre`] = 'Máximo 80 caracteres.';
+            }
+            if (campo.valor.trim().length > 500) {
+                errores[`campo_${indice}_valor`] = 'Máximo 500 caracteres.';
+            }
+        }
+        for (const campo of CAMPOS_DOCUMENTO) {
+            const archivo = archivos[campo.clave];
+            if (!archivo) continue;
+            const errorArchivo = validarArchivo(archivo);
+            if (errorArchivo) errores[`doc_${campo.clave}`] = errorArchivo;
+        }
+        return errores;
+    }
+
+    async function enfocarPrimerError(errores: Record<string, string>) {
+        const claves = Object.keys(errores);
+        if (claves.length === 0) return;
+        let elegido = claves[0];
+        for (const pestana of PESTANAS_FORM) {
+            const clave = claves.find((item) => clavePestanaError(item) === pestana.clave);
+            if (clave) {
+                pestanaForm = pestana.clave;
+                elegido = clave;
+                break;
+            }
+        }
+        await tick();
+        const elemento = document.getElementById(idCampoError(elegido));
+        elemento?.focus();
+        elemento?.scrollIntoView({ block: 'center' });
     }
 
     function abrirNuevo() {
@@ -240,7 +511,7 @@
         paperlessId = '';
         documentosExistentes = [];
         archivos = vacioArchivos();
-        errorFormulario = '';
+        limpiarErrores();
         form = {
             numero_darfe: '',
             fecha: fechaHoy(),
@@ -270,6 +541,7 @@
         paperlessId = '';
         documentosExistentes = [];
         archivos = vacioArchivos();
+        limpiarErrores();
         errorFormulario = '';
         form = { ...form, numero_darfe: '' };
     }
@@ -284,6 +556,7 @@
         folioAsignado = folioFormulario;
         documentosExistentes = Array.isArray(registro.documentos) ? registro.documentos : [];
         archivos = vacioArchivos();
+        limpiarErrores();
         errorFormulario = '';
         form = {
             numero_darfe: mayusculas(registro.numero_darfe),
@@ -473,17 +746,44 @@
 
     function quitarCampo(indice: number) {
         form.campos_extra = form.campos_extra.filter((_, i) => i !== indice);
+        erroresFormulario = Object.fromEntries(
+            Object.entries(erroresFormulario).filter(([clave]) => !clave.startsWith('campo_'))
+        );
+    }
+
+    function asignarArchivo(archivo: File | null, campo: string): boolean {
+        versionArchivos++;
+        if (!archivo) {
+            archivos = { ...archivos, [campo]: null };
+            limpiarError(`doc_${campo}`);
+            return true;
+        }
+        const error = validarArchivo(archivo);
+        if (error) {
+            archivos = { ...archivos, [campo]: null };
+            erroresFormulario = { ...erroresFormulario, [`doc_${campo}`]: error };
+            app.avisar(error, 'error');
+            return false;
+        }
+        archivos = { ...archivos, [campo]: archivo };
+        limpiarError(`doc_${campo}`);
+        return true;
     }
 
     function seleccionarArchivo(evento: Event, campo: string) {
         const entrada = evento.currentTarget as HTMLInputElement;
-        archivos = { ...archivos, [campo]: entrada.files?.[0] ?? null };
+        asignarArchivo(entrada.files?.[0] ?? null, campo);
     }
 
     function soltarArchivo(evento: DragEvent, campo: string) {
         evento.preventDefault();
+        arrastrando = null;
         const archivo = evento.dataTransfer?.files?.[0];
-        if (archivo) archivos = { ...archivos, [campo]: archivo };
+        if (archivo) asignarArchivo(archivo, campo);
+    }
+
+    function quitarArchivo(campo: string) {
+        asignarArchivo(null, campo);
     }
 
     function leerBase64(archivo: File): Promise<string> {
@@ -603,6 +903,7 @@
             app.avisar('No se pudo leer el PDF del depósito', 'error');
         } finally {
             leyendoDeposito = false;
+            entrada.value = '';
         }
     }
 
@@ -677,7 +978,22 @@
         return { ids, depositoCoincide };
     }
 
+    function cerrarModal() {
+        if (ocupadoFormulario) return;
+        modal = false;
+    }
+
     async function guardar() {
+        if (guardando || ocupadoFormulario) return;
+        const errores = validarFormulario();
+        if (Object.keys(errores).length > 0) {
+            erroresFormulario = errores;
+            errorFormulario = '';
+            await enfocarPrimerError(errores);
+            app.avisar('Revisa los campos marcados en el formulario', 'error');
+            return;
+        }
+        erroresFormulario = {};
         guardando = true;
         errorFormulario = '';
         try {
@@ -698,12 +1014,23 @@
             await cargar();
         } catch (fallo) {
             errorFormulario = String(fallo);
+            app.avisar(errorFormulario, 'error');
         } finally {
             guardando = false;
         }
     }
 
     async function generarFormato() {
+        if (guardando || ocupadoFormulario) return;
+        const errores = validarFormulario();
+        if (Object.keys(errores).length > 0) {
+            erroresFormulario = errores;
+            errorFormulario = '';
+            await enfocarPrimerError(errores);
+            app.avisar('Revisa los campos marcados antes de descargar el formato', 'error');
+            return;
+        }
+        erroresFormulario = {};
         guardando = true;
         errorFormulario = '';
         try {
@@ -724,18 +1051,21 @@
             }
         } catch (fallo) {
             errorFormulario = String(fallo);
+            app.avisar(errorFormulario, 'error');
         } finally {
             guardando = false;
         }
     }
 
     async function guardarFolio() {
-        if (!editandoId) return;
+        if (!editandoId || ocupadoFormulario) return;
         const folio = Number(folioFormulario);
         if (!Number.isInteger(folio) || folio <= 0) {
-            errorFormulario = 'El folio debe ser un número positivo';
+            errorFolio = 'El folio debe ser un número entero positivo.';
+            document.getElementById('darfe-folio')?.focus();
             return;
         }
+        errorFolio = '';
         guardandoFolio = true;
         errorFormulario = '';
         try {
@@ -754,7 +1084,7 @@
     }
 
     async function quitarFolio() {
-        if (!editandoId) return;
+        if (!editandoId || ocupadoFormulario) return;
         if (
             !confirm(
                 `¿Quitar el folio ${folioAsignado} de este DARFE? La próxima descarga asignará un folio nuevo.`
@@ -764,6 +1094,7 @@
         }
         quitandoFolio = true;
         errorFormulario = '';
+        errorFolio = '';
         try {
             const actualizado = await api<any>('DELETE', `/api/v1/darfes/${editandoId}/folio`);
             folioAsignado = actualizado.folio_formato
@@ -868,9 +1199,15 @@
     async function consultarExpediente() {
         const numero = normalizarExpediente(form.expediente);
         if (!numero) {
+            erroresFormulario = {
+                ...erroresFormulario,
+                expediente: 'Captura el número de expediente para consultar.'
+            };
+            document.getElementById('darfe-expediente')?.focus();
             app.avisar('Capture el número de expediente', 'error');
             return;
         }
+        limpiarError('expediente');
         form.expediente = numero;
         consultandoExpediente = true;
         avisoConsulta = '';
@@ -996,6 +1333,41 @@
         if (!total || total <= 0) return '0%';
         return `${Math.max(4, Math.round((total / maximo) * 100))}%`;
     }
+
+    function etiquetaEstatus(estatus: string): string {
+        if (estatus === 'COMPLETO') return 'Completos';
+        if (estatus === 'INCOMPLETO') return 'Incompletos';
+        return 'Pendientes';
+    }
+
+    function puntoEstatus(estatus: string): string {
+        if (estatus === 'COMPLETO') return 'bg-emerald-500';
+        if (estatus === 'INCOMPLETO') return 'bg-orange-500';
+        return 'bg-amber-500';
+    }
+
+    function porcentaje(total: number, base: number): string {
+        if (!base || base <= 0) return '0';
+        const valor = (total / base) * 100;
+        return valor >= 10 ? String(Math.round(valor)) : valor.toFixed(1);
+    }
+
+    function etiquetaMes(periodo: string): string {
+        const [anio, mes] = periodo.split('-').map(Number);
+        if (!anio || !mes) return periodo;
+        const texto = new Date(anio, mes - 1, 1).toLocaleDateString('es-MX', {
+            month: 'short',
+            year: 'numeric'
+        });
+        return texto.charAt(0).toUpperCase() + texto.slice(1);
+    }
+
+    function etiquetaDocumento(clave: string): string {
+        return (
+            CAMPOS_DOCUMENTO.find((campo) => campo.clave === clave)?.etiqueta ??
+            clave.replaceAll('_', ' ').toLowerCase()
+        );
+    }
 </script>
 
 <svelte:window onclick={cerrarMenuColumnas} onkeydown={alPresionarTecla} />
@@ -1004,7 +1376,7 @@
     <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div class="min-w-0">
             <h2 class="text-lg font-semibold tracking-tight text-slate-900">DARFEs</h2>
-            <p class="mt-0.5 text-sm text-slate-500">
+            <p class="mt-0.5 text-sm text-slate-500" aria-live="polite">
                 {#if pestana === 'registros'}
                     {total} {total === 1 ? 'registro' : 'registros'} · Apoyos, documentos y
                     comprobantes
@@ -1026,11 +1398,12 @@
                         : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'}"
                     type="button"
                     role="tab"
+                    id="tab-darfes-registros"
+                    aria-controls="panel-darfes-registros"
                     aria-selected={pestana === 'registros'}
-                    onclick={() => {
-                        pestana = 'registros';
-                        cargar();
-                    }}
+                    tabindex={pestana === 'registros' ? 0 : -1}
+                    onkeydown={(evento) => moverPestana(evento, 0)}
+                    onclick={() => activarPestana('registros')}
                 >
                     Registros
                 </button>
@@ -1041,15 +1414,40 @@
                         : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'}"
                     type="button"
                     role="tab"
+                    id="tab-darfes-reportes"
+                    aria-controls="panel-darfes-reportes"
                     aria-selected={pestana === 'reportes'}
-                    onclick={() => {
-                        pestana = 'reportes';
-                        cargarReportes();
-                    }}
+                    tabindex={pestana === 'reportes' ? 0 : -1}
+                    onkeydown={(evento) => moverPestana(evento, 1)}
+                    onclick={() => activarPestana('reportes')}
                 >
                     Reportes
                 </button>
             </div>
+            {#if pestana === 'reportes'}
+                <button
+                    class="boton-icono h-8 w-8"
+                    type="button"
+                    aria-label="Actualizar reportes"
+                    title="Actualizar reportes"
+                    disabled={cargandoReportes}
+                    onclick={cargarReportes}
+                >
+                    <svg
+                        class="h-4 w-4"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+                        <path d="M20 4v7h-7" />
+                    </svg>
+                </button>
+            {/if}
             {#if pestana === 'registros' && app.permiso('darfes:crear')}
                 <button class="btn-primario px-3.5 py-2 text-xs" type="button" onclick={abrirNuevo}>
                     <svg
@@ -1070,7 +1468,10 @@
     </header>
 
     {#if pestana === 'registros'}
-        <section
+        <div
+            id="panel-darfes-registros"
+            role="tabpanel"
+            aria-labelledby="tab-darfes-registros"
             class="tarjeta {menuColumnas ? 'overflow-visible' : 'overflow-hidden'}"
             aria-busy={cargando}
         >
@@ -1094,12 +1495,45 @@
                         <path d="m20 20-3.5-3.5" />
                     </svg>
                     <input
-                        class="campo h-9 border-slate-200 bg-slate-50/70 py-1.5 pl-9 text-sm focus:bg-white"
+                        id="darfe-buscar"
+                        class="campo h-9 border-slate-200 bg-slate-50/70 py-1.5 pl-9 pr-9 text-sm focus:bg-white"
+                        type="search"
                         placeholder="Buscar por número, nombre, expediente, CURP, RFC o banco…"
                         aria-label="Buscar DARFES"
                         bind:value={filtros.buscar}
-                        onkeydown={(evento) => evento.key === 'Enter' && buscar()}
+                        oninput={alCambiarBusqueda}
+                        onkeydown={(evento) => {
+                            if (evento.key === 'Enter') {
+                                evento.preventDefault();
+                                buscar();
+                            } else if (evento.key === 'Escape' && filtros.buscar) {
+                                evento.preventDefault();
+                                evento.stopPropagation();
+                                limpiarBusqueda();
+                            }
+                        }}
                     />
+                    {#if filtros.buscar}
+                        <button
+                            class="boton-icono absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2"
+                            type="button"
+                            aria-label="Limpiar búsqueda"
+                            title="Limpiar búsqueda"
+                            onclick={limpiarBusqueda}
+                        >
+                            <svg
+                                class="h-3.5 w-3.5"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                aria-hidden="true"
+                            >
+                                <path d="M6 6l12 12M18 6 6 18" />
+                            </svg>
+                        </button>
+                    {/if}
                 </div>
                 <button
                     class="btn-secundario h-9 px-3 py-1.5 text-xs"
@@ -1134,9 +1568,11 @@
                         </svg>
                         {#if filtrosAvanzados > 0}
                             <span
-                                class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-institucional-500"
+                                class="absolute -right-1 -top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-institucional-500 px-1 text-[10px] font-semibold leading-none text-white"
                                 aria-hidden="true"
-                            ></span>
+                            >
+                                {filtrosAvanzados}
+                            </span>
                         {/if}
                     </button>
                     <div class="relative" bind:this={menuColumnasEl}>
@@ -1176,6 +1612,7 @@
                                         <label class="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm text-slate-700 hover:bg-slate-50">
                                             <input
                                                 type="checkbox"
+                                                class="accent-institucional-500"
                                                 checked={columnas[columna.clave]}
                                                 disabled={columnas[columna.clave] && columnasVisibles === 1}
                                                 onchange={(evento) =>
@@ -1250,39 +1687,111 @@
                             {/each}
                         </select>
                     </label>
+                    {#if rangoFechasInvalido}
+                        <p
+                            class="text-xs font-medium text-rose-600 sm:col-span-2 lg:col-span-5"
+                            role="alert"
+                        >
+                            La fecha desde no puede ser posterior a la fecha hasta.
+                        </p>
+                    {/if}
                     <div class="flex items-end justify-end gap-2 sm:col-span-2 lg:col-span-5">
                         <button class="btn-secundario px-3 py-1.5 text-xs" type="button" onclick={limpiarFiltros}>
                             Limpiar filtros
                         </button>
-                        <button class="btn-primario px-3 py-1.5 text-xs" type="button" onclick={buscar}>
+                        <button
+                            class="btn-primario px-3 py-1.5 text-xs"
+                            type="button"
+                            onclick={buscar}
+                            disabled={rangoFechasInvalido}
+                        >
                             Aplicar filtros
                         </button>
                     </div>
                 </div>
             {/if}
 
-            <div class="max-h-[62vh] overflow-auto border-t border-slate-100">
+            {#if filtrosActivos.length > 0}
+                <div
+                    class="flex flex-wrap items-center gap-1.5 border-t border-slate-100 bg-slate-50/40 px-3 py-2 sm:px-4"
+                    aria-label="Filtros activos"
+                >
+                    <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Filtros:
+                    </span>
+                    {#each filtrosActivos as filtro (filtro.clave)}
+                        <span
+                            class="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-white py-0.5 pl-2 pr-1 text-xs text-slate-600"
+                        >
+                            <span class="max-w-56 truncate" title={`${filtro.etiqueta}: ${filtro.valor}`}>
+                                {filtro.etiqueta}:
+                                <strong class="font-semibold text-slate-800">{filtro.valor}</strong>
+                            </span>
+                            <button
+                                class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-200 hover:text-slate-800"
+                                type="button"
+                                aria-label={`Quitar filtro ${filtro.etiqueta}: ${filtro.valor}`}
+                                title="Quitar filtro"
+                                onclick={() => quitarFiltro(filtro.clave)}
+                            >
+                                <svg
+                                    class="h-3 w-3"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2.2"
+                                    stroke-linecap="round"
+                                    aria-hidden="true"
+                                >
+                                    <path d="M6 6l12 12M18 6 6 18" />
+                                </svg>
+                            </button>
+                        </span>
+                    {/each}
+                    <button
+                        class="ml-0.5 text-xs font-medium text-institucional-600 underline-offset-2 hover:underline"
+                        type="button"
+                        onclick={limpiarFiltros}
+                    >
+                        Limpiar todo
+                    </button>
+                </div>
+            {/if}
+
+            <!-- Región desplazable enfocable para navegación por teclado. -->
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <div
+                class="max-h-[62vh] overflow-auto border-t border-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-institucional-500"
+                role="region"
+                aria-label="Listado de DARFEs"
+                tabindex="0"
+            >
                 <table class="tabla min-w-[1180px]">
+                    <caption class="sr-only">
+                        Listado de DARFEs
+                    </caption>
                     <thead>
                         <tr>
-                            {#if columnas.numero_darfe}<th>No. DARFE</th>{/if}
-                            {#if columnas.folio_formato}<th>Folio</th>{/if}
-                            {#if columnas.fecha}<th>Fecha</th>{/if}
-                            {#if columnas.nombre}<th>Nombre</th>{/if}
-                            {#if columnas.expediente}<th>Número de expediente</th>{/if}
-                            {#if columnas.descripcion}<th>Descripción</th>{/if}
-                            {#if columnas.monto}<th>Monto</th>{/if}
-                            {#if columnas.numero_cuenta}<th>Número de cuenta</th>{/if}
-                            {#if columnas.tipo}<th>Tipo</th>{/if}
-                            {#if columnas.banco}<th>Banco</th>{/if}
-                            {#if columnas.estatus}<th>Estatus</th>{/if}
-                            {#if columnas.documentos}<th>Documentos</th>{/if}
-                            <th></th>
+                            {#if columnas.numero_darfe}<th scope="col">No. DARFE</th>{/if}
+                            {#if columnas.folio_formato}<th scope="col">Folio</th>{/if}
+                            {#if columnas.fecha}<th scope="col">Fecha</th>{/if}
+                            {#if columnas.nombre}<th scope="col">Nombre</th>{/if}
+                            {#if columnas.expediente}<th scope="col">Número de expediente</th>{/if}
+                            {#if columnas.descripcion}<th scope="col">Descripción</th>{/if}
+                            {#if columnas.monto}<th scope="col">Monto</th>{/if}
+                            {#if columnas.numero_cuenta}<th scope="col">Número de cuenta</th>{/if}
+                            {#if columnas.tipo}<th scope="col">Tipo</th>{/if}
+                            {#if columnas.banco}<th scope="col">Banco</th>{/if}
+                            {#if columnas.estatus}<th scope="col">Estatus</th>{/if}
+                            {#if columnas.documentos}<th scope="col">Documentos</th>{/if}
+                            <th scope="col" class="sticky right-0 w-px bg-slate-50 text-right">
+                                <span class="sr-only">Acciones</span>
+                            </th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody class="transition-opacity {cargando ? 'opacity-60' : ''}">
                         {#each registros as registro (registro.id)}
-                            <tr>
+                            <tr class="group">
                                 {#if columnas.numero_darfe}
                                     <td class="whitespace-nowrap align-top text-xs leading-5">
                                         <span class="block font-mono font-semibold uppercase text-institucional-700">
@@ -1315,7 +1824,7 @@
                                     <td class="uppercase">{registro.descripcion || '—'}</td>
                                 {/if}
                                 {#if columnas.monto}
-                                    <td>
+                                    <td class="tabular-nums">
                                         ${Number(registro.monto ?? 0).toLocaleString('es-MX', {
                                             minimumFractionDigits: 2
                                         })}
@@ -1340,44 +1849,57 @@
                                     </td>
                                 {/if}
                                 {#if columnas.documentos}
+                                    {@const docs = (registro.documentos ?? []) as string[]}
                                     <td>
-                                        <div class="flex flex-wrap gap-1">
-                                            {#each CAMPOS_DOCUMENTO as campo}
-                                                {#if registro.documentos?.includes(campo.clave)}
+                                        {#if docs.length === 0}
+                                            <span class="text-xs text-slate-400">—</span>
+                                        {:else}
+                                            <div class="flex flex-wrap gap-1">
+                                                {#each CAMPOS_DOCUMENTO.filter((campo) => campo.clave !== 'DEPOSITO') as campo}
+                                                    {#if docs.includes(campo.clave)}
+                                                        <button
+                                                            class="inline-flex items-center rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-institucional-500/40 hover:bg-institucional-50 hover:text-institucional-700"
+                                                            type="button"
+                                                            title={`Ver ${campo.etiqueta}`}
+                                                            aria-label={`Ver documento ${campo.etiqueta} del DARFE ${registro.numero_darfe}`}
+                                                            onclick={() => verDocumento(registro, campo.clave)}
+                                                        >
+                                                            {campo.etiqueta}
+                                                        </button>
+                                                    {/if}
+                                                {/each}
+                                                {#if docs.includes('DEPOSITO')}
                                                     <button
-                                                        class="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-institucional-200 hover:bg-institucional-50 hover:text-institucional-700"
+                                                        class="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold transition {registro.deposito_coincide ===
+                                                        true
+                                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                                            : registro.deposito_coincide === false
+                                                              ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'}"
                                                         type="button"
-                                                        title={`Ver ${campo.etiqueta}`}
-                                                        onclick={() => verDocumento(registro, campo.clave)}
+                                                        aria-label={`Ver depósito del DARFE ${registro.numero_darfe}`}
+                                                        title={registro.deposito_coincide === true
+                                                            ? 'Cuenta, monto y nombre del depósito coinciden. Clic para ver.'
+                                                            : registro.deposito_coincide === false
+                                                              ? 'Los datos del depósito no coinciden con lo capturado. Clic para ver.'
+                                                              : 'Depósito cargado sin validación. Clic para ver.'}
+                                                        onclick={() => verDocumento(registro, 'DEPOSITO')}
                                                     >
-                                                        {campo.etiqueta}
+                                                        Depósito
+                                                        {registro.deposito_coincide === true
+                                                            ? '✓'
+                                                            : registro.deposito_coincide === false
+                                                              ? '✗'
+                                                              : '·'}
                                                     </button>
                                                 {/if}
-                                            {/each}
-                                            {#if registro.documentos?.includes('DEPOSITO')}
-                                                <span
-                                                    class="insignia {registro.deposito_coincide === true
-                                                        ? 'bg-emerald-50 text-emerald-700'
-                                                        : registro.deposito_coincide === false
-                                                          ? 'bg-rose-50 text-rose-700'
-                                                          : 'bg-slate-100 text-slate-600'}"
-                                                    title={registro.deposito_coincide === true
-                                                        ? 'Cuenta, monto y nombre del depósito coinciden'
-                                                        : registro.deposito_coincide === false
-                                                          ? 'Los datos del depósito no coinciden con lo capturado'
-                                                          : 'Depósito cargado sin validación'}
-                                                >
-                                                    Depósito {registro.deposito_coincide === true
-                                                        ? '✓'
-                                                        : registro.deposito_coincide === false
-                                                          ? '✗'
-                                                          : '·'}
-                                                </span>
-                                            {/if}
-                                        </div>
+                                            </div>
+                                        {/if}
                                     </td>
                                 {/if}
-                                <td class="whitespace-nowrap text-right">
+                                <td
+                                    class="sticky right-0 whitespace-nowrap bg-white text-right shadow-[-8px_0_10px_-10px_rgba(15,23,42,0.25)] group-hover:bg-slate-50"
+                                >
                                     <div class="flex justify-end gap-1">
                                         {#if app.esAdministrador()}
                                             <button
@@ -1492,18 +2014,31 @@
                                                     <path d="M8 13h8M8 17h5" />
                                                 </svg>
                                             </span>
-                                            <p class="text-sm font-medium text-slate-700">Sin resultados</p>
-                                            <p class="text-xs text-slate-500">
-                                                No hay DARFEs que coincidan con la búsqueda o los
-                                                filtros.
+                                            <p class="text-sm font-medium text-slate-700">
+                                                {filtrosActivos.length > 0
+                                                    ? 'Sin resultados'
+                                                    : 'Aún no hay DARFEs'}
                                             </p>
-                                            {#if filtrosAvanzados > 0 || filtros.buscar.trim()}
+                                            <p class="text-xs text-slate-500">
+                                                {filtrosActivos.length > 0
+                                                    ? 'No hay DARFEs que coincidan con la búsqueda o los filtros.'
+                                                    : 'Registra el primer DARFE para comenzar el control de apoyos y documentos.'}
+                                            </p>
+                                            {#if filtrosActivos.length > 0}
                                                 <button
                                                     class="btn-secundario mt-1 px-3 py-1.5 text-xs"
                                                     type="button"
                                                     onclick={limpiarFiltros}
                                                 >
                                                     Limpiar filtros
+                                                </button>
+                                            {:else if app.permiso('darfes:crear')}
+                                                <button
+                                                    class="btn-primario mt-1 px-3 py-1.5 text-xs"
+                                                    type="button"
+                                                    onclick={abrirNuevo}
+                                                >
+                                                    Crear DARFE
                                                 </button>
                                             {/if}
                                         </div>
@@ -1523,94 +2058,199 @@
                     cargar();
                 }}
             />
-        </section>
+        </div>
     {:else}
-        <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <p class="text-xs font-medium text-slate-500">Total</p>
-                <p class="mt-2 text-2xl font-semibold tracking-tight text-institucional-700">
-                    {reportes?.total ?? 0}
-                </p>
-            </div>
-            {#each pares(reportes?.por_estatus) as item}
-                <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <p class="text-xs font-medium text-slate-500">{item.clave}</p>
-                    <p class="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
-                        {item.total}
-                    </p>
-                </div>
-            {/each}
-        </section>
-
-        <div class="grid gap-4 lg:grid-cols-2">
-            <section class="tarjeta p-5">
-                <h3 class="mb-4 text-sm font-semibold text-slate-800">Por banco</h3>
-                <div class="space-y-3">
-                    {#each reportes?.por_banco ?? [] as item}
-                        <div>
-                            <div class="flex items-center justify-between gap-3 text-sm">
-                                <span class="truncate text-slate-600">{item.clave}</span>
-                                <span class="font-semibold tabular-nums text-slate-800">
-                                    {item.total}
-                                </span>
-                            </div>
-                            <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                                <div
-                                    class="h-full rounded-full bg-institucional-500 transition-all"
-                                    style:width={anchoBarra(item.total, maxPorBanco)}
-                                ></div>
-                            </div>
-                        </div>
-                    {:else}
-                        <p class="text-sm text-slate-500">Sin datos.</p>
+        <div
+            id="panel-darfes-reportes"
+            role="tabpanel"
+            aria-labelledby="tab-darfes-reportes"
+            class="space-y-4"
+            aria-busy={cargandoReportes}
+        >
+            {#if cargandoReportes}
+                <div
+                    class="h-0.5 animate-pulse rounded-full bg-institucional-500/70"
+                    aria-hidden="true"
+                ></div>
+            {/if}
+            <section class="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Resumen por estatus">
+                {#if cargandoReportes && !reportes}
+                    {#each [1, 2, 3, 4] as _}
+                        <div class="h-[92px] animate-pulse rounded-xl bg-slate-100"></div>
                     {/each}
-                </div>
+                {:else}
+                    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                        <p class="text-xs font-medium text-slate-500">Total de DARFEs</p>
+                        <p class="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-institucional-700">
+                            {reportes?.total ?? 0}
+                        </p>
+                        <p class="mt-0.5 text-[11px] text-slate-500">Registros activos</p>
+                    </div>
+                    {#each reportesEstatus as item (item.estatus)}
+                        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                            <div class="flex items-center justify-between gap-2">
+                                <p class="text-xs font-medium text-slate-500">
+                                    {etiquetaEstatus(item.estatus)}
+                                </p>
+                                <span
+                                    class="h-2 w-2 shrink-0 rounded-full {puntoEstatus(item.estatus)}"
+                                    aria-hidden="true"
+                                ></span>
+                            </div>
+                            <p class="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-slate-900">
+                                {item.total}
+                            </p>
+                            <p class="mt-0.5 text-[11px] text-slate-500">
+                                {porcentaje(item.total, Number(reportes?.total ?? 0))}% del total
+                            </p>
+                        </div>
+                    {/each}
+                {/if}
             </section>
 
+            <div class="grid gap-4 lg:grid-cols-2">
+                <section class="tarjeta p-5">
+                    <h3 class="mb-4 text-sm font-semibold text-slate-800">Por tipo de apoyo</h3>
+                    <div class="space-y-3">
+                        {#each reportesPorTipo as item (item.clave)}
+                            <div>
+                                <div class="flex items-center justify-between gap-3 text-sm">
+                                    <span class="truncate text-slate-600" title={item.clave}>
+                                        {item.clave}
+                                    </span>
+                                    <span class="shrink-0 font-semibold tabular-nums text-slate-800">
+                                        {item.total}
+                                        <span class="ml-1 text-xs font-normal text-slate-500">
+                                            ({porcentaje(item.total, Number(reportes?.total ?? 0))}%)
+                                        </span>
+                                    </span>
+                                </div>
+                                <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                        class="h-full rounded-full bg-institucional-500 transition-all"
+                                        style:width={anchoBarra(item.total, maxPorTipo)}
+                                    ></div>
+                                </div>
+                            </div>
+                        {:else}
+                            <p class="text-sm text-slate-500">
+                                {cargandoReportes ? 'Cargando…' : 'Sin datos.'}
+                            </p>
+                        {/each}
+                    </div>
+                </section>
+
+                <section class="tarjeta p-5">
+                    <h3 class="mb-4 text-sm font-semibold text-slate-800">Por banco</h3>
+                    <div class="space-y-3">
+                        {#each reportes?.por_banco ?? [] as item (item.clave)}
+                            <div>
+                                <div class="flex items-center justify-between gap-3 text-sm">
+                                    <span class="truncate text-slate-600" title={item.clave}>{item.clave}</span>
+                                    <span class="shrink-0 font-semibold tabular-nums text-slate-800">
+                                        {item.total}
+                                        <span class="ml-1 text-xs font-normal text-slate-500">
+                                            ({porcentaje(Number(item.total), Number(reportes?.total ?? 0))}%)
+                                        </span>
+                                    </span>
+                                </div>
+                                <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                        class="h-full rounded-full bg-institucional-500 transition-all"
+                                        style:width={anchoBarra(Number(item.total), maxPorBanco)}
+                                    ></div>
+                                </div>
+                            </div>
+                        {:else}
+                            <p class="text-sm text-slate-500">
+                                {cargandoReportes ? 'Cargando…' : 'Sin datos.'}
+                            </p>
+                        {/each}
+                    </div>
+                </section>
+            </div>
+
+            <div class="grid gap-4 lg:grid-cols-2">
+                <section class="tarjeta p-5">
+                    <h3 class="mb-4 text-sm font-semibold text-slate-800">Documentos cargados</h3>
+                    <div class="space-y-3">
+                        {#each pares(reportes?.documentos) as item (item.clave)}
+                            <div>
+                                <div class="flex items-center justify-between gap-3 text-sm">
+                                    <span class="truncate text-slate-600">
+                                        {etiquetaDocumento(item.clave)}
+                                    </span>
+                                    <span class="shrink-0 font-semibold tabular-nums text-slate-800">
+                                        {item.total}
+                                    </span>
+                                </div>
+                                <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                        class="h-full rounded-full bg-institucional-500 transition-all"
+                                        style:width={anchoBarra(item.total, maxDocumentos)}
+                                    ></div>
+                                </div>
+                            </div>
+                        {:else}
+                            <p class="text-sm text-slate-500">
+                                {cargandoReportes ? 'Cargando…' : 'Sin documentos.'}
+                            </p>
+                        {/each}
+                    </div>
+                </section>
+
+                <section class="tarjeta p-5">
+                    <div class="mb-4 flex items-baseline justify-between gap-3">
+                        <h3 class="text-sm font-semibold text-slate-800">Por mes</h3>
+                        <span class="text-xs text-slate-500">Últimos 12 meses</span>
+                    </div>
+                    <div class="space-y-3">
+                        {#each reportesPorMes as item (item.clave)}
+                            <div>
+                                <div class="flex items-center justify-between gap-3 text-sm">
+                                    <span class="text-slate-600">{item.clave}</span>
+                                    <span class="shrink-0 font-semibold tabular-nums text-slate-800">
+                                        {item.total}
+                                    </span>
+                                </div>
+                                <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                        class="h-full rounded-full bg-sky-500 transition-all"
+                                        style:width={anchoBarra(item.total, maxPorMes)}
+                                    ></div>
+                                </div>
+                            </div>
+                        {:else}
+                            <p class="text-sm text-slate-500">
+                                {cargandoReportes ? 'Cargando…' : 'Sin datos.'}
+                            </p>
+                        {/each}
+                    </div>
+                </section>
+            </div>
+
             <section class="tarjeta p-5">
-                <h3 class="mb-4 text-sm font-semibold text-slate-800">Documentos cargados</h3>
-                <div class="space-y-3">
-                    {#each pares(reportes?.documentos) as item}
-                        <div>
-                            <div class="flex items-center justify-between gap-3 text-sm">
-                                <span class="truncate text-slate-600">
-                                    {item.clave.replaceAll('_', ' ')}
-                                </span>
-                                <span class="font-semibold tabular-nums text-slate-800">
-                                    {item.total}
-                                </span>
-                            </div>
-                            <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                                <div
-                                    class="h-full rounded-full bg-institucional-500 transition-all"
-                                    style:width={anchoBarra(item.total, maxDocumentos)}
-                                ></div>
-                            </div>
-                        </div>
+                <h3 class="mb-2 text-sm font-semibold text-slate-800">Últimos DARFEs</h3>
+                <ul class="divide-y divide-slate-100">
+                    {#each reportes?.recientes ?? [] as item (item.id)}
+                        <li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
+                            <span class="font-mono text-xs font-semibold text-institucional-700">
+                                {item.numero_darfe}
+                            </span>
+                            <span class="min-w-0 flex-1 truncate uppercase text-slate-600" title={item.nombre}>
+                                {item.nombre}
+                            </span>
+                            <span class="text-xs text-slate-500">{fechaVisible(item.fecha)}</span>
+                            <span class="insignia {claseEstatus(item.estatus)}">{item.estatus}</span>
+                        </li>
                     {:else}
-                        <p class="text-sm text-slate-500">Sin documentos.</p>
+                        <li class="py-4 text-sm text-slate-500">
+                            {cargandoReportes ? 'Cargando…' : 'Sin registros.'}
+                        </li>
                     {/each}
-                </div>
+                </ul>
             </section>
         </div>
-
-        <section class="tarjeta p-5">
-            <h3 class="mb-2 text-sm font-semibold text-slate-800">Últimos DARFEs</h3>
-            <ul class="divide-y divide-slate-100">
-                {#each reportes?.recientes ?? [] as item}
-                    <li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
-                        <span class="font-mono text-xs font-semibold text-institucional-700">
-                            {item.numero_darfe}
-                        </span>
-                        <span class="min-w-0 flex-1 truncate uppercase text-slate-600">{item.nombre}</span>
-                        <span class="text-xs text-slate-500">{fechaVisible(item.fecha)}</span>
-                        <span class="insignia {claseEstatus(item.estatus)}">{item.estatus}</span>
-                    </li>
-                {:else}
-                    <li class="py-4 text-sm text-slate-500">Sin registros.</li>
-                {/each}
-            </ul>
-        </section>
     {/if}
 </div>
 
@@ -1618,10 +2258,12 @@
     <Modal
         titulo={editandoId ? 'Editar DARFE' : 'Nuevo DARFE'}
         ancho={85}
-        oncerrar={() => (modal = false)}
+        cerrarFondo={false}
+        oncerrar={cerrarModal}
     >
         <form
             class="space-y-4"
+            novalidate
             onsubmit={(evento) => {
                 evento.preventDefault();
                 guardar();
@@ -1697,17 +2339,17 @@
             {/if}
 
             <div
-                class="sticky top-0 z-10 -mx-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:-mx-5 sm:px-5"
+                class="sticky top-0 z-10 -mx-4 border-b border-slate-200 bg-white px-4 sm:-mx-5 sm:px-5"
             >
                 <div
                     class="flex gap-5 overflow-x-auto"
                     role="tablist"
                     aria-label="Secciones del formulario DARFE"
                 >
-                    {#each PESTANAS_FORM as pestana}
+                    {#each PESTANAS_FORM as pestana, indice (pestana.clave)}
                         <button
                             id={`tab-${pestana.clave}`}
-                            class="-mb-px shrink-0 whitespace-nowrap border-b-2 py-2.5 text-sm font-medium transition {pestanaForm ===
+                            class="-mb-px inline-flex shrink-0 items-center whitespace-nowrap border-b-2 py-2.5 text-sm font-medium transition {pestanaForm ===
                             pestana.clave
                                 ? 'border-institucional-500 text-institucional-700'
                                 : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'}"
@@ -1715,9 +2357,30 @@
                             role="tab"
                             aria-selected={pestanaForm === pestana.clave}
                             aria-controls="darfe-form-panel"
+                            tabindex={pestanaForm === pestana.clave ? 0 : -1}
+                            onkeydown={(evento) => moverPestanaForm(evento, indice)}
                             onclick={() => (pestanaForm = pestana.clave)}
                         >
                             {pestana.etiqueta}
+                            {#if pestana.clave === 'documentos' && documentosNuevos > 0}
+                                <span
+                                    class="ml-1.5 rounded-full bg-institucional-50 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-institucional-700"
+                                    title={`${documentosNuevos} archivo${documentosNuevos === 1 ? '' : 's'} nuevo${documentosNuevos === 1 ? '' : 's'}`}
+                                >
+                                    {documentosNuevos}
+                                </span>
+                            {/if}
+                            {#if pestana.clave === 'campos' && form.campos_extra.length > 0}
+                                <span
+                                    class="ml-1.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-slate-600"
+                                >
+                                    {form.campos_extra.length}
+                                </span>
+                            {/if}
+                            {#if pestanasConError.has(pestana.clave)}
+                                <span class="ml-1.5 h-1.5 w-1.5 rounded-full bg-rose-500" aria-hidden="true"></span>
+                                <span class="sr-only">(tiene errores)</span>
+                            {/if}
                         </button>
                     {/each}
                 </div>
@@ -1741,24 +2404,63 @@
                         <label class="block text-sm">
                             <span class="mb-1.5 block text-xs font-medium text-slate-600">No. de DARFE</span>
                             <input
+                                id="darfe-numero_darfe"
                                 class="campo font-mono uppercase"
+                                class:campo-invalido={Boolean(erroresFormulario.numero_darfe)}
                                 maxlength="100"
                                 bind:value={form.numero_darfe}
+                                aria-invalid={Boolean(erroresFormulario.numero_darfe)}
+                                aria-describedby={erroresFormulario.numero_darfe
+                                    ? 'err-numero_darfe'
+                                    : undefined}
+                                oninput={() => limpiarError('numero_darfe')}
                                 required
                             />
+                            {#if erroresFormulario.numero_darfe}
+                                <span id="err-numero_darfe" class="mt-1 block text-xs text-rose-600">
+                                    {erroresFormulario.numero_darfe}
+                                </span>
+                            {/if}
                         </label>
                         <label class="block text-sm">
                             <span class="mb-1.5 block text-xs font-medium text-slate-600">Fecha</span>
-                            <input class="campo" type="date" bind:value={form.fecha} required />
+                            <input
+                                id="darfe-fecha"
+                                class="campo"
+                                class:campo-invalido={Boolean(erroresFormulario.fecha)}
+                                type="date"
+                                bind:value={form.fecha}
+                                aria-invalid={Boolean(erroresFormulario.fecha)}
+                                aria-describedby={erroresFormulario.fecha ? 'err-fecha' : undefined}
+                                oninput={() => limpiarError('fecha')}
+                                required
+                            />
+                            {#if erroresFormulario.fecha}
+                                <span id="err-fecha" class="mt-1 block text-xs text-rose-600">
+                                    {erroresFormulario.fecha}
+                                </span>
+                            {/if}
                         </label>
                         <label class="block text-sm">
                             <span class="mb-1.5 block text-xs font-medium text-slate-600">Tipo</span>
-                            <select class="campo" bind:value={form.tipo} disabled={Boolean(editandoId)}>
+                            <select
+                                id="darfe-tipo"
+                                class="campo"
+                                class:campo-invalido={Boolean(erroresFormulario.tipo)}
+                                bind:value={form.tipo}
+                                disabled={Boolean(editandoId)}
+                                aria-invalid={Boolean(erroresFormulario.tipo)}
+                                onchange={() => limpiarError('tipo')}
+                            >
                                 {#each TIPOS as tipo}
                                     <option value={tipo}>{tipo}</option>
                                 {/each}
                             </select>
-                            {#if form.tipo === 'CANASTA' && !editandoId}
+                            {#if erroresFormulario.tipo}
+                                <span id="err-tipo" class="mt-1 block text-xs text-rose-600">
+                                    {erroresFormulario.tipo}
+                                </span>
+                            {:else if form.tipo === 'CANASTA' && !editandoId}
                                 <span class="mt-1.5 block text-xs text-slate-500">
                                     Se crearán 3 registros mensuales automáticamente.
                                 </span>
@@ -1766,24 +2468,47 @@
                         </label>
                         <label class="block text-sm">
                             <span class="mb-1.5 block text-xs font-medium text-slate-600">Estatus</span>
-                            <select class="campo" bind:value={form.estatus}>
+                            <select
+                                id="darfe-estatus"
+                                class="campo"
+                                class:campo-invalido={Boolean(erroresFormulario.estatus)}
+                                bind:value={form.estatus}
+                                aria-invalid={Boolean(erroresFormulario.estatus)}
+                                onchange={() => limpiarError('estatus')}
+                            >
                                 {#each ESTATUS as estatus}
                                     <option value={estatus}>{estatus}</option>
                                 {/each}
                             </select>
+                            {#if erroresFormulario.estatus}
+                                <span id="err-estatus" class="mt-1 block text-xs text-rose-600">
+                                    {erroresFormulario.estatus}
+                                </span>
+                            {/if}
                         </label>
                         <label class="block text-sm md:col-span-2 xl:col-span-4">
                             <span class="mb-1.5 block text-xs font-medium text-slate-600">Nombre</span>
                             <input
+                                id="darfe-nombre"
                                 class="campo uppercase"
+                                class:campo-invalido={Boolean(erroresFormulario.nombre)}
                                 maxlength="200"
                                 bind:value={form.nombre}
+                                aria-invalid={Boolean(erroresFormulario.nombre)}
+                                aria-describedby={erroresFormulario.nombre ? 'err-nombre' : undefined}
+                                oninput={() => limpiarError('nombre')}
                                 required
                             />
+                            {#if erroresFormulario.nombre}
+                                <span id="err-nombre" class="mt-1 block text-xs text-rose-600">
+                                    {erroresFormulario.nombre}
+                                </span>
+                            {/if}
                         </label>
                         <label class="block text-sm md:col-span-2 xl:col-span-4">
                             <span class="mb-1.5 block text-xs font-medium text-slate-600">Descripción</span>
                             <textarea
+                                id="darfe-descripcion"
                                 class="campo min-h-[88px] resize-y uppercase"
                                 maxlength="500"
                                 bind:value={form.descripcion}
@@ -1810,12 +2535,26 @@
                                 <label class="block w-full text-sm sm:w-auto">
                                     <span class="mb-1.5 block text-xs font-medium text-slate-600">Folio</span>
                                     <input
+                                        id="darfe-folio"
                                         class="campo w-full font-mono sm:w-32"
+                                        class:campo-invalido={Boolean(errorFolio)}
                                         type="number"
                                         min="1"
                                         step="1"
                                         bind:value={folioFormulario}
+                                        aria-invalid={Boolean(errorFolio)}
+                                        aria-describedby={errorFolio ? 'err-folio' : 'ayuda-folio'}
+                                        oninput={() => (errorFolio = '')}
                                     />
+                                    {#if errorFolio}
+                                        <span id="err-folio" class="mt-1 block text-xs text-rose-600" role="alert">
+                                            {errorFolio}
+                                        </span>
+                                    {:else}
+                                        <span id="ayuda-folio" class="mt-1 block text-xs text-slate-500">
+                                            {folioAsignado ? `Folio actual: ${folioAsignado}` : 'Sin folio asignado'}
+                                        </span>
+                                    {/if}
                                 </label>
                                 <button
                                     class="btn-secundario w-full sm:w-auto"
@@ -1860,15 +2599,25 @@
                                     $
                                 </span>
                                 <input
+                                    id="darfe-monto"
                                     class="campo pl-7 font-mono"
+                                    class:campo-invalido={Boolean(erroresFormulario.monto)}
                                     type="number"
                                     inputmode="decimal"
                                     min="0"
                                     step="0.01"
                                     bind:value={form.monto}
+                                    aria-invalid={Boolean(erroresFormulario.monto)}
+                                    aria-describedby={erroresFormulario.monto ? 'err-monto' : undefined}
+                                    oninput={() => limpiarError('monto')}
                                     required
                                 />
                             </div>
+                            {#if erroresFormulario.monto}
+                                <span id="err-monto" class="mt-1 block text-xs text-rose-600">
+                                    {erroresFormulario.monto}
+                                </span>
+                            {/if}
                         </label>
                         <label class="block text-sm">
                             <span class="mb-1.5 block text-xs font-medium text-slate-600">Número de cuenta</span>
@@ -1904,11 +2653,23 @@
                                 Número de expediente
                             </span>
                             <input
+                                id="darfe-expediente"
                                 class="campo uppercase"
+                                class:campo-invalido={Boolean(erroresFormulario.expediente)}
                                 maxlength="200"
                                 bind:value={form.expediente}
+                                aria-invalid={Boolean(erroresFormulario.expediente)}
+                                aria-describedby={erroresFormulario.expediente
+                                    ? 'err-expediente'
+                                    : undefined}
+                                oninput={() => limpiarError('expediente')}
                                 onblur={() => (form.expediente = normalizarExpediente(form.expediente))}
                             />
+                            {#if erroresFormulario.expediente}
+                                <span id="err-expediente" class="mt-1 block text-xs text-rose-600">
+                                    {erroresFormulario.expediente}
+                                </span>
+                            {/if}
                             <div class="mt-2 flex flex-wrap items-center gap-2">
                                 <button
                                     class="btn-secundario px-2.5 py-1.5 text-xs"
@@ -1919,7 +2680,9 @@
                                     {consultandoExpediente ? 'Consultando…' : 'Consultar expediente'}
                                 </button>
                                 {#if avisoConsulta}
-                                    <span class="text-xs text-slate-500">{avisoConsulta}</span>
+                                    <span class="text-xs text-slate-600" role="status">
+                                        {avisoConsulta}
+                                    </span>
                                 {/if}
                             </div>
                         </label>
@@ -1954,12 +2717,22 @@
                         <label class="block text-sm">
                             <span class="mb-1.5 block text-xs font-medium text-slate-600">Correo</span>
                             <input
+                                id="darfe-correo"
                                 class="campo uppercase"
+                                class:campo-invalido={Boolean(erroresFormulario.correo)}
                                 type="email"
                                 maxlength="200"
                                 bind:value={form.correo}
+                                aria-invalid={Boolean(erroresFormulario.correo)}
+                                aria-describedby={erroresFormulario.correo ? 'err-correo' : undefined}
+                                oninput={() => limpiarError('correo')}
                                 placeholder="persona@ejemplo.mx"
                             />
+                            {#if erroresFormulario.correo}
+                                <span id="err-correo" class="mt-1 block text-xs text-rose-600">
+                                    {erroresFormulario.correo}
+                                </span>
+                            {/if}
                         </label>
                     </div>
                 </section>
@@ -1971,7 +2744,8 @@
                         <div>
                             <h3 class="text-sm font-semibold text-slate-800">Documentos</h3>
                             <p class="mt-0.5 text-xs text-slate-500">
-                                Adjunta archivos PDF o imágenes para cada tipo de documento.
+                                Adjunta archivos PDF o imágenes (máximo 8 MB por archivo) para cada
+                                tipo de documento.
                             </p>
                         </div>
                         {#if editandoId}
@@ -2027,12 +2801,39 @@
                     {/if}
 
                     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {#each CAMPOS_DOCUMENTO as campo}
+                        {#each CAMPOS_DOCUMENTO as campo (campo.clave)}
+                            {@const errorDoc = erroresFormulario[`doc_${campo.clave}`]}
+                            {@const archivoNuevo = archivos[campo.clave]}
+                            {@const guardado = documentosExistentes.includes(campo.clave)}
                             <div
-                                class="flex flex-col rounded-lg border border-dashed border-slate-200 bg-white p-3.5 text-sm transition hover:border-institucional-500/60 hover:bg-institucional-50/30"
+                                class="flex flex-col rounded-lg border border-dashed p-3.5 text-sm transition {arrastrando ===
+                                campo.clave
+                                    ? 'border-institucional-500 bg-institucional-50/70 ring-2 ring-institucional-500/20'
+                                    : errorDoc
+                                      ? 'border-rose-300 bg-rose-50/40'
+                                      : archivoNuevo
+                                        ? 'border-emerald-300 bg-emerald-50/30'
+                                        : 'border-slate-200 bg-white hover:border-institucional-500/60 hover:bg-institucional-50/30'}"
                                 role="group"
                                 aria-label={campo.etiqueta}
-                                ondragover={(evento) => evento.preventDefault()}
+                                ondragover={(evento) => {
+                                    evento.preventDefault();
+                                    arrastrando = campo.clave;
+                                }}
+                                ondragenter={(evento) => {
+                                    evento.preventDefault();
+                                    arrastrando = campo.clave;
+                                }}
+                                ondragleave={(evento) => {
+                                    if (
+                                        !evento.currentTarget.contains(
+                                            evento.relatedTarget as Node | null
+                                        ) &&
+                                        arrastrando === campo.clave
+                                    ) {
+                                        arrastrando = null;
+                                    }
+                                }}
                                 ondrop={(evento) => soltarArchivo(evento, campo.clave)}
                             >
                                 <div class="flex items-start justify-between gap-2">
@@ -2041,45 +2842,66 @@
                                             {campo.etiqueta}
                                         </p>
                                         <p class="mt-0.5 text-xs text-slate-500">
-                                            Arrastra o selecciona PDF/imagen
+                                            {arrastrando === campo.clave
+                                                ? 'Suelta el archivo aquí'
+                                                : 'Arrastra o selecciona PDF/imagen'}
                                         </p>
                                     </div>
-                                    {#if documentosExistentes.includes(campo.clave)}
+                                    {#if archivoNuevo}
+                                        <span class="insignia shrink-0 bg-institucional-50 text-institucional-700">
+                                            Nuevo
+                                        </span>
+                                    {:else if guardado}
                                         <span class="insignia shrink-0 bg-emerald-50 text-emerald-700">
                                             Guardado
                                         </span>
                                     {/if}
                                 </div>
                                 <div class="mt-3 flex flex-1 flex-col gap-2">
-                                    <label
-                                        class="btn-secundario w-full cursor-pointer justify-center text-xs focus-within:ring-2 focus-within:ring-institucional-500 focus-within:ring-offset-2"
-                                    >
-                                        {archivos[campo.clave]
-                                            ? 'Cambiar archivo'
-                                            : 'Seleccionar archivo'}
-                                        <input
-                                            class="sr-only"
-                                            type="file"
-                                            accept="application/pdf,image/*"
-                                            onchange={(evento) =>
-                                                seleccionarArchivo(evento, campo.clave)}
-                                        />
-                                    </label>
-                                    {#if archivos[campo.clave]}
-                                        <p
-                                            class="truncate text-xs font-medium text-emerald-700"
-                                            title={archivos[campo.clave]?.name}
+                                    {#key `${campo.clave}-${versionArchivos}`}
+                                        <label
+                                            class="btn-secundario w-full cursor-pointer justify-center text-xs focus-within:ring-2 focus-within:ring-institucional-500 focus-within:ring-offset-2"
                                         >
-                                            {archivos[campo.clave]?.name}
-                                        </p>
-                                    {:else if documentosExistentes.includes(campo.clave)}
+                                            {archivoNuevo ? 'Cambiar archivo' : 'Seleccionar archivo'}
+                                            <input
+                                                id={`darfe-doc-${campo.clave}`}
+                                                class="sr-only"
+                                                type="file"
+                                                accept="application/pdf,image/*"
+                                                onchange={(evento) =>
+                                                    seleccionarArchivo(evento, campo.clave)}
+                                            />
+                                        </label>
+                                    {/key}
+                                    {#if archivoNuevo}
+                                        <div class="flex items-center justify-between gap-2">
+                                            <p
+                                                class="min-w-0 truncate text-xs font-medium text-emerald-700"
+                                                title={archivoNuevo.name}
+                                            >
+                                                {archivoNuevo.name}
+                                            </p>
+                                            <button
+                                                class="shrink-0 text-xs font-medium text-rose-600 underline-offset-2 hover:underline"
+                                                type="button"
+                                                onclick={() => quitarArchivo(campo.clave)}
+                                                aria-label={`Quitar archivo ${campo.etiqueta}`}
+                                            >
+                                                Quitar
+                                            </button>
+                                        </div>
+                                    {:else if guardado}
                                         <p class="text-xs text-slate-500">Archivo actual guardado</p>
                                     {/if}
-                                    {#if documentosExistentes.includes(campo.clave)}
+                                    {#if errorDoc}
+                                        <p class="text-xs text-rose-600" role="alert">{errorDoc}</p>
+                                    {/if}
+                                    {#if guardado}
                                         <button
                                             class="text-left text-xs font-medium text-institucional-600 underline underline-offset-2 hover:text-institucional-700"
                                             type="button"
                                             onclick={() => verDocumento({ id: editandoId }, campo.clave)}
+                                            aria-label={`Ver documento actual ${campo.etiqueta}`}
                                         >
                                             Ver actual
                                         </button>
@@ -2104,10 +2926,19 @@
                             class="btn-secundario w-full sm:w-auto"
                             type="button"
                             onclick={agregarCampo}
+                            disabled={form.campos_extra.length >= 30}
+                            title={form.campos_extra.length >= 30
+                                ? 'Máximo 30 campos adicionales'
+                                : 'Agregar un par de nombre y valor'}
                         >
                             Agregar campo
                         </button>
                     </div>
+                    {#if erroresFormulario.campos_extra}
+                        <p class="text-xs font-medium text-rose-600" role="alert">
+                            {erroresFormulario.campos_extra}
+                        </p>
+                    {/if}
                     {#if form.campos_extra.length === 0}
                         <div
                             class="rounded-lg border border-dashed border-slate-200 bg-slate-50/40 px-4 py-6 text-center text-sm text-slate-500"
@@ -2117,7 +2948,9 @@
                         </div>
                     {:else}
                         <div class="space-y-3">
-                            {#each form.campos_extra as campo, indice}
+                            {#each form.campos_extra as campo, indice (indice)}
+                                {@const errorNombre = erroresFormulario[`campo_${indice}_nombre`]}
+                                {@const errorValor = erroresFormulario[`campo_${indice}_valor`]}
                                 <div
                                     class="grid gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
                                 >
@@ -2126,25 +2959,58 @@
                                             Nombre del campo
                                         </span>
                                         <input
+                                            id={`darfe-campo-${indice}-nombre`}
                                             class="campo uppercase"
+                                            class:campo-invalido={Boolean(errorNombre)}
+                                            maxlength="80"
                                             placeholder="Ej. Referencia"
                                             bind:value={campo.nombre}
+                                            aria-invalid={Boolean(errorNombre)}
+                                            aria-describedby={errorNombre
+                                                ? `err-campo-${indice}-nombre`
+                                                : undefined}
+                                            oninput={() => limpiarError(`campo_${indice}_nombre`)}
                                         />
+                                        {#if errorNombre}
+                                            <span
+                                                id={`err-campo-${indice}-nombre`}
+                                                class="mt-1 block text-xs text-rose-600"
+                                            >
+                                                {errorNombre}
+                                            </span>
+                                        {/if}
                                     </label>
                                     <label class="block text-sm">
                                         <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                             Valor
                                         </span>
                                         <input
+                                            id={`darfe-campo-${indice}-valor`}
                                             class="campo uppercase"
+                                            class:campo-invalido={Boolean(errorValor)}
+                                            maxlength="500"
                                             placeholder="Valor"
                                             bind:value={campo.valor}
+                                            aria-invalid={Boolean(errorValor)}
+                                            aria-describedby={errorValor
+                                                ? `err-campo-${indice}-valor`
+                                                : undefined}
+                                            oninput={() => limpiarError(`campo_${indice}_valor`)}
                                         />
+                                        {#if errorValor}
+                                            <span
+                                                id={`err-campo-${indice}-valor`}
+                                                class="mt-1 block text-xs text-rose-600"
+                                            >
+                                                {errorValor}
+                                            </span>
+                                        {/if}
                                     </label>
                                     <button
                                         class="btn-secundario w-full sm:w-auto"
                                         type="button"
                                         onclick={() => quitarCampo(indice)}
+                                        aria-label={`Quitar campo adicional ${indice + 1}`}
                                     >
                                         Quitar
                                     </button>
@@ -2180,14 +3046,14 @@
             {/if}
 
             <div
-                class="sticky bottom-0 z-20 -mx-4 -mb-4 grid grid-cols-2 gap-2 rounded-b-xl border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-5 sm:-mb-5 sm:flex sm:flex-wrap sm:justify-end sm:px-5"
+                class="sticky bottom-0 z-20 -mx-4 -mb-4 grid grid-cols-2 gap-2 rounded-b-xl border-t border-slate-200 bg-white px-4 py-3 sm:-mx-5 sm:-mb-5 sm:flex sm:flex-wrap sm:justify-end sm:px-5"
             >
                 {#if editandoId && app.permiso('darfes:duplicar')}
                     <button
                         class="btn-secundario col-span-2 w-full sm:w-auto"
                         type="button"
                         onclick={duplicar}
-                        disabled={guardando}
+                        disabled={ocupadoFormulario}
                         title="Crea un nuevo DARFE con los mismos datos; el número se captura de nuevo"
                     >
                         Duplicar
@@ -2197,7 +3063,7 @@
                     class="btn-secundario col-span-2 w-full sm:w-auto"
                     type="button"
                     onclick={generarFormato}
-                    disabled={guardando}
+                    disabled={ocupadoFormulario}
                     title="Asigna el folio anual y descarga el recibo en Word"
                 >
                     Descargar formato DOCX
@@ -2205,12 +3071,12 @@
                 <button
                     class="btn-secundario w-full sm:w-auto"
                     type="button"
-                    onclick={() => (modal = false)}
-                    disabled={guardando}
+                    onclick={cerrarModal}
+                    disabled={ocupadoFormulario}
                 >
                     Cancelar
                 </button>
-                <button class="btn-primario w-full sm:w-auto" type="submit" disabled={guardando}>
+                <button class="btn-primario w-full sm:w-auto" type="submit" disabled={ocupadoFormulario}>
                     {guardando ? 'Guardando…' : 'Guardar'}
                 </button>
             </div>
@@ -2284,13 +3150,13 @@
                     {/each}
                 </div>
             {:else if auditoriaError}
-                <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{auditoriaError}</p>
+                <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">{auditoriaError}</p>
             {:else if auditoriaEventos.length === 0}
                 <p class="rounded-lg bg-slate-50 px-3 py-6 text-center text-sm text-slate-500">
                     Este DARFE todavía no tiene eventos de auditoría.
                 </p>
             {:else}
-                <ol class="relative space-y-3 border-l border-slate-200 pl-5">
+                <ol class="relative space-y-3 border-l border-slate-200 pl-5" aria-label="Eventos de auditoría">
                     {#each auditoriaEventos as evento (evento.id)}
                         <li class="relative">
                             <span
@@ -2325,7 +3191,11 @@
                                         <span>· {evento.actor.correo}</span>
                                     {/if}
                                     {#if evento.ip}
-                                        <span class="text-slate-400">· IP {evento.ip}</span>
+                                        <span
+                                            class="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600"
+                                        >
+                                            IP {evento.ip}
+                                        </span>
                                     {/if}
                                     {#if evento.resultado !== 'EXITO'}
                                         <span class="insignia bg-rose-100 text-rose-700">
@@ -2339,9 +3209,9 @@
                                         <table class="w-full text-xs">
                                             <thead class="bg-slate-50 text-left text-slate-500">
                                                 <tr>
-                                                    <th class="px-2 py-1.5 font-medium">Campo</th>
-                                                    <th class="px-2 py-1.5 font-medium">Antes</th>
-                                                    <th class="px-2 py-1.5 font-medium">Después</th>
+                                                    <th scope="col" class="px-2 py-1.5 font-medium">Campo</th>
+                                                    <th scope="col" class="px-2 py-1.5 font-medium">Antes</th>
+                                                    <th scope="col" class="px-2 py-1.5 font-medium">Después</th>
                                                 </tr>
                                             </thead>
                                             <tbody>

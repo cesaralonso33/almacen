@@ -44,12 +44,12 @@
     }
 
     const tarjetas = [
-        { clave: 'pedidos_pendientes', titulo: 'Pedidos pendientes', color: 'text-amber-600', punto: 'bg-amber-500' },
-        { clave: 'pedidos_por_preparar', titulo: 'Por preparar', color: 'text-sky-600', punto: 'bg-sky-500' },
-        { clave: 'en_entrega', titulo: 'En entrega', color: 'text-purple-600', punto: 'bg-purple-500' },
-        { clave: 'custodias_activas', titulo: 'Custodias activas', color: 'text-indigo-600', punto: 'bg-indigo-500' },
-        { clave: 'devoluciones_pendientes', titulo: 'Devoluciones por acusar', color: 'text-rose-600', punto: 'bg-rose-500' },
-        { clave: 'no_localizados', titulo: 'No localizados', color: 'text-rose-700', punto: 'bg-rose-700' }
+        { clave: 'pedidos_pendientes', titulo: 'Pedidos pendientes', punto: 'bg-amber-500' },
+        { clave: 'pedidos_por_preparar', titulo: 'Por preparar', punto: 'bg-sky-500' },
+        { clave: 'en_entrega', titulo: 'En entrega', punto: 'bg-purple-500' },
+        { clave: 'custodias_activas', titulo: 'Custodias activas', punto: 'bg-institucional-500' },
+        { clave: 'devoluciones_pendientes', titulo: 'Devoluciones por acusar', punto: 'bg-rose-500' },
+        { clave: 'no_localizados', titulo: 'No localizados', punto: 'bg-rose-700' }
     ];
 </script>
 
@@ -64,14 +64,14 @@
         />
     </div>
 
-    <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-busy={cargando}>
         {#each tarjetas as tarjeta}
             <div class="tarjeta p-4 transition hover:border-slate-300">
                 <p class="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-slate-500">
                     <span class="h-1.5 w-1.5 rounded-full {tarjeta.punto}" aria-hidden="true"></span>
                     {tarjeta.titulo}
                 </p>
-                <p class="mt-2 text-3xl font-semibold tabular-nums {tarjeta.color}">
+                <p class="mt-2 text-3xl font-semibold tabular-nums text-institucional-700">
                     {tablero?.[tarjeta.clave] ?? (cargando ? '…' : '—')}
                 </p>
             </div>
@@ -79,14 +79,8 @@
     </div>
 
     <section class="tarjeta overflow-hidden" aria-busy={cargando}>
-        <header class="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2.5">
+        <header class="border-b border-slate-100 px-4 py-2.5">
             <h2 class="text-sm font-semibold text-slate-700">Pedidos recientes</h2>
-            <BotonIcono
-                nombre="actualizar"
-                etiqueta="Actualizar pedidos"
-                onclick={cargar}
-                disabled={cargando}
-            />
         </header>
         <div class="overflow-x-auto">
             <table class="tabla min-w-[640px]">

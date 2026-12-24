@@ -7,10 +7,12 @@
         oncerrar: () => void;
         ancho?: number;
         lateral?: boolean;
+        /** Si es falso, hacer clic en el fondo no cierra el modal (formularios con cambios). */
+        cerrarFondo?: boolean;
         children: any;
     }
 
-    let { titulo, oncerrar, ancho, lateral = false, children }: Props = $props();
+    let { titulo, oncerrar, ancho, lateral = false, cerrarFondo = true, children }: Props = $props();
 
     const ENFOCABLES =
         'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -65,7 +67,7 @@
         : 'items-start justify-center overflow-y-auto p-2 sm:p-4'}"
     role="presentation"
     onclick={(evento) => {
-        if (evento.target === evento.currentTarget) oncerrar();
+        if (cerrarFondo && evento.target === evento.currentTarget) oncerrar();
     }}
 >
     <div

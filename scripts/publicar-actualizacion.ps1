@@ -15,7 +15,7 @@ if ($configuracion.version -ne $Version) {
     throw "La versión de tauri.conf.json es $($configuracion.version), no $Version."
 }
 
-$paquete = "desktop/src-tauri/target/release/bundle/nsis/Custodia CradSystem_${Version}_x64-setup.exe"
+$paquete = "desktop/src-tauri/target/release/bundle/nsis/CONTROL CradSystem_${Version}_x64-setup.exe"
 $firma = "$paquete.sig"
 if (-not (Test-Path $paquete)) {
     throw "No existe el instalador: $paquete. Ejecute npm run tauri build con TAURI_SIGNING_PRIVATE_KEY."

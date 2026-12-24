@@ -48,4 +48,5 @@ infra/raiz-interna.crt
 Thumbs.db
 desktop/.vscode/
 .idea/
+.serena/
 

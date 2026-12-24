@@ -57,6 +57,14 @@
         <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
         <path d="M14 3v5h5" />
         <path d="M9 13h6M9 17h4" />
+    {:else if nombre === 'imagen'}
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <circle cx="9" cy="10" r="1.7" />
+        <path d="m21 16-4.5-4.5L7 20" />
+    {:else if nombre === 'subir'}
+        <path d="M12 16V4" />
+        <path d="m7 9 5-5 5 5" />
+        <path d="M5 20h14" />
     {:else if nombre === 'respaldo'}
         <ellipse cx="12" cy="5" rx="8" ry="3" />
         <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" />

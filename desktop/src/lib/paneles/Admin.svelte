@@ -17,6 +17,9 @@
     let password = $state('');
     let seleccionRoles = $state<string[]>([]);
     let pagina = $state(1);
+    let cargando = $state(true);
+    let creandoEnviando = $state(false);
+    let cambiandoEstadoId = $state<string | null>(null);
 
     const paginas = $derived(totalPaginas(usuarios.length, POR_PAGINA));
     const visibles = $derived(recortar(usuarios, pagina, POR_PAGINA));
@@ -201,8 +204,13 @@
         errorEdicion = '';
     }
 
+    function cerrarEdicion() {
+        if (guardandoEdicion) return;
+        editando = null;
+    }
+
     async function guardarEdicion() {
-        if (!editando) return;
+        if (!editando || guardandoEdicion) return;
         guardandoEdicion = true;
         errorEdicion = '';
         try {
@@ -224,6 +232,7 @@
     onMount(cargar);
 
     async function cargar() {
+        cargando = true;
         try {
             const lista = await api<{ usuarios: any[] }>('GET', '/api/v1/admin/usuarios');
             usuarios = lista.usuarios;
@@ -232,6 +241,8 @@
             pagina = 1;
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            cargando = false;
         }
     }
 
@@ -241,7 +252,14 @@
             : [...seleccionRoles, clave];
     }
 
+    function alternarCreando() {
+        if (creandoEnviando) return;
+        creando = !creando;
+    }
+
     async function crear() {
+        if (creandoEnviando) return;
+        creandoEnviando = true;
         try {
             await api('POST', '/api/v1/admin/usuarios', {
                 nombre,
@@ -256,10 +274,14 @@
             await cargar();
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            creandoEnviando = false;
         }
     }
 
     async function cambiarEstado(usuario: any) {
+        if (cambiandoEstadoId) return;
+        cambiandoEstadoId = usuario.id;
         const accion = usuario.activo ? 'desactivar' : 'activar';
         try {
             await api('POST', `/api/v1/admin/usuarios/${usuario.id}/${accion}`, {});
@@ -267,20 +289,33 @@
             await cargar();
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            cambiandoEstadoId = null;
         }
     }
 </script>
 
 <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
-        <p class="text-sm text-slate-500">{usuarios.length} usuarios</p>
-        <button
-            class="btn-primario px-3 py-1.5 text-xs"
-            onclick={() => (creando = !creando)}
-        >
-            <Icono nombre={creando ? 'cerrar' : 'mas'} clase="h-3.5 w-3.5" />
-            {creando ? 'Cancelar' : 'Nuevo usuario'}
-        </button>
+        <p class="text-sm text-slate-500">
+            {cargando ? 'Cargando usuarios…' : `${usuarios.length} usuarios`}
+        </p>
+        <div class="flex items-center gap-1">
+            <BotonIcono
+                nombre="actualizar"
+                etiqueta="Actualizar"
+                onclick={cargar}
+                disabled={cargando}
+            />
+            <button
+                class="btn-primario px-3 py-1.5 text-xs"
+                onclick={alternarCreando}
+                disabled={creandoEnviando}
+            >
+                <Icono nombre={creando ? 'cerrar' : 'mas'} clase="h-3.5 w-3.5" />
+                {creando ? 'Cancelar' : 'Nuevo usuario'}
+            </button>
+        </div>
     </div>
 
     {#if creando}
@@ -311,11 +346,13 @@
                     </label>
                 {/each}
             </div>
-            <button class="btn-primario" onclick={crear}>Crear usuario</button>
+            <button class="btn-primario" onclick={crear} disabled={creandoEnviando}>
+                {creandoEnviando ? 'Creando…' : 'Crear usuario'}
+            </button>
         </section>
     {/if}
 
-    <section class="tarjeta overflow-hidden">
+    <section class="tarjeta overflow-hidden" aria-busy={cargando}>
         <div class="overflow-x-auto"><table class="tabla min-w-[640px]">
             <thead>
                 <tr>
@@ -343,6 +380,7 @@
                                     nombre="editar"
                                     etiqueta={`Editar ${usuario.nombre}`}
                                     chico
+                                    disabled={cambiandoEstadoId !== null}
                                     onclick={() => abrirEdicion(usuario)}
                                 />
                                 <BotonIcono
@@ -350,15 +388,30 @@
                                     etiqueta={`${usuario.activo ? 'Desactivar' : 'Activar'} ${usuario.nombre}`}
                                     chico
                                     peligro={usuario.activo}
+                                    disabled={cambiandoEstadoId !== null}
                                     onclick={() => cambiarEstado(usuario)}
                                 />
                             </div>
                         </td>
                     </tr>
+                {:else}
+                    <tr>
+                        <td colspan="5" class="py-8 text-center text-sm text-slate-500">
+                            {cargando ? 'Cargando usuarios…' : 'Sin usuarios'}
+                        </td>
+                    </tr>
                 {/each}
             </tbody>
         </table></div>
-        <Paginacion {pagina} {paginas} total={usuarios.length} onCambiar={(valor) => (pagina = valor)} />
+        <Paginacion
+            {pagina}
+            {paginas}
+            total={usuarios.length}
+            onCambiar={(valor) => {
+                if (cargando) return;
+                pagina = valor;
+            }}
+        />
     </section>
 
     <section class="tarjeta p-4">
@@ -475,7 +528,7 @@
 </div>
 
 {#if editando}
-    <Modal titulo="Editar usuario" oncerrar={() => (editando = null)}>
+    <Modal titulo="Editar usuario" oncerrar={cerrarEdicion}>
         <form
             class="space-y-4"
             onsubmit={(evento) => {

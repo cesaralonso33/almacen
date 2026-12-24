@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from 'svelte';
+    import { onMount, onDestroy } from 'svelte';
     import { invoke } from '@tauri-apps/api/core';
     import { api, type Expediente } from '../api';
     import { app } from '../estado.svelte';
@@ -20,6 +20,7 @@
     let unidades = $state<string[]>([]);
     let anios = $state<number[]>([]);
     let pagina = $state(1);
+    let cargando = $state(true);
     let local = $state(false);
     let avanzado = $state(false);
     let exportando = $state(false);
@@ -63,6 +64,7 @@
     let temporizador: ReturnType<typeof setTimeout>;
 
     onMount(cargar);
+    onDestroy(() => clearTimeout(temporizador));
 
     function conRetardo() {
         clearTimeout(temporizador);
@@ -73,6 +75,7 @@
     }
 
     async function cargar() {
+        cargando = true;
         const parametros = new URLSearchParams();
         if (buscar.trim()) parametros.set('buscar', buscar.trim());
         if (estadoFiltro) parametros.set('estado', estadoFiltro);
@@ -104,6 +107,8 @@
             } catch (error) {
                 app.avisar(String(error), 'error');
             }
+        } finally {
+            cargando = false;
         }
     }
 
@@ -305,7 +310,12 @@
                     onclick={exportar}
                 />
             {/if}
-            <BotonIcono nombre="actualizar" etiqueta="Actualizar" onclick={cargar} />
+            <BotonIcono
+                nombre="actualizar"
+                etiqueta="Actualizar"
+                disabled={cargando}
+                onclick={cargar}
+            />
             {#if app.permiso('expedientes:crear')}
                 <button class="btn-primario ml-1 px-3 py-1.5 text-xs" onclick={abrirAlta}>
                     <Icono nombre="mas" clase="h-3.5 w-3.5" />
@@ -416,7 +426,7 @@
             </div>
         {/if}
 
-        <div class="min-h-0 flex-1 overflow-auto">
+        <div class="min-h-0 flex-1 overflow-auto" aria-busy={cargando}>
             <table class="tabla min-w-[900px]">
                 <thead>
                     <tr>
@@ -430,7 +440,7 @@
                 <tbody>
                     {#each expedientes as expediente}
                         <tr
-                            class="cursor-pointer"
+                            class="cursor-pointer transition focus-visible:bg-institucional-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-institucional-500"
                             onclick={() => abrir(expediente)}
                             onkeydown={(e) => {
                                 if (e.key === 'Enter' || e.key === ' ') {
@@ -448,7 +458,11 @@
                         </tr>
                     {/each}
                     {#if expedientes.length === 0}
-                        <tr><td colspan="5" class="py-6 text-center text-slate-400">Sin resultados</td></tr>
+                        <tr>
+                            <td colspan="5" class="py-8 text-center text-slate-400">
+                                {cargando ? 'Cargando expedientes…' : 'Sin resultados'}
+                            </td>
+                        </tr>
                     {/if}
                 </tbody>
             </table>

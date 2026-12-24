@@ -35,7 +35,11 @@
     }
 
     .campo {
-        @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-400;
+        @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500;
+    }
+
+    .campo-invalido {
+        @apply border-rose-500 bg-rose-50/40;
     }
 
     .tarjeta {
@@ -47,7 +51,7 @@
     }
 
     .tabla thead th {
-        @apply sticky top-0 bg-slate-50 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500;
+        @apply sticky top-0 z-10 bg-slate-50 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500;
     }
 
     .tabla tbody td {

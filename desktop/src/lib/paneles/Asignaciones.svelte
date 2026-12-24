@@ -17,6 +17,7 @@
     let pagina = $state(1);
     let seleccion = $state<string[]>([]);
     let buscando = $state(false);
+    let cargando = $state(true);
     let enviando = $state(false);
     let resultado = $state<any>(null);
 
@@ -39,7 +40,9 @@
     }
 
     async function buscar() {
+        if (buscando) return;
         buscando = true;
+        cargando = true;
         try {
             const parametros = new URLSearchParams();
             if (busqueda.trim()) parametros.set('buscar', busqueda.trim());
@@ -56,10 +59,12 @@
             app.avisar(String(error), 'error');
         } finally {
             buscando = false;
+            cargando = false;
         }
     }
 
     function nuevaBusqueda() {
+        if (buscando) return;
         pagina = 1;
         buscar();
     }
@@ -153,7 +158,7 @@
         </div>
     </section>
 
-    <section class="tarjeta overflow-hidden">
+    <section class="tarjeta overflow-hidden" aria-busy={buscando}>
         <div class="overflow-x-auto">
             <table class="tabla min-w-[800px]">
                 <thead>
@@ -184,7 +189,9 @@
                     {:else}
                         <tr>
                             <td colspan="5" class="py-8 text-center text-sm text-slate-500">
-                                No hay expedientes para los filtros seleccionados.
+                                {cargando
+                                    ? 'Buscando expedientes…'
+                                    : 'No hay expedientes para los filtros seleccionados.'}
                             </td>
                         </tr>
                     {/each}
@@ -197,6 +204,7 @@
             {paginas}
             total={total}
             onCambiar={(valor) => {
+                if (buscando) return;
                 pagina = valor;
                 buscar();
             }}

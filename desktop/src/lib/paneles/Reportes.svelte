@@ -14,6 +14,23 @@
     let agrupacion = $state<'por_dia' | 'por_mes' | 'por_anio'>('por_mes');
     let paginaAltas = $state(1);
     let pagina = $state(1);
+    let cargando = $state(true);
+
+    const etiquetasTablero: Record<string, string> = {
+        pedidos_pendientes: 'Pedidos pendientes',
+        pedidos_por_preparar: 'Pedidos por preparar',
+        en_entrega: 'En entrega',
+        custodias_activas: 'Custodias activas',
+        devoluciones_pendientes: 'Devoluciones por acusar',
+        no_localizados: 'No localizados'
+    };
+
+    function etiquetaTablero(clave: string): string {
+        return (
+            etiquetasTablero[clave] ??
+            clave.replaceAll('_', ' ').replace(/^./, (letra) => letra.toUpperCase())
+        );
+    }
 
     const agrupaciones: Array<{ clave: 'por_dia' | 'por_mes' | 'por_anio'; etiqueta: string }> = [
         { clave: 'por_dia', etiqueta: 'Día' },
@@ -36,31 +53,36 @@
     onMount(cargar);
 
     async function cargar() {
-        const [resultadoTablero, resultadoPedidos, resultadoAltas] = await allSettledConcurrent(
-            () => api<Record<string, number>>('GET', '/api/v1/dashboard'),
-            () => api<{ pedidos: PedidoResumen[] }>('GET', '/api/v1/pedidos'),
-            () => api('GET', '/api/v1/reportes/altas')
-        );
+        cargando = true;
+        try {
+            const [resultadoTablero, resultadoPedidos, resultadoAltas] = await allSettledConcurrent(
+                () => api<Record<string, number>>('GET', '/api/v1/dashboard'),
+                () => api<{ pedidos: PedidoResumen[] }>('GET', '/api/v1/pedidos'),
+                () => api('GET', '/api/v1/reportes/altas')
+            );
 
-        if (resultadoTablero.status === 'fulfilled') {
-            tablero = resultadoTablero.value;
-        }
-        if (resultadoPedidos.status === 'fulfilled') {
-            pedidos = resultadoPedidos.value.pedidos;
-            pagina = 1;
-        }
-        paginaAltas = 1;
+            if (resultadoTablero.status === 'fulfilled') {
+                tablero = resultadoTablero.value;
+            }
+            if (resultadoPedidos.status === 'fulfilled') {
+                pedidos = resultadoPedidos.value.pedidos;
+                pagina = 1;
+            }
+            paginaAltas = 1;
 
-        if (resultadoAltas.status === 'fulfilled') {
-            altas = resultadoAltas.value;
-        } else {
-            altas = null;
-        }
+            if (resultadoAltas.status === 'fulfilled') {
+                altas = resultadoAltas.value;
+            } else {
+                altas = null;
+            }
 
-        const error = [resultadoTablero, resultadoPedidos].find(
-            (resultado) => resultado.status === 'rejected'
-        );
-        if (error?.status === 'rejected') app.avisar(String(error.reason), 'error');
+            const error = [resultadoTablero, resultadoPedidos, resultadoAltas].find(
+                (resultado) => resultado.status === 'rejected'
+            );
+            if (error?.status === 'rejected') app.avisar(String(error.reason), 'error');
+        } finally {
+            cargando = false;
+        }
     }
 
     const porEstado = $derived(
@@ -73,41 +95,58 @@
 
 <div class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
-        <p class="text-sm text-slate-500">Indicadores de pedidos, altas y movimientos.</p>
-        <BotonIcono nombre="actualizar" etiqueta="Actualizar reportes" onclick={cargar} />
+        <p class="text-sm text-slate-500">
+            {cargando ? 'Cargando reportes…' : 'Indicadores de pedidos, altas y movimientos.'}
+        </p>
+        <BotonIcono
+            nombre="actualizar"
+            etiqueta="Actualizar reportes"
+            onclick={cargar}
+            disabled={cargando}
+        />
     </div>
 
-    <section class="grid gap-3 sm:grid-cols-3">
-        {#each Object.entries(tablero ?? {}) as [clave, valor]}
-            <div class="tarjeta p-4">
-                <p class="text-xs uppercase tracking-wide text-slate-500">
-                    {clave.replaceAll('_', ' ')}
-                </p>
-                <p class="mt-1 text-2xl font-semibold tabular-nums text-institucional-600">{valor}</p>
-            </div>
-        {/each}
+    <section class="grid gap-3 sm:grid-cols-3" aria-busy={cargando}>
+        {#if tablero === null && cargando}
+            <div class="tarjeta p-4 text-sm text-slate-500">Cargando indicadores…</div>
+        {:else if Object.keys(tablero ?? {}).length === 0}
+            <div class="tarjeta p-4 text-sm text-slate-500">Sin indicadores disponibles.</div>
+        {:else}
+            {#each Object.entries(tablero ?? {}) as [clave, valor]}
+                <div class="tarjeta p-4">
+                    <p class="text-xs font-medium text-slate-500">{etiquetaTablero(clave)}</p>
+                    <p class="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-institucional-700">
+                        {valor}
+                    </p>
+                </div>
+            {/each}
+        {/if}
     </section>
 
-    <section class="tarjeta p-4">
-        <h2 class="mb-3 text-sm font-semibold text-slate-700">Pedidos por estado</h2>
-        <div class="flex flex-wrap gap-3">
+    <section class="tarjeta p-5">
+        <h2 class="mb-4 text-sm font-semibold text-slate-800">Pedidos por estado</h2>
+        <div class="flex flex-wrap gap-2">
             {#each Object.entries(porEstado) as [estado, cantidad]}
-                <div class="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2">
+                <div
+                    class="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-1.5"
+                >
                     <Insignia {estado} />
-                    <span class="text-sm font-semibold text-slate-700">{cantidad}</span>
+                    <span class="text-sm font-semibold tabular-nums text-slate-700">{cantidad}</span>
                 </div>
             {/each}
             {#if Object.keys(porEstado).length === 0}
-                <p class="text-sm text-slate-400">Sin pedidos registrados</p>
+                <p class="text-sm text-slate-400">
+                    {cargando ? 'Cargando pedidos…' : 'Sin pedidos registrados'}
+                </p>
             {/if}
         </div>
     </section>
 
-    <section class="tarjeta p-4">
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <section class="tarjeta p-5">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
-                <h2 class="text-sm font-semibold text-slate-700">Expedientes nuevos por usuario</h2>
-                <p class="text-xs text-slate-500">
+                <h2 class="text-sm font-semibold text-slate-800">Expedientes nuevos por usuario</h2>
+                <p class="mt-0.5 text-xs text-slate-500">
                     Altas con custodia inicial · {altas?.total ?? 0} en total
                 </p>
             </div>
@@ -143,8 +182,8 @@
                 {/each}
                 {#if filasAltasTodas.length === 0}
                     <tr>
-                        <td colspan="3" class="py-4 text-center text-slate-400">
-                            Sin altas registradas
+                        <td colspan="3" class="py-6 text-center text-slate-400">
+                            {cargando ? 'Cargando altas…' : 'Sin altas registradas'}
                         </td>
                     </tr>
                 {/if}
@@ -158,9 +197,9 @@
         />
     </section>
 
-    <section class="tarjeta overflow-hidden">
+    <section class="tarjeta overflow-hidden" aria-busy={cargando}>
         <header class="border-b border-slate-100 px-4 py-3">
-            <h2 class="text-sm font-semibold text-slate-700">Detalle de pedidos</h2>
+            <h2 class="text-sm font-semibold text-slate-800">Detalle de pedidos</h2>
         </header>
         <div class="max-h-[50vh] overflow-auto">
             <table class="tabla">
@@ -185,6 +224,13 @@
                             <td>{pedido.descartados}</td>
                         </tr>
                     {/each}
+                    {#if visibles.length === 0}
+                        <tr>
+                            <td colspan="6" class="py-6 text-center text-slate-400">
+                                {cargando ? 'Cargando pedidos…' : 'Sin pedidos'}
+                            </td>
+                        </tr>
+                    {/if}
                 </tbody>
             </table>
         </div>

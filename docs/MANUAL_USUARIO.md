@@ -1,4 +1,4 @@
-# Manual rápido de uso — Custodia CradSystem
+# Manual rápido de uso — CONTROL CradSystem
 
 Guía breve para operar el sistema. Cada sección explica solo lo necesario.
 

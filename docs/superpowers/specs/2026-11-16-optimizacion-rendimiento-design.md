@@ -1,4 +1,4 @@
-# Diseño: optimización de rendimiento de Custodia CradSystem
+# Diseño: optimización de rendimiento de CONTROL CradSystem
 
 ## Intención
 

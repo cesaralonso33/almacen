@@ -15,7 +15,7 @@
     <div
         class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-3 py-1.5 text-xs text-slate-500"
     >
-        <span>{total} registros · página {pagina} de {paginas}</span>
+        <span aria-live="polite">{total} registros · página {pagina} de {paginas}</span>
         <div class="flex items-center gap-0.5">
             <BotonIcono
                 nombre="primera"

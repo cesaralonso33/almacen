@@ -10,6 +10,8 @@
     let devoluciones = $state<any[]>([]);
     let pagina = $state(1);
     let buscar = $state('');
+    let cargando = $state(true);
+    let confirmandoId = $state<string | null>(null);
 
     function normalizar(valor: unknown): string {
         return String(valor ?? '')
@@ -33,16 +35,21 @@
     onMount(cargar);
 
     async function cargar() {
+        cargando = true;
         try {
             const respuesta = await api<{ devoluciones: any[] }>('GET', '/api/v1/devoluciones');
             devoluciones = respuesta.devoluciones;
             pagina = 1;
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            cargando = false;
         }
     }
 
     async function confirmar(id: string) {
+        if (confirmandoId) return;
+        confirmandoId = id;
         try {
             await api('POST', `/api/v1/devoluciones/${id}/confirmar`, {});
             app.avisar('Recepción confirmada; la custodia queda cerrada');
@@ -50,6 +57,8 @@
             await app.sincronizar(true);
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            confirmandoId = null;
         }
     }
 </script>
@@ -58,12 +67,21 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
             <p class="text-sm font-medium text-slate-700">Pendientes de acuse en almacén</p>
-            <p class="text-xs text-slate-500">{devoluciones.length} devoluciones por confirmar</p>
+            <p class="text-xs text-slate-500">
+                {cargando
+                    ? 'Cargando devoluciones…'
+                    : `${devoluciones.length} devoluciones por confirmar`}
+            </p>
         </div>
-        <BotonIcono nombre="actualizar" etiqueta="Actualizar" onclick={cargar} />
+        <BotonIcono
+            nombre="actualizar"
+            etiqueta="Actualizar"
+            onclick={cargar}
+            disabled={cargando}
+        />
     </div>
 
-    <div class="tarjeta overflow-hidden">
+    <div class="tarjeta overflow-hidden" aria-busy={cargando}>
         <div class="barra-herramientas">
             <div class="relative min-w-0 flex-1 sm:max-w-sm">
                 <Icono
@@ -102,18 +120,23 @@
                         <td class="text-right">
                             <button
                                 class="btn-primario px-2.5 py-1 text-xs"
+                                disabled={confirmandoId !== null}
                                 onclick={() => confirmar(devolucion.id)}
                             >
-                                Acusar recepción
+                                {confirmandoId === devolucion.id
+                                    ? 'Confirmando…'
+                                    : 'Acusar recepción'}
                             </button>
                         </td>
                     </tr>
                 {/each}
                 {#if devolucionesFiltradas.length === 0}
-                    <tr><td colspan="5" class="py-6 text-center text-slate-400">
-                        {devoluciones.length === 0
-                            ? 'No hay devoluciones pendientes'
-                            : 'Sin resultados para la búsqueda'}
+                    <tr><td colspan="5" class="py-8 text-center text-slate-400">
+                        {cargando
+                            ? 'Cargando devoluciones…'
+                            : devoluciones.length === 0
+                              ? 'No hay devoluciones pendientes'
+                              : 'Sin resultados para la búsqueda'}
                     </td></tr>
                 {/if}
             </tbody>

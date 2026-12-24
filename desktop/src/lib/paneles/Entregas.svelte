@@ -8,6 +8,8 @@
 
     let entregas = $state<any[]>([]);
     let pagina = $state(1);
+    let cargando = $state(true);
+    let confirmandoId = $state<string | null>(null);
 
     const paginas = $derived(totalPaginas(entregas.length, POR_PAGINA));
     const visibles = $derived(recortar(entregas, pagina, POR_PAGINA));
@@ -15,16 +17,21 @@
     onMount(cargar);
 
     async function cargar() {
+        cargando = true;
         try {
             const respuesta = await api<{ entregas: any[] }>('GET', '/api/v1/entregas/pendientes');
             entregas = respuesta.entregas;
             pagina = 1;
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            cargando = false;
         }
     }
 
     async function confirmar(id: string) {
+        if (confirmandoId) return;
+        confirmandoId = id;
         try {
             await api('POST', `/api/v1/entregas/${id}/confirmar`, {});
             app.avisar('Recepción confirmada');
@@ -32,6 +39,8 @@
             await app.sincronizar(true);
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            confirmandoId = null;
         }
     }
 </script>
@@ -40,12 +49,19 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
             <p class="text-sm font-medium text-slate-700">Pendientes de mi acuse</p>
-            <p class="text-xs text-slate-500">{entregas.length} entregas por confirmar</p>
+            <p class="text-xs text-slate-500">
+                {cargando ? 'Cargando entregas…' : `${entregas.length} entregas por confirmar`}
+            </p>
         </div>
-        <BotonIcono nombre="actualizar" etiqueta="Actualizar" onclick={cargar} />
+        <BotonIcono
+            nombre="actualizar"
+            etiqueta="Actualizar"
+            onclick={cargar}
+            disabled={cargando}
+        />
     </div>
 
-    <div class="tarjeta overflow-hidden">
+    <div class="tarjeta overflow-hidden" aria-busy={cargando}>
         <div class="overflow-x-auto"><table class="tabla min-w-[640px]">
             <thead>
                 <tr>
@@ -68,16 +84,19 @@
                         <td class="text-right">
                             <button
                                 class="btn-primario px-2.5 py-1 text-xs"
+                                disabled={confirmandoId !== null}
                                 onclick={() => confirmar(entrega.id)}
                             >
-                                Confirmar recepción
+                                {confirmandoId === entrega.id
+                                    ? 'Confirmando…'
+                                    : 'Confirmar recepción'}
                             </button>
                         </td>
                     </tr>
                 {/each}
                 {#if entregas.length === 0}
-                    <tr><td colspan="5" class="py-6 text-center text-slate-400">
-                        No hay entregas pendientes de acuse
+                    <tr><td colspan="5" class="py-8 text-center text-slate-400">
+                        {cargando ? 'Cargando entregas…' : 'No hay entregas pendientes de acuse'}
                     </td></tr>
                 {/if}
             </tbody>

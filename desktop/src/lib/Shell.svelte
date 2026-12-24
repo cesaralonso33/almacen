@@ -9,7 +9,6 @@
     import Expedientes from './paneles/Expedientes.svelte';
     import Pa from './paneles/Pa.svelte';
     import Darfes from './paneles/Darfes.svelte';
-    import Documentos from './paneles/Documentos.svelte';
     import Fuds from './paneles/Fuds.svelte';
     import Pedidos from './paneles/Pedidos.svelte';
     import Asignaciones from './paneles/Asignaciones.svelte';
@@ -116,7 +115,7 @@
                 >
                     Institución
                 </p>
-                <h1 class="mt-1 text-base font-semibold text-white">Custodia CradSystem</h1>
+                <h1 class="mt-1 text-xs font-semibold tracking-wide text-white">CONTROL CradSystem</h1>
             </div>
             {#if menuContraido}
                 <span
@@ -275,7 +274,6 @@
             {#if app.panel === 'expedientes'}<Expedientes />{/if}
             {#if app.panel === 'pa'}<Pa />{/if}
             {#if app.panel === 'darfes'}<Darfes />{/if}
-            {#if app.panel === 'documentos'}<Documentos />{/if}
             {#if app.panel === 'fuds'}<Fuds />{/if}
             {#if app.panel === 'pedidos'}<Pedidos />{/if}
             {#if app.panel === 'asignaciones'}<Asignaciones />{/if}

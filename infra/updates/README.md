@@ -12,6 +12,6 @@ Estructura típica:
 ```text
 updates/
   latest.json
-  Custodia CradSystem_0.2.0_x64-setup.exe
-  Custodia CradSystem_0.2.0_x64-setup.exe.sig
+  CONTROL CradSystem_0.2.0_x64-setup.exe
+  CONTROL CradSystem_0.2.0_x64-setup.exe.sig
 ```

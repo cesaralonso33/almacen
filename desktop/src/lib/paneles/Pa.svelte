@@ -98,6 +98,7 @@
     }
 
     function buscar() {
+        if (cargando) return;
         pagina = 1;
         cargar();
     }
@@ -153,6 +154,11 @@
                 : []
         };
         modal = true;
+    }
+
+    function cerrarModal() {
+        if (guardando) return;
+        modal = false;
     }
 
     function agregarCampo() {
@@ -222,9 +228,16 @@
 
 <div class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
-        <p class="text-sm text-slate-500">{total} registros P.A.</p>
+        <p class="text-sm text-slate-500">
+            {cargando ? 'Cargando registros…' : `${total} registros P.A.`}
+        </p>
         <div class="flex items-center gap-1">
-            <BotonIcono nombre="actualizar" etiqueta="Actualizar" onclick={cargar} />
+            <BotonIcono
+                nombre="actualizar"
+                etiqueta="Actualizar"
+                onclick={cargar}
+                disabled={cargando}
+            />
             {#if app.permiso('pa:crear')}
                 <button class="btn-primario ml-1 px-3 py-1.5 text-xs" type="button" onclick={abrirNuevo}>
                     <Icono nombre="mas" clase="h-3.5 w-3.5" />
@@ -234,7 +247,7 @@
         </div>
     </div>
 
-    <section class="tarjeta overflow-hidden">
+    <section class="tarjeta overflow-hidden" aria-busy={cargando}>
         <div class="barra-herramientas">
             <div class="relative min-w-0 flex-1 sm:min-w-64">
                 <Icono
@@ -387,7 +400,9 @@
                     {:else}
                         <tr>
                             <td colspan="8" class="py-8 text-center text-sm text-slate-500">
-                                No hay registros P.A. con esos filtros.
+                                {cargando
+                                    ? 'Cargando registros…'
+                                    : 'No hay registros P.A. con esos filtros.'}
                             </td>
                         </tr>
                     {/each}
@@ -399,6 +414,7 @@
             {paginas}
             total={total}
             onCambiar={(valor) => {
+                if (cargando) return;
                 pagina = valor;
                 cargar();
             }}
@@ -407,7 +423,7 @@
 </div>
 
 {#if modal}
-    <Modal titulo={editandoId ? 'Editar registro P.A.' : 'Nuevo registro P.A.'} oncerrar={() => (modal = false)}>
+    <Modal titulo={editandoId ? 'Editar registro P.A.' : 'Nuevo registro P.A.'} oncerrar={cerrarModal}>
         <form
             class="space-y-4"
             onsubmit={(evento) => {

@@ -3,6 +3,8 @@
 
     const clases: Record<string, string> = {
         PENDIENTE: 'bg-amber-100 text-amber-700',
+        INCOMPLETO: 'bg-orange-100 text-orange-700',
+        COMPLETO: 'bg-emerald-100 text-emerald-700',
         EN_PROCESO: 'bg-sky-100 text-sky-700',
         PARCIAL: 'bg-indigo-100 text-indigo-700',
         COMPLETADO: 'bg-emerald-100 text-emerald-700',

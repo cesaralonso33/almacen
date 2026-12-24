@@ -940,6 +940,628 @@
         { clave: 'plan_indi', etiqueta: 'Plan individual' }
     ];
 
+    const SERVICIOS_MEDICOS: { clave: string; etiqueta: string }[] = [
+        { clave: 'gobierno', etiqueta: 'Gobierno estatal' },
+        { clave: 'imss', etiqueta: 'IMSS' },
+        { clave: 'issste', etiqueta: 'ISSSTE' },
+        { clave: 'popular', etiqueta: 'Seguro Popular' },
+        { clave: 'privado', etiqueta: 'Seguro Privado' },
+        { clave: 'bienestar', etiqueta: 'Becas para el bienestar' },
+        { clave: 'pemex', etiqueta: 'PEMEX' },
+        { clave: 'sedena', etiqueta: 'SEDENA' },
+        { clave: 'semar', etiqueta: 'SEMAR' },
+        { clave: 'ninguno', etiqueta: 'Ninguno' }
+    ];
+
+    type OpcionConfigJson = { valor: string; etiqueta: string };
+    type ConfigCampoJson = {
+        ruta: string[];
+        etiqueta: string;
+        tipo: 'texto' | 'textarea' | 'numero' | 'fecha' | 'radio' | 'checkboxlist';
+        opciones?: OpcionConfigJson[];
+    };
+    type ConfigSubseccionJson = { titulo: string; campos: ConfigCampoJson[] };
+
+    const OPCIONES_SI_NO: OpcionConfigJson[] = [
+        { valor: 'Si', etiqueta: 'Sí' },
+        { valor: 'No', etiqueta: 'No' }
+    ];
+    const OPCIONES_BINARIO: OpcionConfigJson[] = [
+        { valor: '1', etiqueta: 'Sí' },
+        { valor: '0', etiqueta: 'No' }
+    ];
+    const campoTexto = (ruta: string[], etiqueta: string): ConfigCampoJson => ({
+        ruta,
+        etiqueta,
+        tipo: 'texto'
+    });
+    const campoArea = (ruta: string[], etiqueta: string): ConfigCampoJson => ({
+        ruta,
+        etiqueta,
+        tipo: 'textarea'
+    });
+    const campoNumero = (ruta: string[], etiqueta: string): ConfigCampoJson => ({
+        ruta,
+        etiqueta,
+        tipo: 'numero'
+    });
+    const campoFecha = (ruta: string[], etiqueta: string): ConfigCampoJson => ({
+        ruta,
+        etiqueta,
+        tipo: 'fecha'
+    });
+    const campoRadio = (
+        ruta: string[],
+        etiqueta: string,
+        opciones: OpcionConfigJson[]
+    ): ConfigCampoJson => ({ ruta, etiqueta, tipo: 'radio', opciones });
+    const campoLista = (
+        ruta: string[],
+        etiqueta: string,
+        opciones: OpcionConfigJson[]
+    ): ConfigCampoJson => ({ ruta, etiqueta, tipo: 'checkboxlist', opciones });
+
+    const SECCIONES_AGRESOR: ConfigSubseccionJson[] = [
+        {
+            titulo: 'Identificación',
+            campos: [
+                campoRadio(['ConoceAgresor'], '¿Conoce al agresor?', OPCIONES_SI_NO),
+                campoTexto(['tiporelacion'], 'Relación víctima – agresor (a)'),
+                campoTexto(['Nombre'], 'Nombre (s) de agresor (a)'),
+                campoTexto(['Apellido1'], 'Primer apellido'),
+                campoTexto(['Apellido2'], 'Segundo apellido'),
+                campoTexto(['Apodo'], 'Apodo'),
+                campoFecha(['FechaNacimiento'], 'Fecha de nacimiento'),
+                campoNumero(['Edad'], 'Edad'),
+                campoTexto(['CURP'], 'CURP'),
+                campoTexto(['RFC'], 'RFC'),
+                campoTexto(['PaisOrigen'], 'País de origen'),
+                campoTexto(['Idioma'], 'Idioma'),
+                campoTexto(['DomFederativa'], 'Estado'),
+                campoTexto(['EstadoCivil'], 'Estado civil'),
+                campoTexto(['Religion'], 'Religión'),
+                campoRadio(['LenguaIndigena'], 'Lengua indígena', OPCIONES_SI_NO),
+                campoTexto(['Especifique'], 'Especifique'),
+                campoRadio(['Sexo'], 'Sexo de agresor', [
+                    { valor: 'H', etiqueta: 'Hombre' },
+                    { valor: 'M', etiqueta: 'Mujer' }
+                ]),
+                campoTexto(['TelFijo'], 'Teléfono de casa'),
+                campoTexto(['TelMovil'], 'Número de celular'),
+                campoRadio(['Pareja'], '¿Son pareja?', OPCIONES_SI_NO),
+                campoTexto(['tiporelacion_secundario'], 'Tipo de relación')
+            ]
+        },
+        {
+            titulo: 'Domicilio',
+            campos: [
+                campoRadio(['Domcasa'], '¿Viven en la misma casa?', OPCIONES_SI_NO),
+                campoTexto(['DomCalle'], 'Calle'),
+                campoTexto(['DomNumInterior'], 'Número interior'),
+                campoTexto(['DomNumExterior'], 'Número exterior'),
+                campoTexto(['DomColonia'], 'Colonia y/o comunidad'),
+                campoTexto(['DomMunicipio'], 'Municipio'),
+                campoTexto(['DomFederativa_domi'], 'Entidad federativa'),
+                campoTexto(['DomCP'], 'Código postal'),
+                campoTexto(['DomTiempo'], 'Tiempo de residir'),
+                campoArea(['DomObservaciones'], 'Observaciones'),
+                campoTexto(['DomTrabajo'], 'Trabajo actual'),
+                campoTexto(['DomEscolaridad'], 'Escolaridad'),
+                campoTexto(['DomServicioMedico'], 'Servicio médico'),
+                campoRadio(['DomEscribir'], 'Sabe escribir', OPCIONES_SI_NO),
+                campoRadio(['DomLeer'], 'Sabe leer', OPCIONES_SI_NO),
+                campoArea(['DomDescripcion'], 'Descripción de agresor (a)')
+            ]
+        },
+        {
+            titulo: 'Datos complementarios del agresor',
+            campos: [
+                campoTexto(['DComplPerfil'], 'Perfil agresor'),
+                campoTexto(['DComplEco'], 'Datos económicos'),
+                campoTexto(['DComplActiv'], 'Actividad que realiza'),
+                campoTexto(['DComplFuente'], 'Fuente de ingresos'),
+                campoTexto(['DComplIngresos'], 'Ingresos mensuales'),
+                campoTexto(['DComplMedico'], 'Servicio médico con el que cuenta'),
+                campoTexto(['DComplVivienda'], 'Vivienda'),
+                campoTexto(['DComplEducativa'], 'Formación educativa')
+            ]
+        }
+    ];
+
+    const SECCIONES_GRUPOS: ConfigSubseccionJson[] = [
+        {
+            titulo: 'Niña, niño o adolescente',
+            campos: [
+                campoRadio(['identificacion'], 'Niña/niño o adolescente', OPCIONES_BINARIO),
+                campoTexto(['NombreTutor'], 'Nombre de tutor/a'),
+                campoTexto(['Tel'], 'Teléfono'),
+                campoArea(['Direccion'], 'Dirección')
+            ]
+        },
+        {
+            titulo: 'Violencia contra las mujeres',
+            campos: [
+                campoRadio(['ViolenciaMujer'], 'Violencia contra las mujeres', OPCIONES_BINARIO),
+                campoArea(['Especifique'], 'Especifique tipo de violencia')
+            ]
+        },
+        {
+            titulo: 'Persona adulta mayor',
+            campos: [
+                campoRadio(['PersonaMayor'], 'Persona adulta mayor', OPCIONES_BINARIO),
+                campoTexto(['NombreFamiliarMaryo'], 'Nombre de familiar o responsable'),
+                campoTexto(['TelefonoMayor'], 'Teléfono'),
+                campoArea(['DireccionMayor'], 'Dirección')
+            ]
+        },
+        {
+            titulo: 'Persona migrante',
+            campos: [
+                campoRadio(['PersonaMigrante'], 'Persona migrante', OPCIONES_BINARIO),
+                campoTexto(['PaisOrigenMigrante'], 'País de origen'),
+                campoTexto(['PaisDestinoMigrante'], 'País de destino'),
+                campoRadio(['HablaEspMigrante'], 'Habla español', OPCIONES_BINARIO),
+                campoTexto(['IdiomaMigrante'], 'Idioma')
+            ]
+        },
+        {
+            titulo: 'Persona con discapacidad',
+            campos: [
+                campoRadio(['Personavulnerables'], 'Persona con discapacidad', OPCIONES_BINARIO),
+                campoTexto(['Tipovulnerables'], 'Tipo'),
+                campoTexto(['Dependientevulnerables'], 'Dependiente'),
+                campoRadio(['Especificarvulnerables'], 'Especificar', OPCIONES_BINARIO),
+                campoTexto(['Nivelvulnerables'], 'Nivel de dependencia')
+            ]
+        },
+        {
+            titulo: 'Persona indígena',
+            campos: [
+                campoRadio(['PersonaIndigena'], 'Persona indígena', OPCIONES_BINARIO),
+                campoRadio(['hablaIndigena'], 'Habla español', OPCIONES_BINARIO),
+                campoTexto(['LenguaIndigena'], 'Lengua')
+            ]
+        },
+        {
+            titulo: 'Persona refugiada o en asilo político',
+            campos: [
+                campoRadio(['PersonaRefugiada'], 'Persona refugiada o en asilo político', OPCIONES_BINARIO),
+                campoTexto(['EspesifiqueRefugiada'], 'Especifique'),
+                campoTexto(['OrigenRefugiada'], 'Lugar de origen'),
+                campoTexto(['ReceptorRefugiada'], 'Lugar receptor')
+            ]
+        },
+        {
+            titulo: 'Persona defensora de derechos humanos',
+            campos: [
+                campoRadio(['Defensor'], 'Persona defensora de derechos humanos', OPCIONES_BINARIO),
+                campoRadio(['PerteneceDefensor'], 'Pertenece a alguna institución', OPCIONES_BINARIO),
+                campoTexto(['EspecifiqueDefensor'], 'Especifique')
+            ]
+        },
+        {
+            titulo: 'Persona periodista',
+            campos: [
+                campoRadio(['Periodista'], 'Persona periodista', OPCIONES_BINARIO),
+                campoTexto(['NombrePeriodista'], 'Nombre del medio informativo'),
+                campoTexto(['TipoPeriodista'], 'Tipo del medio informativo')
+            ]
+        },
+        {
+            titulo: 'Persona en situación de calle',
+            campos: [
+                campoRadio(['Calle'], 'Persona en situación de calle', OPCIONES_BINARIO),
+                campoArea(['EspecifiqueCalle'], 'Especifique')
+            ]
+        },
+        {
+            titulo: 'Persona privada de la libertad',
+            campos: [
+                campoRadio(['Libertad'], 'Persona privada de la libertad', OPCIONES_BINARIO),
+                campoArea(['EspecifiqueLibertad'], 'Especifique')
+            ]
+        },
+        {
+            titulo: 'Otras características o condiciones de vulnerabilidad',
+            campos: [
+                campoRadio(['Vulnerabilidad'], 'Vulnerabilidad', OPCIONES_BINARIO),
+                campoRadio(
+                    ['institucionVulnerabilidad'],
+                    'Pertenece a alguna institución',
+                    OPCIONES_BINARIO
+                ),
+                campoTexto(['EspecifiqueVulnerabilidad'], 'Especifique'),
+                campoRadio(
+                    ['vulnerable'],
+                    '¿Considera que el hecho victimizante tiene relación directa con el grupo identificado?',
+                    OPCIONES_BINARIO
+                ),
+                campoArea(['pqvulnerable'], '¿Por qué?')
+            ]
+        }
+    ];
+
+    const SECCIONES_CONTEXTO: ConfigSubseccionJson[] = [
+        {
+            titulo: 'Situación económica',
+            campos: [
+                campoTexto(['opc1'], '¿La víctima trabaja o es dependiente económico?'),
+                campoTexto(['opc2'], '¿Se le puede contactar en el lugar de trabajo?'),
+                campoTexto(['opc3'], 'Domicilio y teléfono de contacto en su trabajo'),
+                campoTexto(['opc4'], '¿Víctima y agresor/a trabajan juntos?'),
+                campoTexto(
+                    ['opc5'],
+                    '¿Víctima y agresor/a comparten negocio, propiedades, cuenta de ahorros o deudas?'
+                ),
+                campoTexto(['opc6'], 'Describa'),
+                campoArea(['obserb'], 'En caso de existir déficit ¿cómo se solventa?')
+            ]
+        },
+        {
+            titulo: 'Consumo semanal',
+            campos: [
+                campoNumero(['ConsumoSemanal', 'Leche'], 'Leche'),
+                campoNumero(['ConsumoSemanal', 'Café'], 'Café'),
+                campoNumero(['ConsumoSemanal', 'Carne'], 'Carne'),
+                campoNumero(['ConsumoSemanal', 'Pollo'], 'Pollo'),
+                campoNumero(['ConsumoSemanal', 'Verduras'], 'Verduras'),
+                campoNumero(['ConsumoSemanal', 'Huevo'], 'Huevo'),
+                campoNumero(['ConsumoSemanal', 'Pescado'], 'Pescado'),
+                campoNumero(['ConsumoSemanal', 'Pastas'], 'Pastas'),
+                campoNumero(['ConsumoSemanal', 'Frijoles'], 'Frijoles'),
+                campoNumero(['ConsumoSemanal', 'Pan'], 'Pan'),
+                campoNumero(['ConsumoSemanal', 'Tortillas'], 'Tortillas'),
+                campoNumero(['ConsumoSemanal', 'Frutas'], 'Frutas'),
+                campoArea(['cantiComidas'], '¿Cuántas comidas hacen al día?')
+            ]
+        },
+        {
+            titulo: 'Vivienda',
+            campos: [
+                campoRadio(['ContextoVivienda', 'tipo'], 'Tipo de vivienda', [
+                    { valor: 'Casa Sola', etiqueta: 'Casa Sola' },
+                    { valor: 'Departamento', etiqueta: 'Departamento' },
+                    { valor: 'Vecindad', etiqueta: 'Vecindad' }
+                ]),
+                campoTexto(['ContextoVivienda', 'tipoobs'], 'Especifique'),
+                campoRadio(['ContextoVivienda', 'Tenencia'], 'Tenencia', [
+                    { valor: 'Propia', etiqueta: 'Propia' },
+                    { valor: 'Rentada', etiqueta: 'Rentada' },
+                    { valor: 'Prestada', etiqueta: 'Prestada' }
+                ]),
+                campoTexto(['ContextoVivienda', 'tenenciaobs'], 'Especifique'),
+                campoLista(['ContextoVivienda', 'Servicios'], 'Servicios', [
+                    { valor: 'luz', etiqueta: 'Luz Eléctrica' },
+                    { valor: 'agua', etiqueta: 'Agua Entubada' },
+                    { valor: 'pozo', etiqueta: 'Agua de Pozo' },
+                    { valor: 'drenaje', etiqueta: 'Drenaje' },
+                    { valor: 'letrina', etiqueta: 'Letrina' }
+                ]),
+                campoTexto(['ContextoVivienda', 'serviciosobs'], 'Especifique'),
+                campoRadio(['ContextoVivienda', 'Techo'], 'Techo', [
+                    { valor: 'Concreto', etiqueta: 'Concreto' },
+                    { valor: 'Lamina', etiqueta: 'Lamina' }
+                ]),
+                campoTexto(['ContextoVivienda', 'techoobs'], 'Especifique'),
+                campoRadio(['ContextoVivienda', 'Piso'], 'Piso', [
+                    { valor: 'Cemento', etiqueta: 'Cemento' },
+                    { valor: 'Tierra', etiqueta: 'Tierra' },
+                    { valor: 'Madera', etiqueta: 'Madera' },
+                    { valor: 'Loseta', etiqueta: 'Loseta' }
+                ]),
+                campoTexto(['ContextoVivienda', 'pisoobs'], 'Especifique'),
+                campoRadio(['ContextoVivienda', 'Paredes'], 'Paredes', [
+                    { valor: 'Block', etiqueta: 'Block' },
+                    { valor: 'Ladrillo', etiqueta: 'Ladrillo' },
+                    { valor: 'Madera', etiqueta: 'Madera' },
+                    { valor: 'Lamina', etiqueta: 'Lamina' }
+                ]),
+                campoTexto(['ContextoVivienda', 'paredesobs'], 'Especifique'),
+                campoNumero(['ContextoVivienda', 'paredDor'], 'No. Dormitorios'),
+                campoNumero(['ContextoVivienda', 'paredBa'], 'No. de Baños'),
+                campoTexto(['ContextoVivienda', 'paredCo'], 'Cocina (Especifique)')
+            ]
+        },
+        {
+            titulo: 'Mobiliario',
+            campos: [
+                campoNumero(['ContextoMobiliario', 'No de Camas'], 'No. de Camas'),
+                campoNumero(['ContextoMobiliario', 'No de literas'], 'No. de literas'),
+                campoNumero(['ContextoMobiliario', 'No de petates'], 'No. de petates'),
+                campoNumero(['ContextoMobiliario', 'Sillas'], 'Sillas'),
+                campoNumero(['ContextoMobiliario', 'Ropero'], 'Ropero'),
+                campoNumero(['ContextoMobiliario', 'Closet'], 'Closet'),
+                campoNumero(['ContextoMobiliario', 'Estufa'], 'Estufa'),
+                campoNumero(['ContextoMobiliario', 'Microondas'], 'Microondas'),
+                campoNumero(['ContextoMobiliario', 'Computadora'], 'Computadora'),
+                campoNumero(['ContextoMobiliario', 'Automóvil'], 'Automóvil'),
+                campoNumero(['ContextoMobiliario', 'Tocador'], 'Tocador'),
+                campoNumero(['ContextoMobiliario', 'Comedor'], 'Comedor'),
+                campoNumero(['ContextoMobiliario', 'Refrigerador'], 'Refrigerador'),
+                campoNumero(['ContextoMobiliario', 'Lavadora'], 'Lavadora'),
+                campoNumero(['ContextoMobiliario', 'Librero'], 'Librero'),
+                campoNumero(['ContextoMobiliario', 'Secadora de ropa'], 'Secadora de ropa'),
+                campoNumero(['ContextoMobiliario', 'Televisión'], 'Televisión'),
+                campoNumero(['ContextoMobiliario', 'Sala'], 'Sala'),
+                campoNumero(['ContextoMobiliario', 'Otro'], 'Otro')
+            ]
+        },
+        {
+            titulo: 'Orientación legal',
+            campos: [
+                campoRadio(
+                    ['OrientacionLegal', 'om1'],
+                    '¿Ha recibido asesoría con anterioridad?',
+                    OPCIONES_BINARIO
+                ),
+                campoArea(
+                    ['OrientacionLegal', 'om2'],
+                    '¿Quién y qué información se le proporcionó?'
+                ),
+                campoRadio(
+                    ['OrientacionLegal', 'om3'],
+                    '¿Se le brindó orientación jurídica por parte del personal de CEEAVIPUE?',
+                    OPCIONES_BINARIO
+                ),
+                campoArea(['OrientacionLegal', 'om4'], '¿Qué información se le proporcionó?'),
+                campoRadio(
+                    ['OrientacionLegal', 'om5'],
+                    '¿Desea la designación de un asesor jurídico público?',
+                    OPCIONES_BINARIO
+                ),
+                campoArea(
+                    ['OrientacionLegal', 'om6'],
+                    '¿Quién y qué información se le proporcionó?'
+                )
+            ]
+        }
+    ];
+
+    const SECCIONES_EXTRA = [
+        { id: 'agresor', corto: 'Agresor' },
+        { id: 'grupos', corto: 'Grupos' },
+        { id: 'familia', corto: 'Familia' },
+        { id: 'redescontex', corto: 'Redes de contexto' },
+        { id: 'contexto', corto: 'Contexto' },
+        { id: 'plan_indi', corto: 'Plan individual' }
+    ];
+
+    const COLUMNAS_FAMILIA = [
+        { clave: 'nom', etiqueta: 'Nombre' },
+        { clave: 'par', etiqueta: 'Parentesco' },
+        { clave: 'edad', etiqueta: 'Edad' },
+        { clave: 'esco', etiqueta: 'Escolaridad' },
+        { clave: 'ocup', etiqueta: 'Ocupación' },
+        { clave: 'expe', etiqueta: 'Expediente' }
+    ];
+    const COLUMNAS_REDES = [
+        { clave: 'nom', etiqueta: 'Nombre' },
+        { clave: 'rela', etiqueta: 'Parentesco' },
+        { clave: 'telef', etiqueta: 'Teléfono' },
+        { clave: 'dir', etiqueta: 'Dirección' },
+        { clave: 'tipo', etiqueta: 'Tipo de apoyo' },
+        { clave: 'ref', etiqueta: 'Frecuencia' }
+    ];
+    const CAMPOS_PLAN = [
+        { clave: 'identificacion', etiqueta: 'Necesidad identificada' },
+        { clave: 'ambito1', etiqueta: 'Ámbito' },
+        { clave: 'MedidaDeAyuda', etiqueta: 'Medida de ayuda' },
+        { clave: 'InstitucionQueProporcionar', etiqueta: 'Institución que proporcionará' },
+        { clave: 'Observaciones', etiqueta: 'Observaciones' }
+    ];
+    const AMBITOS_PLAN = [
+        'Médico',
+        'Mental',
+        'Abastecimiento',
+        'Alojamiento',
+        'Sexuales',
+        'Jurídico',
+        'Funerarios',
+        'Laborales',
+        'Escolares',
+        'Traslados',
+        'Vivienda'
+    ];
+    const EGRESOS_BASE = [
+        'Casa',
+        'Luz',
+        'Agua',
+        'Gas',
+        'Teléfono',
+        'Transporte',
+        'Alimentación',
+        'Servicios médicos',
+        'Gastos varios'
+    ];
+
+    type DanoCampo =
+        | 'fisico_dano'
+        | 'psic_dano'
+        | 'sexual_dano'
+        | 'econo_dano'
+        | 'patri_dano'
+        | 'otro_dano';
+    type OpcionDano = { clave: string; etiqueta: string };
+    type GrupoDano = { titulo: string; opciones: OpcionDano[] };
+    type DanoDefinicion = {
+        campo: DanoCampo;
+        id: string;
+        titulo: string;
+        corto: string;
+        descripcion: string;
+        opcionPrincipal: OpcionDano;
+        grupos: GrupoDano[];
+    };
+    type EstadoDano = { invalido: boolean; seleccionados: Set<string>; descripcion: string };
+
+    const DANOS_FORM: DanoDefinicion[] = [
+        {
+            campo: 'fisico_dano',
+            id: 'dano-fisico',
+            titulo: 'Daño físico',
+            corto: 'Daño físico',
+            descripcion: 'Lesiones físicas y agentes o zonas afectadas.',
+            opcionPrincipal: { clave: 'opcFisico', etiqueta: 'Físico' },
+            grupos: [
+                {
+                    titulo: 'Síntomas y tipos',
+                    opciones: [
+                        { clave: 'opc1', etiqueta: 'Aborto' },
+                        { clave: 'opc2', etiqueta: 'Contusión/Hematoma' },
+                        { clave: 'opc3', etiqueta: 'Laceración/Abrasión' },
+                        { clave: 'opc4', etiqueta: 'Quemadura/Corrosión' },
+                        { clave: 'opc5', etiqueta: 'Amputaciones/Avulsión' },
+                        { clave: 'opc6', etiqueta: 'Dolor de cabeza' },
+                        { clave: 'opc7', etiqueta: 'Luxación/Esguince' },
+                        { clave: 'opc8', etiqueta: 'Ninguno' },
+                        { clave: 'opc9', etiqueta: 'Cicatrices' },
+                        { clave: 'opc10', etiqueta: 'Fractura' },
+                        { clave: 'opc11', etiqueta: 'Muerte' },
+                        { clave: 'opc12', etiqueta: 'Otros' },
+                        { clave: 'opc13', etiqueta: 'Congelamiento' },
+                        { clave: 'opc14', etiqueta: 'Herida' }
+                    ]
+                },
+                {
+                    titulo: 'Agentes',
+                    opciones: [
+                        { clave: 'opc15', etiqueta: 'Arma contundente' },
+                        { clave: 'opc16', etiqueta: 'Golpes' },
+                        { clave: 'opc17', etiqueta: 'Quemaduras' },
+                        { clave: 'opc18', etiqueta: 'Arma de fuego' },
+                        { clave: 'opc19', etiqueta: 'Parte del Cuerpo' },
+                        { clave: 'opc20', etiqueta: 'Otro' },
+                        { clave: 'opc21', etiqueta: 'Arma punzocortante' }
+                    ]
+                },
+                {
+                    titulo: 'Partes del cuerpo',
+                    opciones: [
+                        { clave: 'opc22', etiqueta: 'Abdomen' },
+                        { clave: 'opc23', etiqueta: 'Cuello' },
+                        { clave: 'opc24', etiqueta: 'Glúteos' },
+                        { clave: 'opc25', etiqueta: 'Región anal' },
+                        { clave: 'opc26', etiqueta: 'Senos' },
+                        { clave: 'opc27', etiqueta: 'Cabeza' },
+                        { clave: 'opc28', etiqueta: 'Espalda' },
+                        { clave: 'opc29', etiqueta: 'Manos' },
+                        { clave: 'opc30', etiqueta: 'Región bucal' },
+                        { clave: 'opc31', etiqueta: 'Tórax' },
+                        { clave: 'opc32', etiqueta: 'Cara' },
+                        { clave: 'opc33', etiqueta: 'Extremidades inferiores' },
+                        { clave: 'opc34', etiqueta: 'Pelvis' },
+                        { clave: 'opc35', etiqueta: 'Región genital' },
+                        { clave: 'opc36', etiqueta: 'Otro' },
+                        { clave: 'opc37', etiqueta: 'Columna vertebral' },
+                        { clave: 'opc38', etiqueta: 'Extremidades superiores' },
+                        { clave: 'opc39', etiqueta: 'Pies' },
+                        { clave: 'opc40', etiqueta: 'Región ocular' }
+                    ]
+                }
+            ]
+        },
+        {
+            campo: 'psic_dano',
+            id: 'dano-psicologico',
+            titulo: 'Daño psicológico',
+            corto: 'Daño psicológico',
+            descripcion: 'Afectación psicológica y emocional.',
+            opcionPrincipal: { clave: 'opcPsicologico', etiqueta: 'Psicológico' },
+            grupos: [
+                {
+                    titulo: '',
+                    opciones: [
+                        { clave: 'opc1', etiqueta: 'Angustia o miedo' },
+                        { clave: 'opc2', etiqueta: 'Estrés postraumático' },
+                        { clave: 'opc3', etiqueta: 'Problemas nerviosos' },
+                        { clave: 'opc4', etiqueta: 'Tristeza o aflicción' },
+                        { clave: 'opc5', etiqueta: 'Depresión' },
+                        { clave: 'opc6', etiqueta: 'Ideación suicida' },
+                        { clave: 'opc7', etiqueta: 'Trastorno de sueño' },
+                        { clave: 'opc8', etiqueta: 'Ninguno' },
+                        { clave: 'opc9', etiqueta: 'Encopresis' },
+                        { clave: 'opc10', etiqueta: 'Intento suicida' },
+                        { clave: 'opc11', etiqueta: 'Trastorno de ansiedad' },
+                        { clave: 'opc12', etiqueta: 'Otro' },
+                        { clave: 'opc13', etiqueta: 'Enuresis' },
+                        { clave: 'opc14', etiqueta: 'Pérdida o aumento de apetito' },
+                        { clave: 'opc15', etiqueta: 'Trastornos psiquiátricos' }
+                    ]
+                }
+            ]
+        },
+        {
+            campo: 'sexual_dano',
+            id: 'dano-sexual',
+            titulo: 'Daño sexual',
+            corto: 'Daño sexual',
+            descripcion: 'Afectación sexual.',
+            opcionPrincipal: { clave: 'opcSexual', etiqueta: 'Sexual' },
+            grupos: [
+                {
+                    titulo: '',
+                    opciones: [
+                        { clave: 'opc1', etiqueta: 'Ardor vaginal' },
+                        { clave: 'opc2', etiqueta: 'Embarazo' },
+                        { clave: 'opc3', etiqueta: 'Lesión anal' },
+                        { clave: 'opc4', etiqueta: 'Lesión vaginal' },
+                        { clave: 'opc5', etiqueta: 'Ninguno' },
+                        { clave: 'opc6', etiqueta: 'Desgarre' },
+                        { clave: 'opc7', etiqueta: 'Infección de transmisión sexual' },
+                        { clave: 'opc8', etiqueta: 'Lesión bucal' },
+                        { clave: 'opc9', etiqueta: 'Sangrado' },
+                        { clave: 'opc10', etiqueta: 'Otro' }
+                    ]
+                }
+            ]
+        },
+        {
+            campo: 'econo_dano',
+            id: 'dano-economico',
+            titulo: 'Daño económico',
+            corto: 'Daño económico',
+            descripcion: 'Afectación económica o laboral.',
+            opcionPrincipal: { clave: 'opcEconomico', etiqueta: 'Económico' },
+            grupos: [
+                {
+                    titulo: '',
+                    opciones: [
+                        { clave: 'opc1', etiqueta: 'Dejó de estudiar' },
+                        { clave: 'opc2', etiqueta: 'Perdió el empleo' },
+                        { clave: 'opc3', etiqueta: 'Imposibilidad para trabajar y/o estudiar' },
+                        {
+                            clave: 'opc4',
+                            etiqueta:
+                                'Perdió propiedades por menoscabo en su patrimonio personal o familiar'
+                        },
+                        { clave: 'opc5', etiqueta: 'No recibe gasto' },
+                        { clave: 'opc6', etiqueta: 'Ninguno' },
+                        { clave: 'opc7', etiqueta: 'No recibe pensión alimenticia' },
+                        { clave: 'opc8', etiqueta: 'Otro' }
+                    ]
+                }
+            ]
+        },
+        {
+            campo: 'patri_dano',
+            id: 'dano-patrimonial',
+            titulo: 'Daño patrimonial',
+            corto: 'Daño patrimonial',
+            descripcion: 'Afectación patrimonial.',
+            opcionPrincipal: { clave: 'opcPatrimonial', etiqueta: 'Patrimonial' },
+            grupos: []
+        },
+        {
+            campo: 'otro_dano',
+            id: 'otro-dano',
+            titulo: 'Otro daño',
+            corto: 'Otro daño',
+            descripcion: 'Otra afectación.',
+            opcionPrincipal: { clave: 'opcOtro', etiqueta: 'Otro' },
+            grupos: []
+        }
+    ];
+
     type FormAsesor = {
         nombre: string;
         correo: string;
@@ -1051,6 +1673,8 @@
     let docGuardando = $state(false);
     let docEliminando = $state<number | null>(null);
     let errorFormDoc = $state('');
+    let errorAccionDoc = $state('');
+    let arrastrandoDocs = $state(false);
     let docsSolicitud = 0;
     let archivosDoc = $state<ArchivoDoc[]>([]);
     let docProgreso = $state('');
@@ -1147,6 +1771,15 @@
     const desPaginas = $derived(totalPaginas(desTotal, TAMANO));
     const asesPaginas = $derived(totalPaginas(asesTotal, TAMANO));
     const regPaginas = $derived(totalPaginas(regTotal, TAMANO));
+    const docsConArchivo = $derived(
+        documentos.filter((documento) => documento.tiene_archivo === true).length
+    );
+    const docTotalBytes = $derived(archivosDoc.reduce((suma, item) => suma + item.tamano, 0));
+    const docProgresoPct = $derived.by(() => {
+        const [hecho, total] = docProgreso.split('/').map(Number);
+        if (!hecho || !total || !Number.isFinite(total)) return 0;
+        return Math.min(100, Math.round((hecho / total) * 100));
+    });
 
     const columnasFudsVisibles = $derived(
         COLUMNAS_FUDS.filter((columna) => columnasFuds[columna.clave]).length
@@ -2481,6 +3114,333 @@
         return resultado.ok ? '' : resultado.error;
     }
 
+    function objetoJsonCampo(
+        texto: string
+    ): { ok: true; valor: Record<string, unknown> } | { ok: false } {
+        const limpio = texto.trim();
+        if (!limpio) return { ok: true, valor: {} };
+        try {
+            const valor: unknown = JSON.parse(limpio);
+            if (valor === null || typeof valor !== 'object' || Array.isArray(valor)) {
+                return { ok: false };
+            }
+            return { ok: true, valor: valor as Record<string, unknown> };
+        } catch {
+            return { ok: false };
+        }
+    }
+
+    function servicioMedicoMarcado(valor: unknown): boolean {
+        return (
+            valor === true ||
+            valor === 1 ||
+            valor === '1' ||
+            valor === 'true' ||
+            valor === 'si' ||
+            valor === 'sí' ||
+            valor === 'on'
+        );
+    }
+
+    const serviciosMedicos = $derived.by(() => {
+        const resultado = objetoJsonCampo(jsonForm.serMedico_dano);
+        if (!resultado.ok) return { invalido: true, seleccionados: new Set<string>() };
+        const seleccionados = new Set(
+            SERVICIOS_MEDICOS.filter((servicio) =>
+                servicioMedicoMarcado(resultado.valor[servicio.clave])
+            ).map((servicio) => servicio.clave)
+        );
+        return { invalido: false, seleccionados };
+    });
+
+    function alternarServicioMedico(clave: string) {
+        const resultado = objetoJsonCampo(jsonForm.serMedico_dano);
+        if (!resultado.ok) return;
+        const objeto = { ...resultado.valor };
+        if (servicioMedicoMarcado(objeto[clave])) delete objeto[clave];
+        else objeto[clave] = true;
+        jsonForm.serMedico_dano =
+            Object.keys(objeto).length > 0 ? JSON.stringify(objeto) : '';
+    }
+
+    const danosJson = $derived.by(() => {
+        const resultado = {} as Record<DanoCampo, EstadoDano>;
+        for (const dano of DANOS_FORM) {
+            const parseo = objetoJsonCampo(jsonForm[dano.campo]);
+            if (!parseo.ok) {
+                resultado[dano.campo] = {
+                    invalido: true,
+                    seleccionados: new Set<string>(),
+                    descripcion: ''
+                };
+                continue;
+            }
+            const opciones = [
+                dano.opcionPrincipal,
+                ...dano.grupos.flatMap((grupo) => grupo.opciones)
+            ];
+            const seleccionados = new Set(
+                opciones
+                    .filter((opcion) => servicioMedicoMarcado(parseo.valor[opcion.clave]))
+                    .map((opcion) => opcion.clave)
+            );
+            const descripcionValor = parseo.valor.opcDesc;
+            const descripcion =
+                typeof descripcionValor === 'string'
+                    ? descripcionValor
+                    : descripcionValor == null
+                      ? ''
+                      : String(descripcionValor);
+            resultado[dano.campo] = { invalido: false, seleccionados, descripcion };
+        }
+        return resultado;
+    });
+
+    function actualizarDano(
+        campo: DanoCampo,
+        cambio: (objeto: Record<string, unknown>) => void
+    ) {
+        const parseo = objetoJsonCampo(jsonForm[campo]);
+        if (!parseo.ok) return;
+        const objeto = { ...parseo.valor };
+        cambio(objeto);
+        jsonForm[campo] = Object.keys(objeto).length > 0 ? JSON.stringify(objeto) : '';
+    }
+
+    function alternarOpcionDano(campo: DanoCampo, clave: string) {
+        actualizarDano(campo, (objeto) => {
+            if (servicioMedicoMarcado(objeto[clave])) delete objeto[clave];
+            else objeto[clave] = true;
+        });
+    }
+
+    function manejarDescripcionDano(campo: DanoCampo, evento: Event) {
+        const objetivo = evento.currentTarget as HTMLTextAreaElement | null;
+        if (!objetivo) return;
+        actualizarDano(campo, (objeto) => {
+            if (objetivo.value.trim()) objeto.opcDesc = objetivo.value;
+            else delete objeto.opcDesc;
+        });
+    }
+
+    type RutaJson = string[];
+    type EntradaJsonCache = { texto: string; valor: Record<string, unknown> | null };
+    const cacheJsonCampo = new Map<JsonCampo, EntradaJsonCache>();
+
+    function leerObjetoJsonCampo(campo: JsonCampo): Record<string, unknown> | null {
+        const texto = jsonForm[campo];
+        const previo = cacheJsonCampo.get(campo);
+        if (previo && previo.texto === texto) return previo.valor;
+        const resultado = objetoJsonCampo(texto);
+        const valor = resultado.ok ? resultado.valor : null;
+        cacheJsonCampo.set(campo, { texto, valor });
+        return valor;
+    }
+
+    function leerValorJson(campo: JsonCampo, ruta: RutaJson): unknown {
+        const valor = leerObjetoJsonCampo(campo);
+        if (!valor) return undefined;
+        let actual: unknown = valor;
+        for (const clave of ruta) {
+            if (actual === null || typeof actual !== 'object' || Array.isArray(actual)) {
+                return undefined;
+            }
+            actual = (actual as Record<string, unknown>)[clave];
+        }
+        return actual;
+    }
+
+    function textoJsonValor(valor: unknown): string {
+        if (valor === null || valor === undefined) return '';
+        return typeof valor === 'object' ? '' : String(valor);
+    }
+
+    function valorOpcionCoincide(actual: unknown, opcion: string): boolean {
+        if (actual === true) return opcion === '1';
+        if (actual === false) return opcion === '0';
+        return textoJsonValor(actual) === opcion;
+    }
+
+    function guardarValorJson(campo: JsonCampo, ruta: RutaJson, valor: unknown) {
+        const raiz = leerObjetoJsonCampo(campo);
+        if (!raiz || ruta.length === 0) return;
+        let actual = raiz;
+        for (let indice = 0; indice < ruta.length - 1; indice++) {
+            const clave = ruta[indice];
+            if (
+                !actual[clave] ||
+                typeof actual[clave] !== 'object' ||
+                Array.isArray(actual[clave])
+            ) {
+                actual[clave] = {};
+            }
+            actual = actual[clave] as Record<string, unknown>;
+        }
+        actual[ruta[ruta.length - 1]] = valor;
+        const texto = Object.keys(raiz).length > 0 ? JSON.stringify(raiz) : '';
+        jsonForm[campo] = texto;
+        cacheJsonCampo.set(campo, { texto, valor: raiz });
+    }
+
+    function textoEvento(evento: Event): string {
+        const objetivo = evento.currentTarget as
+            | HTMLInputElement
+            | HTMLTextAreaElement
+            | HTMLSelectElement
+            | null;
+        return objetivo?.value ?? '';
+    }
+
+    function actualizarTextoJson(campo: JsonCampo, ruta: RutaJson, evento: Event) {
+        guardarValorJson(campo, ruta, textoEvento(evento));
+    }
+
+    function leerListaJson(campo: JsonCampo, ruta: RutaJson): Record<string, unknown>[] {
+        const valor = leerValorJson(campo, ruta);
+        if (!Array.isArray(valor)) return [];
+        return valor.map((item) =>
+            item && typeof item === 'object' && !Array.isArray(item)
+                ? (item as Record<string, unknown>)
+                : {}
+        );
+    }
+
+    function guardarListaJson(
+        campo: JsonCampo,
+        ruta: RutaJson,
+        lista: Record<string, unknown>[]
+    ) {
+        guardarValorJson(campo, ruta, lista);
+    }
+
+    function actualizarCeldaLista(
+        campo: JsonCampo,
+        ruta: RutaJson,
+        indice: number,
+        clave: string,
+        valor: unknown
+    ) {
+        const lista = leerListaJson(campo, ruta).map((fila) => ({ ...fila }));
+        if (!lista[indice]) return;
+        lista[indice][clave] = valor;
+        guardarListaJson(campo, ruta, lista);
+    }
+
+    function agregarFilaLista(
+        campo: JsonCampo,
+        ruta: RutaJson,
+        fila: Record<string, unknown>
+    ) {
+        guardarListaJson(campo, ruta, [
+            ...leerListaJson(campo, ruta).map((item) => ({ ...item })),
+            fila
+        ]);
+    }
+
+    function eliminarFilaLista(campo: JsonCampo, ruta: RutaJson, indice: number) {
+        guardarListaJson(
+            campo,
+            ruta,
+            leerListaJson(campo, ruta).filter((_, posicion) => posicion !== indice)
+        );
+    }
+
+    function listaContiene(campo: JsonCampo, ruta: RutaJson, valor: string): boolean {
+        const actual = leerValorJson(campo, ruta);
+        return Array.isArray(actual) && actual.some((item) => String(item) === valor);
+    }
+
+    function alternarValorListaJson(campo: JsonCampo, ruta: RutaJson, valor: string) {
+        const actual = leerValorJson(campo, ruta);
+        const lista = Array.isArray(actual) ? actual.map((item) => String(item)) : [];
+        const indice = lista.indexOf(valor);
+        if (indice >= 0) lista.splice(indice, 1);
+        else lista.push(valor);
+        guardarValorJson(campo, ruta, lista);
+    }
+
+    function leerListaRedes(): Record<string, unknown>[] {
+        const resultado = objetoJsonCampo(jsonForm.redescontex);
+        if (!resultado.ok) return [];
+        const valor = Array.isArray(resultado.valor.RedesDeApoyo)
+            ? resultado.valor.RedesDeApoyo
+            : resultado.valor.items;
+        return Array.isArray(valor)
+            ? valor.map((item) =>
+                  item && typeof item === 'object' && !Array.isArray(item)
+                      ? (item as Record<string, unknown>)
+                      : {}
+              )
+            : [];
+    }
+
+    function guardarListaRedes(lista: Record<string, unknown>[]) {
+        const resultado = objetoJsonCampo(jsonForm.redescontex);
+        if (!resultado.ok) return;
+        const objeto: Record<string, unknown> = { ...resultado.valor, RedesDeApoyo: lista };
+        delete objeto.items;
+        jsonForm.redescontex = JSON.stringify(objeto);
+    }
+
+    function actualizarCeldaRedes(indice: number, clave: string, valor: unknown) {
+        const lista = leerListaRedes().map((fila) => ({ ...fila }));
+        if (!lista[indice]) return;
+        lista[indice][clave] = valor;
+        guardarListaRedes(lista);
+    }
+
+    function agregarRed() {
+        guardarListaRedes([
+            ...leerListaRedes().map((item) => ({ ...item })),
+            { nom: '', rela: '', telef: '', dir: '', tipo: '', ref: '' }
+        ]);
+    }
+
+    function quitarRed(indice: number) {
+        guardarListaRedes(leerListaRedes().filter((_, posicion) => posicion !== indice));
+    }
+
+    function leerPlanIndividual(): { invalido: boolean; filas: Record<string, unknown>[] } {
+        const texto = jsonForm.plan_indi.trim();
+        if (!texto) return { invalido: false, filas: [] };
+        try {
+            const valor: unknown = JSON.parse(texto);
+            if (!Array.isArray(valor)) return { invalido: true, filas: [] };
+            return {
+                invalido: false,
+                filas: valor.map((item) =>
+                    item && typeof item === 'object' && !Array.isArray(item)
+                        ? (item as Record<string, unknown>)
+                        : {}
+                )
+            };
+        } catch {
+            return { invalido: true, filas: [] };
+        }
+    }
+
+    function actualizarCeldaPlan(indice: number, clave: string, valor: unknown) {
+        const plan = leerPlanIndividual();
+        if (plan.invalido || !plan.filas[indice]) return;
+        const filas = plan.filas.map((fila) => ({ ...fila }));
+        filas[indice][clave] = valor;
+        jsonForm.plan_indi = JSON.stringify(filas);
+    }
+
+    function inicializarPlanIndividual() {
+        jsonForm.plan_indi = JSON.stringify(
+            AMBITOS_PLAN.map((ambito) => ({ ambito, Servicio: null, Identificacion: null }))
+        );
+    }
+
+    function inicializarEgresos() {
+        guardarValorJson(
+            'contexto',
+            ['EgresosMensuales'],
+            EGRESOS_BASE.map((fuente) => ({ fuente, fuente_cantidad: '', fuente_obs: '' }))
+        );
+    }
+
     function construirCuerpoFud():
         | { cuerpo: Record<string, unknown> }
         | { error: string } {
@@ -2559,6 +3519,8 @@
         documentos = [];
         docsError = '';
         errorFormDoc = '';
+        errorAccionDoc = '';
+        arrastrandoDocs = false;
         docForm = { nombre_doc: '', comentario: '' };
         archivosDoc = [];
         docProgreso = '';
@@ -2574,12 +3536,18 @@
             cerrarVistaPrevia();
             return;
         }
+        if (docGuardando) {
+            app.avisar('Espera a que termine la subida de documentos', 'error');
+            return;
+        }
         liberarVistaPrevia();
         modalDocs = false;
         docsFud = null;
         documentos = [];
         docsError = '';
         errorFormDoc = '';
+        errorAccionDoc = '';
+        arrastrandoDocs = false;
         archivosDoc = [];
         docProgreso = '';
         vistaPreviaCargando = null;
@@ -2640,13 +3608,40 @@
         return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
     }
 
-    function seleccionarArchivos(evento: Event) {
-        const entrada = evento.currentTarget as HTMLInputElement | null;
-        if (!entrada || docGuardando) return;
-        const seleccionados = Array.from(entrada.files ?? []);
+    function etiquetaMime(mime: string | null | undefined): string {
+        const limpio = (mime ?? '').toLowerCase();
+        const etiquetas: Record<string, string> = {
+            'application/pdf': 'PDF',
+            'image/png': 'PNG',
+            'image/jpeg': 'JPG',
+            'image/webp': 'WEBP',
+            'image/gif': 'GIF'
+        };
+        return etiquetas[limpio] ?? (limpio || 'Archivo');
+    }
+
+    function esImagen(mime: string | null | undefined): boolean {
+        return Boolean(mime && mime.toLowerCase().startsWith('image/'));
+    }
+
+    function tituloDocumento(documento: DocumentoFud): string {
+        return (
+            documento.nombre_doc ||
+            documento.name ||
+            documento.archivo_nombre ||
+            `Documento ${documento.id}`
+        );
+    }
+
+    function nombreArchivoDocumento(documento: DocumentoFud): string {
+        return documento.archivo_nombre || documento.name || '';
+    }
+
+    function agregarArchivos(lista: File[]) {
+        if (docGuardando) return;
         const rechazos: string[] = [];
         const nuevos: ArchivoDoc[] = [];
-        for (const archivo of seleccionados) {
+        for (const archivo of lista) {
             const nombre = archivo.name || 'archivo';
             const mime = (archivo.type || '').toLowerCase();
             if (!MIMES_ARCHIVO_PERMITIDOS.includes(mime)) {
@@ -2692,16 +3687,50 @@
         if (rechazos.length > 0) {
             errorFormDoc = `No se agregaron: ${rechazos.join('; ')}.`;
             app.avisar(errorFormDoc, 'error');
-        } else if (seleccionados.length > 0) {
+        } else if (lista.length > 0) {
             errorFormDoc = '';
         }
+    }
+
+    function seleccionarArchivos(evento: Event) {
+        const entrada = evento.currentTarget as HTMLInputElement | null;
+        if (!entrada || docGuardando) return;
+        const archivos = Array.from(entrada.files ?? []);
+        agregarArchivos(archivos);
         entrada.value = '';
+    }
+
+    function alArrastrarSobreDocs(evento: DragEvent) {
+        evento.preventDefault();
+        if (!docGuardando) arrastrandoDocs = true;
+    }
+
+    function alSalirArrastreDocs(evento: DragEvent) {
+        const destino = evento.currentTarget as HTMLElement | null;
+        if (!destino || !destino.contains(evento.relatedTarget as Node | null)) {
+            arrastrandoDocs = false;
+        }
+    }
+
+    function soltarArchivosDocs(evento: DragEvent) {
+        evento.preventDefault();
+        arrastrandoDocs = false;
+        if (docGuardando) return;
+        const archivos = Array.from(evento.dataTransfer?.files ?? []);
+        if (archivos.length > 0) agregarArchivos(archivos);
+        else errorFormDoc = 'El elemento soltado no contiene archivos.';
     }
 
     function quitarArchivo(id: string) {
         if (docGuardando) return;
         archivosDoc = archivosDoc.filter((item) => item.id !== id);
         if (archivosDoc.length === 0) errorFormDoc = '';
+    }
+
+    function quitarTodosArchivos() {
+        if (docGuardando) return;
+        archivosDoc = [];
+        errorFormDoc = '';
     }
 
     function archivoABase64(archivo: File): Promise<string> {
@@ -2735,6 +3764,7 @@
         if (archivosDoc.length === 0) return;
         docGuardando = true;
         errorFormDoc = '';
+        errorAccionDoc = '';
         const pendientes = [...archivosDoc];
         const exitosos = new Set<string>();
         const errores: string[] = [];
@@ -2792,8 +3822,9 @@
         if (!docsFud || docGuardando) return;
         errorFormDoc = '';
         if (archivosDoc.length === 0) {
-            errorFormDoc = 'Seleccione al menos un archivo para agregar.';
+            errorFormDoc = 'Seleccione al menos un archivo PDF o imagen para agregar.';
             app.avisar(errorFormDoc, 'error');
+            document.getElementById('docs-input-archivos')?.focus();
             return;
         }
         await subirArchivosDocumentos(docsFud.id);
@@ -2859,11 +3890,13 @@
     }
 
     async function eliminarDocumento(documento: DocumentoFud) {
-        if (!docsFud) return;
-        const titulo = documento.nombre_doc || documento.name || `#${documento.id}`;
-        if (!confirm(`¿Eliminar el documento “${titulo}” de este FUD?`)) return;
+        if (!docsFud || docGuardando || docEliminando !== null) return;
+        const titulo = tituloDocumento(documento);
+        if (!confirm(`¿Eliminar el documento “${titulo}” de este FUD? Esta acción no se puede deshacer.`)) {
+            return;
+        }
         docEliminando = documento.id;
-        errorFormDoc = '';
+        errorAccionDoc = '';
         const fudId = docsFud.id;
         try {
             try {
@@ -2879,8 +3912,8 @@
             avisarResultadoFud('Documento eliminado', estado);
             await cargarDocumentos();
         } catch (error) {
-            errorFormDoc = String(error);
-            app.avisar(errorFormDoc, 'error');
+            errorAccionDoc = String(error);
+            app.avisar(errorAccionDoc, 'error');
         } finally {
             docEliminando = null;
         }
@@ -3634,6 +4667,66 @@
 
 <svelte:window onclick={cerrarMenuColumnas} onkeydown={alPresionarTecla} />
 
+{#snippet campoJsonConfig(campoBase: JsonCampo, campo: ConfigCampoJson)}
+    {#if campo.tipo === 'radio' && campo.opciones}
+        <div class="block sm:col-span-2 lg:col-span-3">
+            <span class="mb-1 block text-xs font-medium text-slate-600">{campo.etiqueta}</span>
+            <div class="flex flex-wrap gap-3 text-sm text-slate-700">
+                {#each campo.opciones as opcion (opcion.valor)}
+                    <label class="flex cursor-pointer items-center gap-1.5">
+                        <input
+                            class="h-4 w-4 border-slate-300 accent-institucional-600"
+                            type="radio"
+                            name={`${campoBase}-${campo.ruta.join('-')}`}
+                            checked={valorOpcionCoincide(leerValorJson(campoBase, campo.ruta), opcion.valor)}
+                            onchange={() => guardarValorJson(campoBase, campo.ruta, opcion.valor)}
+                        />
+                        <span>{opcion.etiqueta}</span>
+                    </label>
+                {/each}
+            </div>
+        </div>
+    {:else if campo.tipo === 'checkboxlist' && campo.opciones}
+        <div class="block sm:col-span-2 lg:col-span-3">
+            <span class="mb-1 block text-xs font-medium text-slate-600">{campo.etiqueta}</span>
+            <div class="flex flex-wrap gap-3 text-sm text-slate-700">
+                {#each campo.opciones as opcion (opcion.valor)}
+                    <label class="flex cursor-pointer items-center gap-1.5">
+                        <input
+                            class="h-4 w-4 rounded border-slate-300 accent-institucional-600"
+                            type="checkbox"
+                            checked={listaContiene(campoBase, campo.ruta, opcion.valor)}
+                            onchange={() => alternarValorListaJson(campoBase, campo.ruta, opcion.valor)}
+                        />
+                        <span>{opcion.etiqueta}</span>
+                    </label>
+                {/each}
+            </div>
+        </div>
+    {:else if campo.tipo === 'textarea'}
+        <label class="block sm:col-span-2 lg:col-span-3">
+            <span class="mb-1 block text-xs font-medium text-slate-600">{campo.etiqueta}</span>
+            <textarea
+                class="campo min-h-[70px]"
+                rows="2"
+                value={textoJsonValor(leerValorJson(campoBase, campo.ruta))}
+                oninput={(evento) => actualizarTextoJson(campoBase, campo.ruta, evento)}
+            ></textarea>
+        </label>
+    {:else}
+        <label class="block">
+            <span class="mb-1 block text-xs font-medium text-slate-600">{campo.etiqueta}</span>
+            <input
+                class="campo"
+                type={campo.tipo === 'fecha' ? 'date' : campo.tipo === 'numero' ? 'number' : 'text'}
+                value={textoJsonValor(leerValorJson(campoBase, campo.ruta))}
+                oninput={(evento) => actualizarTextoJson(campoBase, campo.ruta, evento)}
+            />
+        </label>
+    {/if}
+{/snippet}
+
+{#if !modalFud}
 <div class="space-y-4">
     <header class="space-y-1">
         <h2 class="flex items-center gap-2 text-lg font-semibold text-slate-800">
@@ -6021,14 +7114,33 @@
         </div>
     {/if}
 </div>
+{/if}
 
-<!-- Modal de FUD -->
+<!-- Formulario de FUD -->
 {#if modalFud}
-    <Modal
-        titulo={editandoFudId !== null ? 'Editar FUD' : 'Nuevo FUD'}
-        ancho={90}
-        oncerrar={cerrarModalFud}
-    >
+    <div class="space-y-4">
+        <header class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-start gap-3">
+                <button
+                    class="btn-secundario px-2.5 py-1.5 text-xs"
+                    type="button"
+                    onclick={cerrarModalFud}
+                    disabled={guardandoFud}
+                >
+                    ← Volver a FUDs
+                </button>
+                <div>
+                    <h2 class="text-lg font-semibold tracking-tight text-slate-900">
+                        {editandoFudId !== null ? 'Editar FUD' : 'Nuevo FUD'}
+                    </h2>
+                    <p class="mt-0.5 text-xs text-slate-500">
+                        {editandoFudId !== null
+                            ? 'Actualiza la información del formato FUD.'
+                            : 'Captura la información del nuevo formato FUD.'}
+                    </p>
+                </div>
+            </div>
+        </header>
         {#if cargandoDetalleFud}
             <div class="space-y-4" aria-busy="true" aria-label="Cargando FUD">
                 {#each Array(3) as _seccion}
@@ -6081,7 +7193,7 @@
                 }}
             >
                 <nav
-                    class="sticky top-0 z-10 -mx-4 flex gap-1 overflow-x-auto border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur sm:-mx-5 sm:px-5"
+                    class="sticky top-0 z-10 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm"
                     aria-label="Secciones del formulario FUD"
                 >
                     {#each SECCIONES_FUD as seccion (seccion.id)}
@@ -6091,6 +7203,31 @@
                             onclick={() => irASeccion(`fud-seccion-${seccion.id}`)}
                         >
                             {seccion.corto}
+                        </button>
+                    {/each}
+                    <button
+                        class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-institucional-50 hover:text-institucional-700"
+                        type="button"
+                        onclick={() => irASeccion('fud-seccion-dano-medico')}
+                    >
+                        Daño médico
+                    </button>
+                    {#each DANOS_FORM as dano (dano.campo)}
+                        <button
+                            class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-institucional-50 hover:text-institucional-700"
+                            type="button"
+                            onclick={() => irASeccion(`fud-seccion-${dano.id}`)}
+                        >
+                            {dano.corto}
+                        </button>
+                    {/each}
+                    {#each SECCIONES_EXTRA as extra (extra.id)}
+                        <button
+                            class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-institucional-50 hover:text-institucional-700"
+                            type="button"
+                            onclick={() => irASeccion(`fud-seccion-${extra.id}`)}
+                        >
+                            {extra.corto}
                         </button>
                     {/each}
                     <button
@@ -6213,6 +7350,593 @@
                 {/each}
 
                 <section
+                    id="fud-seccion-dano-medico"
+                    class="scroll-mt-14 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+                >
+                    <header class="mb-3">
+                        <h3 class="text-sm font-semibold text-slate-800">Daño médico</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Servicio médico con el que cuenta la víctima.
+                        </p>
+                    </header>
+                    {#if serviciosMedicos.invalido}
+                        <p
+                            class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                            role="alert"
+                        >
+                            El valor de Daño médico no es un objeto JSON válido. Corrígelo en la
+                            sección Campos JSON.
+                        </p>
+                    {:else}
+                        <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {#each SERVICIOS_MEDICOS as servicio (servicio.clave)}
+                                <label
+                                    class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 transition hover:bg-slate-50"
+                                >
+                                    <input
+                                        class="h-4 w-4 rounded border-slate-300 accent-institucional-600"
+                                        type="checkbox"
+                                        checked={serviciosMedicos.seleccionados.has(servicio.clave)}
+                                        onchange={() => alternarServicioMedico(servicio.clave)}
+                                    />
+                                    <span>{servicio.etiqueta}</span>
+                                </label>
+                            {/each}
+                        </div>
+                    {/if}
+                </section>
+
+                {#each DANOS_FORM as dano (dano.campo)}
+                    <section
+                        id={`fud-seccion-${dano.id}`}
+                        class="scroll-mt-14 space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+                    >
+                        <header>
+                            <h3 class="text-sm font-semibold text-slate-800">{dano.titulo}</h3>
+                            <p class="mt-0.5 text-xs text-slate-500">{dano.descripcion}</p>
+                        </header>
+                        {#if danosJson[dano.campo].invalido}
+                            <p
+                                class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                                role="alert"
+                            >
+                                El valor de {dano.titulo} no es un objeto JSON válido. Corrígelo en
+                                la sección Campos JSON.
+                            </p>
+                        {:else}
+                            <div class="space-y-4">
+                                <div class="space-y-3">
+                                    <label
+                                        class="flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                                    >
+                                        <input
+                                            class="h-4 w-4 rounded border-slate-300 accent-institucional-600"
+                                            type="checkbox"
+                                            checked={danosJson[dano.campo].seleccionados.has(
+                                                dano.opcionPrincipal.clave
+                                            )}
+                                            onchange={() =>
+                                                alternarOpcionDano(
+                                                    dano.campo,
+                                                    dano.opcionPrincipal.clave
+                                                )}
+                                        />
+                                        <span>{dano.opcionPrincipal.etiqueta}</span>
+                                    </label>
+                                    <label class="block">
+                                        <span class="mb-1 block text-xs font-medium text-slate-600">
+                                            Descripción
+                                        </span>
+                                        <textarea
+                                            class="campo min-h-[70px]"
+                                            rows="2"
+                                            value={danosJson[dano.campo].descripcion}
+                                            oninput={(evento) =>
+                                                manejarDescripcionDano(dano.campo, evento)}
+                                        ></textarea>
+                                    </label>
+                                </div>
+                                {#each dano.grupos as grupo}
+                                    <div>
+                                        {#if grupo.titulo}
+                                            <h4 class="mb-1.5 text-xs font-medium text-slate-500">
+                                                {grupo.titulo}
+                                            </h4>
+                                        {/if}
+                                        <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                            {#each grupo.opciones as opcion (opcion.clave)}
+                                                <label
+                                                    class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 transition hover:bg-slate-50"
+                                                >
+                                                    <input
+                                                        class="h-4 w-4 rounded border-slate-300 accent-institucional-600"
+                                                        type="checkbox"
+                                                        checked={danosJson[
+                                                            dano.campo
+                                                        ].seleccionados.has(opcion.clave)}
+                                                        onchange={() =>
+                                                            alternarOpcionDano(
+                                                                dano.campo,
+                                                                opcion.clave
+                                                            )}
+                                                    />
+                                                    <span>{opcion.etiqueta}</span>
+                                                </label>
+                                            {/each}
+                                        </div>
+                                    </div>
+                                {/each}
+                            </div>
+                        {/if}
+                    </section>
+                {/each}
+
+                <section
+                    id="fud-seccion-agresor"
+                    class="scroll-mt-14 space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+                >
+                    <header>
+                        <h3 class="text-sm font-semibold text-slate-800">Agresor</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Identificación, domicilio y datos complementarios del agresor.
+                        </p>
+                    </header>
+                    {#if errorJsonCampo(jsonForm.agresor)}
+                        <p
+                            class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                            role="alert"
+                        >
+                            El valor de Agresor no es un objeto JSON válido. Corrígelo en la sección
+                            Campos JSON.
+                        </p>
+                    {:else}
+                        {#each SECCIONES_AGRESOR as sub (sub.titulo)}
+                            <div class="space-y-3 border-t border-slate-100 pt-4 first:border-t-0 first:pt-0">
+                                <h4 class="text-xs font-semibold text-slate-500">{sub.titulo}</h4>
+                                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                    {#each sub.campos as campo (campo.ruta.join('.'))}
+                                        {@render campoJsonConfig('agresor', campo)}
+                                    {/each}
+                                </div>
+                            </div>
+                        {/each}
+                    {/if}
+                </section>
+
+                <section
+                    id="fud-seccion-grupos"
+                    class="scroll-mt-14 space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+                >
+                    <header>
+                        <h3 class="text-sm font-semibold text-slate-800">Grupos</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Características y condiciones de vulnerabilidad.
+                        </p>
+                    </header>
+                    {#if errorJsonCampo(jsonForm.grupos)}
+                        <p
+                            class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                            role="alert"
+                        >
+                            El valor de Grupos no es un objeto JSON válido. Corrígelo en la sección
+                            Campos JSON.
+                        </p>
+                    {:else}
+                        {#each SECCIONES_GRUPOS as sub (sub.titulo)}
+                            <div class="space-y-3 border-t border-slate-100 pt-4 first:border-t-0 first:pt-0">
+                                <h4 class="text-xs font-semibold text-slate-500">{sub.titulo}</h4>
+                                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                    {#each sub.campos as campo (campo.ruta.join('.'))}
+                                        {@render campoJsonConfig('grupos', campo)}
+                                    {/each}
+                                </div>
+                            </div>
+                        {/each}
+                    {/if}
+                </section>
+
+                <section
+                    id="fud-seccion-familia"
+                    class="scroll-mt-14 space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+                >
+                    <header>
+                        <h3 class="text-sm font-semibold text-slate-800">Familia</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Integrantes y observaciones generales.
+                        </p>
+                    </header>
+                    {#if errorJsonCampo(jsonForm.familia)}
+                        <p
+                            class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                            role="alert"
+                        >
+                            El valor de Familia no es un objeto JSON válido. Corrígelo en la sección
+                            Campos JSON.
+                        </p>
+                    {:else}
+                        <div class="space-y-3">
+                            {#each leerListaJson('familia', ['familia']) as fila, indice}
+                                <div class="space-y-3 rounded-lg border border-slate-200 p-3">
+                                    <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                        {#each COLUMNAS_FAMILIA as columna (columna.clave)}
+                                            <label class="block">
+                                                <span class="mb-1 block text-xs font-medium text-slate-600">
+                                                    {columna.etiqueta}
+                                                </span>
+                                                <input
+                                                    class="campo"
+                                                    value={textoJsonValor(fila[columna.clave])}
+                                                    oninput={(evento) =>
+                                                        actualizarCeldaLista(
+                                                            'familia',
+                                                            ['familia'],
+                                                            indice,
+                                                            columna.clave,
+                                                            textoEvento(evento)
+                                                        )}
+                                                />
+                                            </label>
+                                        {/each}
+                                    </div>
+                                    <div class="flex justify-end">
+                                        <button
+                                            class="btn-secundario px-2.5 py-1 text-xs"
+                                            type="button"
+                                            onclick={() =>
+                                                eliminarFilaLista('familia', ['familia'], indice)}
+                                        >
+                                            Quitar
+                                        </button>
+                                    </div>
+                                </div>
+                            {/each}
+                            <button
+                                class="btn-secundario px-3 py-1.5 text-xs"
+                                type="button"
+                                onclick={() =>
+                                    agregarFilaLista('familia', ['familia'], {
+                                        nom: '',
+                                        par: '',
+                                        edad: '',
+                                        esco: '',
+                                        ocup: '',
+                                        expe: ''
+                                    })}
+                            >
+                                Agregar familiar
+                            </button>
+                            <label class="block">
+                                <span class="mb-1 block text-xs font-medium text-slate-600">
+                                    Observaciones generales
+                                </span>
+                                <textarea
+                                    class="campo min-h-[70px]"
+                                    rows="2"
+                                    value={textoJsonValor(leerValorJson('familia', ['obserb']))}
+                                    oninput={(evento) =>
+                                        actualizarTextoJson('familia', ['obserb'], evento)}
+                                ></textarea>
+                            </label>
+                        </div>
+                    {/if}
+                </section>
+
+                <section
+                    id="fud-seccion-redescontex"
+                    class="scroll-mt-14 space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+                >
+                    <header>
+                        <h3 class="text-sm font-semibold text-slate-800">Redes de contexto</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Redes de apoyo y observaciones generales.
+                        </p>
+                    </header>
+                    {#if errorJsonCampo(jsonForm.redescontex)}
+                        <p
+                            class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                            role="alert"
+                        >
+                            El valor de Redes de contexto no es un objeto JSON válido. Corrígelo en la
+                            sección Campos JSON.
+                        </p>
+                    {:else}
+                        <div class="space-y-3">
+                            {#each leerListaRedes() as fila, indice}
+                                <div class="space-y-3 rounded-lg border border-slate-200 p-3">
+                                    <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                        {#each COLUMNAS_REDES as columna (columna.clave)}
+                                            <label class="block">
+                                                <span class="mb-1 block text-xs font-medium text-slate-600">
+                                                    {columna.etiqueta}
+                                                </span>
+                                                <input
+                                                    class="campo"
+                                                    value={textoJsonValor(fila[columna.clave])}
+                                                    oninput={(evento) =>
+                                                        actualizarCeldaRedes(
+                                                            indice,
+                                                            columna.clave,
+                                                            textoEvento(evento)
+                                                        )}
+                                                />
+                                            </label>
+                                        {/each}
+                                    </div>
+                                    <div class="flex justify-end">
+                                        <button
+                                            class="btn-secundario px-2.5 py-1 text-xs"
+                                            type="button"
+                                            onclick={() => quitarRed(indice)}
+                                        >
+                                            Quitar
+                                        </button>
+                                    </div>
+                                </div>
+                            {/each}
+                            <button
+                                class="btn-secundario px-3 py-1.5 text-xs"
+                                type="button"
+                                onclick={agregarRed}
+                            >
+                                Agregar red de apoyo
+                            </button>
+                            <label class="block">
+                                <span class="mb-1 block text-xs font-medium text-slate-600">
+                                    Observaciones generales
+                                </span>
+                                <textarea
+                                    class="campo min-h-[70px]"
+                                    rows="2"
+                                    value={textoJsonValor(
+                                        leerValorJson('redescontex', ['obsgene'])
+                                    )}
+                                    oninput={(evento) =>
+                                        actualizarTextoJson('redescontex', ['obsgene'], evento)}
+                                ></textarea>
+                            </label>
+                        </div>
+                    {/if}
+                </section>
+
+                <section
+                    id="fud-seccion-contexto"
+                    class="scroll-mt-14 space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+                >
+                    <header>
+                        <h3 class="text-sm font-semibold text-slate-800">Contexto</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Situación económica, vivienda, consumo y orientación legal.
+                        </p>
+                    </header>
+                    {#if errorJsonCampo(jsonForm.contexto)}
+                        <p
+                            class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                            role="alert"
+                        >
+                            El valor de Contexto no es un objeto JSON válido. Corrígelo en la sección
+                            Campos JSON.
+                        </p>
+                    {:else}
+                        {#each SECCIONES_CONTEXTO as sub (sub.titulo)}
+                            <div class="space-y-3 border-t border-slate-100 pt-4 first:border-t-0 first:pt-0">
+                                <h4 class="text-xs font-semibold text-slate-500">{sub.titulo}</h4>
+                                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                    {#each sub.campos as campo (campo.ruta.join('.'))}
+                                        {@render campoJsonConfig('contexto', campo)}
+                                    {/each}
+                                </div>
+                                {#if sub.campos.some((campo) => campo.ruta[0] === 'opc1')}
+                                    <div class="space-y-4 rounded-lg border border-slate-200 p-3">
+                                        <div class="space-y-2">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <h5 class="text-xs font-semibold text-slate-600">
+                                                    Ingresos mensuales
+                                                </h5>
+                                                <button
+                                                    class="btn-secundario px-2.5 py-1 text-xs"
+                                                    type="button"
+                                                    onclick={() =>
+                                                        agregarFilaLista(
+                                                            'contexto',
+                                                            ['IngresosMensuales'],
+                                                            {
+                                                                fuente: '',
+                                                                fuente_cantidad: '',
+                                                                fuente_obs: ''
+                                                            }
+                                                        )}
+                                                >
+                                                    Agregar ingreso
+                                                </button>
+                                            </div>
+                                            {#each leerListaJson('contexto', ['IngresosMensuales']) as fila, indice}
+                                                <div class="grid gap-2 sm:grid-cols-3">
+                                                    <input
+                                                        class="campo"
+                                                        placeholder="Fuente"
+                                                        aria-label="Fuente de ingreso"
+                                                        value={textoJsonValor(fila.fuente)}
+                                                        oninput={(evento) =>
+                                                            actualizarCeldaLista(
+                                                                'contexto',
+                                                                ['IngresosMensuales'],
+                                                                indice,
+                                                                'fuente',
+                                                                textoEvento(evento)
+                                                            )}
+                                                    />
+                                                    <input
+                                                        class="campo"
+                                                        type="number"
+                                                        min="0"
+                                                        placeholder="Cantidad"
+                                                        aria-label="Cantidad de ingreso"
+                                                        value={textoJsonValor(fila.fuente_cantidad)}
+                                                        oninput={(evento) =>
+                                                            actualizarCeldaLista(
+                                                                'contexto',
+                                                                ['IngresosMensuales'],
+                                                                indice,
+                                                                'fuente_cantidad',
+                                                                textoEvento(evento)
+                                                            )}
+                                                    />
+                                                    <input
+                                                        class="campo"
+                                                        placeholder="Observaciones"
+                                                        aria-label="Observaciones de ingreso"
+                                                        value={textoJsonValor(fila.fuente_obs)}
+                                                        oninput={(evento) =>
+                                                            actualizarCeldaLista(
+                                                                'contexto',
+                                                                ['IngresosMensuales'],
+                                                                indice,
+                                                                'fuente_obs',
+                                                                textoEvento(evento)
+                                                            )}
+                                                    />
+                                                    <div class="flex justify-end sm:col-span-3">
+                                                        <button
+                                                            class="btn-secundario px-2.5 py-1 text-xs"
+                                                            type="button"
+                                                            onclick={() =>
+                                                                eliminarFilaLista(
+                                                                    'contexto',
+                                                                    ['IngresosMensuales'],
+                                                                    indice
+                                                                )}
+                                                        >
+                                                            Quitar
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            {/each}
+                                        </div>
+                                        <div class="space-y-2 border-t border-slate-100 pt-3">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <h5 class="text-xs font-semibold text-slate-600">
+                                                    Egresos mensuales
+                                                </h5>
+                                                {#if leerListaJson('contexto', ['EgresosMensuales']).length === 0}
+                                                    <button
+                                                        class="btn-secundario px-2.5 py-1 text-xs"
+                                                        type="button"
+                                                        onclick={inicializarEgresos}
+                                                    >
+                                                        Usar gastos base
+                                                    </button>
+                                                {/if}
+                                            </div>
+                                            {#each leerListaJson('contexto', ['EgresosMensuales']) as fila, indice}
+                                                <div class="grid gap-2 sm:grid-cols-3">
+                                                    <input
+                                                        class="campo bg-slate-50 text-slate-500"
+                                                        readonly
+                                                        aria-label="Fuente de egreso"
+                                                        value={textoJsonValor(fila.fuente)}
+                                                    />
+                                                    <input
+                                                        class="campo"
+                                                        type="number"
+                                                        min="0"
+                                                        placeholder="Cantidad"
+                                                        aria-label={`Cantidad de egreso ${textoJsonValor(fila.fuente)}`}
+                                                        value={textoJsonValor(fila.fuente_cantidad)}
+                                                        oninput={(evento) =>
+                                                            actualizarCeldaLista(
+                                                                'contexto',
+                                                                ['EgresosMensuales'],
+                                                                indice,
+                                                                'fuente_cantidad',
+                                                                textoEvento(evento)
+                                                            )}
+                                                    />
+                                                    <input
+                                                        class="campo"
+                                                        placeholder="Observaciones"
+                                                        aria-label={`Observaciones de egreso ${textoJsonValor(fila.fuente)}`}
+                                                        value={textoJsonValor(fila.fuente_obs)}
+                                                        oninput={(evento) =>
+                                                            actualizarCeldaLista(
+                                                                'contexto',
+                                                                ['EgresosMensuales'],
+                                                                indice,
+                                                                'fuente_obs',
+                                                                textoEvento(evento)
+                                                            )}
+                                                    />
+                                                </div>
+                                            {/each}
+                                        </div>
+                                    </div>
+                                {/if}
+                            </div>
+                        {/each}
+                    {/if}
+                </section>
+
+                <section
+                    id="fud-seccion-plan_indi"
+                    class="scroll-mt-14 space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+                >
+                    <header>
+                        <h3 class="text-sm font-semibold text-slate-800">Plan individual</h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Plan individualizado por ámbito de atención.
+                        </p>
+                    </header>
+                    {#if errorJsonCampo(jsonForm.plan_indi)}
+                        <p
+                            class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                            role="alert"
+                        >
+                            El valor de Plan individual no es un arreglo JSON válido. Corrígelo en la
+                            sección Campos JSON.
+                        </p>
+                    {:else if leerPlanIndividual().filas.length === 0}
+                        <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-200 bg-slate-50/40 p-4">
+                            <p class="text-sm text-slate-500">Sin plan individual capturado.</p>
+                            <button
+                                class="btn-secundario px-3 py-1.5 text-xs"
+                                type="button"
+                                onclick={inicializarPlanIndividual}
+                            >
+                                Inicializar plan individual
+                            </button>
+                        </div>
+                    {:else}
+                        <div class="space-y-3">
+                            {#each leerPlanIndividual().filas as fila, indice}
+                                <div class="space-y-3 rounded-lg border border-slate-200 p-3">
+                                    <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                        {textoJsonValor(fila.ambito) || `Ámbito ${indice + 1}`}
+                                    </p>
+                                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                        {#each CAMPOS_PLAN as campo (campo.clave)}
+                                            <label class="block">
+                                                <span class="mb-1 block text-xs font-medium text-slate-600">
+                                                    {campo.etiqueta}
+                                                </span>
+                                                <input
+                                                    class="campo"
+                                                    value={textoJsonValor(fila[campo.clave])}
+                                                    oninput={(evento) =>
+                                                        actualizarCeldaPlan(
+                                                            indice,
+                                                            campo.clave,
+                                                            textoEvento(evento)
+                                                        )}
+                                                />
+                                            </label>
+                                        {/each}
+                                    </div>
+                                </div>
+                            {/each}
+                        </div>
+                    {/if}
+                </section>
+
+                <section
                     id="fud-seccion-json"
                     class="scroll-mt-14 rounded-xl border border-slate-200 bg-slate-50/60"
                 >
@@ -6311,7 +8035,7 @@
                 {/if}
 
                 <div
-                    class="sticky bottom-0 z-10 -mx-4 flex flex-col-reverse gap-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-5 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                    class="sticky bottom-0 z-10 flex flex-col-reverse gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between"
                 >
                     <p class="text-xs text-slate-500">
                         {editandoFudId !== null
@@ -6338,7 +8062,7 @@
                 </div>
             </form>
         {/if}
-    </Modal>
+    </div>
 {/if}
 
 <!-- Modal de documentos del FUD -->
@@ -6350,264 +8074,520 @@
         oncerrar={cerrarDocs}
     >
         <div class="space-y-4">
-            <div
-                class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
-            >
-                <span>
-                    <span class="font-medium text-slate-700">Único:</span>
-                    {docsFud?.unico || '—'}
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span
+                    class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+                >
+                    <span class="text-slate-500">Único</span>
+                    <strong class="font-mono font-semibold text-slate-800">
+                        {docsFud?.unico || '—'}
+                    </strong>
                 </span>
-                <span>
-                    <span class="font-medium text-slate-700">Folio FUD:</span>
-                    {docsFud?.folioFUD || '—'}
+                <span
+                    class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+                >
+                    <span class="text-slate-500">Folio FUD</span>
+                    <strong class="font-mono font-semibold text-slate-800">
+                        {docsFud?.folioFUD || '—'}
+                    </strong>
+                </span>
+                <span
+                    class="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-600"
+                >
+                    <strong class="font-semibold tabular-nums text-slate-800">
+                        {documentos.length}
+                    </strong>
+                    documento{documentos.length === 1 ? '' : 's'}
+                    {#if docsConArchivo > 0}
+                        <span class="text-slate-400" aria-hidden="true">·</span>
+                        <span>{docsConArchivo} con archivo</span>
+                    {/if}
                 </span>
             </div>
+
+            <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold text-slate-800">
+                    Documentos registrados
+                    {#if docsCargando && documentos.length > 0}
+                        <span class="ml-1 text-xs font-normal text-slate-500">Actualizando…</span>
+                    {/if}
+                </h3>
+                <BotonIcono
+                    nombre="actualizar"
+                    etiqueta="Actualizar documentos"
+                    chico
+                    disabled={docsCargando}
+                    onclick={() => cargarDocumentos()}
+                />
+            </div>
+
+            {#if docsError}
+                <div
+                    class="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700"
+                    role="alert"
+                >
+                    <Icono nombre="alerta" clase="mt-0.5 h-4 w-4 shrink-0" />
+                    <div class="min-w-0">
+                        <p class="break-words">
+                            No se pudieron cargar los documentos: {docsError}
+                        </p>
+                        <button
+                            class="mt-1 text-xs font-medium underline underline-offset-2"
+                            type="button"
+                            onclick={() => cargarDocumentos()}
+                        >
+                            Reintentar
+                        </button>
+                    </div>
+                </div>
+            {/if}
+
+            {#if errorAccionDoc}
+                <div
+                    class="flex items-start justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700"
+                    role="alert"
+                >
+                    <div class="flex min-w-0 items-start gap-2">
+                        <Icono nombre="alerta" clase="mt-0.5 h-4 w-4 shrink-0" />
+                        <p class="break-words">{errorAccionDoc}</p>
+                    </div>
+                    <button
+                        class="boton-icono h-6 w-6 shrink-0 text-rose-600 hover:bg-rose-100 hover:text-rose-700"
+                        type="button"
+                        aria-label="Cerrar aviso"
+                        title="Cerrar aviso"
+                        onclick={() => (errorAccionDoc = '')}
+                    >
+                        <Icono nombre="cerrar" clase="h-3.5 w-3.5" />
+                    </button>
+                </div>
+            {/if}
 
             {#if docsCargando && documentos.length === 0}
                 <div class="space-y-2" aria-hidden="true">
                     {#each Array(3) as _doc}
-                        <div class="h-16 animate-pulse rounded-lg bg-slate-100"></div>
+                        <div class="h-16 animate-pulse rounded-xl bg-slate-100"></div>
                     {/each}
                 </div>
                 <p class="sr-only" role="status">Cargando documentos…</p>
-            {:else if docsError}
+            {:else if documentos.length === 0 && !docsError}
                 <div
-                    class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-3 text-sm text-rose-700"
-                    role="alert"
+                    class="rounded-xl border border-dashed border-slate-300 bg-slate-50/40 px-4 py-8 text-center"
                 >
-                    <p class="break-words">No se pudieron cargar los documentos: {docsError}</p>
-                    <button
-                        class="mt-2 text-xs font-medium underline"
-                        type="button"
-                        onclick={() => cargarDocumentos()}
+                    <span
+                        class="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-400 ring-1 ring-slate-200"
+                        aria-hidden="true"
                     >
-                        Reintentar
-                    </button>
-                </div>
-            {:else if documentos.length === 0}
-                <div class="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center">
-                    <Icono nombre="documento" clase="mx-auto h-7 w-7 text-slate-300" />
-                    <p class="mt-2 text-sm font-medium text-slate-600">
+                        <Icono nombre="documento" clase="h-5 w-5" />
+                    </span>
+                    <p class="mt-2 text-sm font-medium text-slate-700">
                         Este FUD no tiene documentos registrados
                     </p>
                     <p class="mt-1 text-xs text-slate-500">
                         {app.permiso('fud_documentos:crear')
-                            ? 'Agregue archivos en el formulario inferior.'
+                            ? 'Agrega archivos con el formulario de abajo.'
                             : 'No tiene permiso para agregar documentos.'}
                     </p>
                 </div>
-            {:else}
-                <ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {:else if documentos.length > 0}
+                <ul
+                    class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 {docsCargando
+                        ? 'opacity-70'
+                        : ''}"
+                    aria-label="Documentos del FUD"
+                >
                     {#each documentos as documento (documento.id)}
+                        {@const titulo = tituloDocumento(documento)}
+                        {@const archivoNombre = nombreArchivoDocumento(documento)}
+                        {@const previsualizable =
+                            documento.tiene_archivo === true &&
+                            documento.previsualizable === true}
                         <li
-                            class="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-slate-300 hover:shadow-md"
+                            class="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-slate-300 hover:shadow-md"
                         >
-                            <div class="flex items-start gap-3">
-                                {#if documento.tiene_archivo && documento.previsualizable}
-                                    <button
-                                        class="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-institucional-100 bg-institucional-50 text-institucional-700 transition hover:bg-institucional-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-institucional-500 disabled:cursor-wait disabled:opacity-60 {vistaPreviaCargando ===
-                                        documento.id
-                                            ? 'animate-pulse'
-                                            : ''}"
-                                        type="button"
-                                        disabled={vistaPreviaCargando !== null}
-                                        onclick={() => verDocumento(documento)}
-                                        aria-label={`Ver documento ${documento.archivo_nombre || documento.nombre_doc || documento.name || 'documento'}`}
-                                        title={`Ver documento ${documento.archivo_nombre || documento.nombre_doc || documento.name || 'documento'}`}
-                                    >
-                                        <Icono nombre="pdf" clase="h-6 w-6" />
-                                    </button>
-                                {:else}
+                            <div class="flex-1 space-y-3">
+                                <div class="flex items-start gap-3">
                                     <span
-                                        class="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-400"
-                                        title={documento.tiene_archivo
-                                            ? 'No previsualizable'
-                                            : 'Sin archivo local'}
+                                        class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border {documento.tiene_archivo
+                                            ? 'border-institucional-100 bg-institucional-50 text-institucional-700'
+                                            : 'border-slate-200 bg-slate-50 text-slate-400'}"
                                         aria-hidden="true"
                                     >
-                                        <Icono nombre="pdf" clase="h-6 w-6" />
+                                        <Icono
+                                            nombre={esImagen(documento.archivo_mime)
+                                                ? 'imagen'
+                                                : 'documento'}
+                                            clase="h-5 w-5"
+                                        />
                                     </span>
-                                {/if}
-
-                                <div class="min-w-0 flex-1">
-                                    <p
-                                        class="break-words text-sm font-semibold text-slate-800"
-                                        title={documento.nombre_doc ||
-                                            documento.name ||
-                                            documento.archivo_nombre ||
-                                            'Documento'}
-                                    >
-                                        {documento.nombre_doc ||
-                                            documento.name ||
-                                            documento.archivo_nombre ||
-                                            'Documento'}
-                                    </p>
-                                    <p class="mt-0.5 text-xs text-slate-600">
-                                        <span class="font-medium text-slate-700">Agregado:</span>{' '}
-                                        <time datetime={documento.created_at || undefined}>{formatearFechaHora(documento.created_at)}</time>
-                                    </p>
+                                    <div class="min-w-0 flex-1">
+                                        <p
+                                            class="break-words text-sm font-semibold text-slate-800"
+                                            title={titulo}
+                                        >
+                                            {titulo}
+                                        </p>
+                                        {#if archivoNombre && archivoNombre !== titulo}
+                                            <p
+                                                class="mt-0.5 break-all text-xs text-slate-500"
+                                                title={archivoNombre}
+                                            >
+                                                {archivoNombre}
+                                            </p>
+                                        {/if}
+                                        <p
+                                            class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500"
+                                        >
+                                            <time datetime={documento.created_at || undefined}>
+                                                {formatearFechaHora(documento.created_at)}
+                                            </time>
+                                            {#if documento.archivo_tamano !== null &&
+                                            documento.archivo_tamano !== undefined}
+                                                <span aria-hidden="true">·</span>
+                                                <span>{formatearTamano(documento.archivo_tamano)}</span>
+                                            {/if}
+                                            {#if documento.archivo_mime}
+                                                <span aria-hidden="true">·</span>
+                                                <span class="font-medium text-slate-600">
+                                                    {etiquetaMime(documento.archivo_mime)}
+                                                </span>
+                                            {/if}
+                                        </p>
+                                    </div>
                                 </div>
+                                {#if documento.comentario}
+                                    <p
+                                        class="break-words rounded-lg bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-700"
+                                    >
+                                        {documento.comentario}
+                                    </p>
+                                {/if}
                             </div>
-
-                            {#if documento.name &&
-                            documento.nombre_doc &&
-                            documento.name !== documento.nombre_doc}
-                                <p class="truncate text-xs text-slate-600" title={documento.name}>
-                                    Nombre: {documento.name}
-                                </p>
-                            {/if}
-                            {#if documento.comentario}
-                                <p class="text-xs leading-5 text-slate-700">{documento.comentario}</p>
-                            {/if}
-
-                            {#if (!documento.tiene_archivo || !documento.previsualizable) || app.permiso('fud_documentos:eliminar')}
-                                <div
-                                    class="mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-3"
+                            <div
+                                class="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3"
+                            >
+                                <span
+                                    class="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-medium {previsualizable
+                                        ? 'text-emerald-700'
+                                        : documento.tiene_archivo
+                                          ? 'text-slate-500'
+                                          : 'text-amber-700'}"
                                 >
-                                    {#if !documento.tiene_archivo || !documento.previsualizable}
-                                        <span class="text-[11px] text-slate-500">
-                                            {documento.tiene_archivo
-                                                ? 'No previsualizable'
-                                                : 'Sin archivo local'}
-                                        </span>
-                                    {:else}
-                                        <span></span>
+                                    <span
+                                        class="h-1.5 w-1.5 shrink-0 rounded-full {previsualizable
+                                            ? 'bg-emerald-500'
+                                            : documento.tiene_archivo
+                                              ? 'bg-slate-400'
+                                              : 'bg-amber-500'}"
+                                        aria-hidden="true"
+                                    ></span>
+                                    <span class="truncate">
+                                        {previsualizable
+                                            ? 'Archivo disponible'
+                                            : documento.tiene_archivo
+                                              ? 'No previsualizable'
+                                              : 'Sin archivo local'}
+                                    </span>
+                                </span>
+                                <div class="flex shrink-0 items-center gap-1">
+                                    {#if previsualizable}
+                                        <button
+                                            class="btn-secundario px-2.5 py-1.5 text-[11px]"
+                                            type="button"
+                                            disabled={vistaPreviaCargando !== null ||
+                                                docGuardando ||
+                                                docEliminando !== null}
+                                            onclick={() => verDocumento(documento)}
+                                            aria-label={`Ver documento ${archivoNombre || titulo}`}
+                                            title="Abrir vista previa"
+                                        >
+                                            <Icono nombre="ojo" clase="h-3.5 w-3.5" />
+                                            {vistaPreviaCargando === documento.id
+                                                ? 'Abriendo…'
+                                                : 'Vista previa'}
+                                        </button>
                                     {/if}
                                     {#if app.permiso('fud_documentos:eliminar')}
                                         <BotonIcono
                                             nombre="eliminar"
-                                            etiqueta={`Eliminar documento ${documento.nombre_doc || documento.name || documento.id}`}
+                                            etiqueta={`Eliminar documento ${titulo}`}
                                             chico
                                             peligro
-                                            disabled={docEliminando === documento.id}
+                                            disabled={docGuardando || docEliminando !== null}
                                             onclick={() => eliminarDocumento(documento)}
                                         />
                                     {/if}
                                 </div>
-                            {/if}
+                            </div>
                         </li>
                     {/each}
                 </ul>
             {/if}
 
             {#if app.permiso('fud_documentos:crear')}
-                <form
-                    class="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4"
-                    onsubmit={(evento) => {
-                        evento.preventDefault();
-                        agregarDocumento();
-                    }}
+                <section
+                    class="space-y-3 border-t border-slate-200 pt-4"
+                    aria-labelledby="docs-agregar-titulo"
                 >
-                    <div class="flex items-center justify-between gap-2">
-                        <h3 class="text-sm font-semibold text-slate-800">Agregar documentos</h3>
-                        <span class="text-[11px] text-slate-500">Archivos del documento</span>
+                    <div>
+                        <h3 id="docs-agregar-titulo" class="text-sm font-semibold text-slate-800">
+                            Agregar documentos
+                        </h3>
+                        <p class="mt-0.5 text-xs text-slate-500">
+                            Se asocian al FUD al subirlos. El nombre y la ruta del archivo se generan
+                            automáticamente.
+                        </p>
                     </div>
-                    <p class="text-[11px] text-slate-500">
-                        El nombre del archivo y su ruta se generan automáticamente al subirlo.
-                    </p>
-                    <div
-                        class="space-y-2 rounded-lg border border-dashed border-slate-300 bg-white p-3"
+
+                    <form
+                        class="space-y-3"
+                        novalidate
+                        onsubmit={(evento) => {
+                            evento.preventDefault();
+                            agregarDocumento();
+                        }}
                     >
-                        <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
-                                Archivos (PDF o imagen, hasta 10 MiB cada uno)
-                            </span>
-                            <input
-                                class="block w-full cursor-pointer rounded-lg border border-slate-300 bg-white text-xs text-slate-600 file:mr-3 file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-medium file:text-slate-700 hover:file:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-50"
-                                type="file"
-                                multiple
-                                accept={ACEPTAR_ARCHIVOS}
-                                disabled={docGuardando}
-                                onchange={seleccionarArchivos}
-                            />
-                        </label>
-                        <p class="text-[11px] text-slate-500">
-                            Puede seleccionar varios archivos; use el selector de nuevo para agregar
-                            más. Tipos permitidos: PDF, PNG, JPG, WEBP y GIF.
-                        </p>
-                        {#if archivosDoc.length > 0}
-                            <ul class="space-y-1.5" aria-label="Archivos seleccionados">
-                                {#each archivosDoc as item (item.id)}
-                                    <li
-                                        class="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5"
-                                    >
-                                        <div class="min-w-0">
-                                            <p
-                                                class="truncate text-xs font-medium text-slate-800"
-                                                title={item.nombre}
-                                            >
-                                                {item.nombre}
-                                            </p>
-                                            <p class="text-[11px] text-slate-500">
-                                                {formatearTamano(item.tamano)} · {item.mime}
-                                            </p>
-                                        </div>
-                                        <button
-                                            class="shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50"
-                                            type="button"
-                                            disabled={docGuardando}
-                                            aria-label={`Quitar ${item.nombre}`}
-                                            onclick={() => quitarArchivo(item.id)}
-                                        >
-                                            Quitar
-                                        </button>
-                                    </li>
-                                {/each}
-                            </ul>
-                        {/if}
-                    </div>
-                    <div class="grid gap-3 sm:grid-cols-2">
-                        <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
-                                Nombre del documento (etiqueta opcional)
-                            </span>
-                            <input
-                                class="campo"
-                                autocomplete="off"
-                                disabled={docGuardando}
-                                placeholder="Opcional; por defecto DOCUMENTO"
-                                bind:value={docForm.nombre_doc}
-                            />
-                        </label>
-                        <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
-                                Comentario
-                            </span>
-                            <textarea
-                                class="campo h-20 resize-y"
-                                disabled={docGuardando}
-                                bind:value={docForm.comentario}
-                            ></textarea>
-                        </label>
-                    </div>
-                    {#if errorFormDoc}
-                        <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">
-                            {errorFormDoc}
-                        </p>
-                    {/if}
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <p class="text-[11px] text-slate-500" role="status" aria-live="polite">
-                            {#if docGuardando && archivosDoc.length > 0}
-                                {docProgreso ? `Subiendo… (${docProgreso})` : 'Subiendo…'}
-                            {:else if docGuardando}
-                                Guardando…
-                            {:else if archivosDoc.length === 0}
-                                Seleccione uno o varios archivos PDF o imagen.
-                            {/if}
-                        </p>
-                        <button
-                            class="btn-primario px-4 py-2 text-xs"
-                            type="submit"
-                            disabled={docGuardando || archivosDoc.length === 0}
+                        <div
+                            class="rounded-xl border-2 border-dashed p-3 transition sm:p-4 {arrastrandoDocs
+                                ? 'border-institucional-500 bg-institucional-50/70'
+                                : 'border-slate-300 bg-slate-50/60'}"
+                            role="group"
+                            aria-label="Seleccionar archivos"
+                            ondragover={alArrastrarSobreDocs}
+                            ondragenter={alArrastrarSobreDocs}
+                            ondragleave={alSalirArrastreDocs}
+                            ondrop={soltarArchivosDocs}
                         >
-                            {docGuardando
-                                ? archivosDoc.length > 0
-                                    ? 'Subiendo…'
-                                    : 'Agregando…'
-                                : `Subir ${archivosDoc.length} archivo${archivosDoc.length === 1 ? '' : 's'}`}
-                        </button>
-                    </div>
-                </form>
+                            <label
+                                class="flex cursor-pointer flex-col items-center justify-center rounded-lg px-3 py-5 text-center transition focus-within:ring-2 focus-within:ring-institucional-500 focus-within:ring-offset-2 {docGuardando
+                                    ? 'cursor-not-allowed opacity-60'
+                                    : 'hover:bg-white/70'}"
+                            >
+                                <span
+                                    class="flex h-10 w-10 items-center justify-center rounded-full bg-white text-institucional-600 shadow-sm ring-1 ring-slate-200"
+                                    aria-hidden="true"
+                                >
+                                    <Icono nombre="subir" clase="h-5 w-5" />
+                                </span>
+                                <span class="mt-2 text-sm font-medium text-slate-700">
+                                    {arrastrandoDocs
+                                        ? 'Suelta los archivos aquí'
+                                        : 'Arrastra archivos o haz clic para seleccionar'}
+                                </span>
+                                <span class="mt-1 text-xs text-slate-500">
+                                    PDF, PNG, JPG, WEBP o GIF · hasta 10 MiB por archivo · varios a
+                                    la vez
+                                </span>
+                                <input
+                                    id="docs-input-archivos"
+                                    class="sr-only"
+                                    type="file"
+                                    multiple
+                                    accept={ACEPTAR_ARCHIVOS}
+                                    disabled={docGuardando}
+                                    onchange={seleccionarArchivos}
+                                />
+                            </label>
+
+                            {#if archivosDoc.length > 0}
+                                <div class="mt-3 rounded-lg border border-slate-200 bg-white">
+                                    <div
+                                        class="flex items-center justify-between gap-2 border-b border-slate-100 px-3 py-2"
+                                    >
+                                        <p class="text-xs font-medium text-slate-600">
+                                            {archivosDoc.length} archivo{archivosDoc.length === 1
+                                                ? ''
+                                                : 's'} seleccionado{archivosDoc.length === 1
+                                                ? ''
+                                                : 's'}
+                                            <span class="font-normal text-slate-500">
+                                                · {formatearTamano(docTotalBytes)}
+                                            </span>
+                                        </p>
+                                        {#if archivosDoc.length > 1}
+                                            <button
+                                                class="text-xs font-medium text-rose-600 underline-offset-2 hover:underline disabled:opacity-50"
+                                                type="button"
+                                                disabled={docGuardando}
+                                                onclick={quitarTodosArchivos}
+                                            >
+                                                Quitar todos
+                                            </button>
+                                        {/if}
+                                    </div>
+                                    <ul
+                                        class="divide-y divide-slate-100"
+                                        aria-label="Archivos seleccionados"
+                                    >
+                                        {#each archivosDoc as item (item.id)}
+                                            <li class="flex items-center gap-2.5 px-3 py-2">
+                                                <span
+                                                    class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-slate-50 text-slate-500 ring-1 ring-slate-200"
+                                                    aria-hidden="true"
+                                                >
+                                                    <Icono
+                                                        nombre={esImagen(item.mime)
+                                                            ? 'imagen'
+                                                            : 'documento'}
+                                                        clase="h-4 w-4"
+                                                    />
+                                                </span>
+                                                <div class="min-w-0 flex-1">
+                                                    <p
+                                                        class="truncate text-xs font-medium text-slate-800"
+                                                        title={item.nombre}
+                                                    >
+                                                        {item.nombre}
+                                                    </p>
+                                                    <p class="mt-0.5 text-[11px] text-slate-500">
+                                                        {formatearTamano(item.tamano)} ·
+                                                        {etiquetaMime(item.mime)}
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    class="shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                                                    type="button"
+                                                    disabled={docGuardando}
+                                                    aria-label={`Quitar ${item.nombre}`}
+                                                    onclick={() => quitarArchivo(item.id)}
+                                                >
+                                                    Quitar
+                                                </button>
+                                            </li>
+                                        {/each}
+                                    </ul>
+                                </div>
+                            {/if}
+                        </div>
+
+                        <div class="grid gap-3 sm:grid-cols-2">
+                            <label class="block text-sm">
+                                <span
+                                    class="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-600"
+                                >
+                                    <span>
+                                        Nombre del documento
+                                        <span class="font-normal text-slate-500">
+                                            (opcional)
+                                        </span>
+                                    </span>
+                                    <span class="font-normal tabular-nums text-slate-500">
+                                        {docForm.nombre_doc.length}/150
+                                    </span>
+                                </span>
+                                <input
+                                    class="campo"
+                                    autocomplete="off"
+                                    maxlength="150"
+                                    disabled={docGuardando}
+                                    placeholder={archivosDoc.length > 1
+                                        ? 'Se aplica a todos los archivos de esta carga'
+                                        : 'Opcional; por defecto DOCUMENTO'}
+                                    bind:value={docForm.nombre_doc}
+                                />
+                                <span class="mt-1 block text-[11px] text-slate-500">
+                                    Si se deja vacío, los documentos se guardan como “DOCUMENTO”.
+                                </span>
+                            </label>
+                            <label class="block text-sm">
+                                <span
+                                    class="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-600"
+                                >
+                                    <span>
+                                        Comentario
+                                        <span class="font-normal text-slate-500">
+                                            (opcional)
+                                        </span>
+                                    </span>
+                                    <span class="font-normal tabular-nums text-slate-500">
+                                        {docForm.comentario.length}/500
+                                    </span>
+                                </span>
+                                <textarea
+                                    class="campo min-h-[84px] resize-y"
+                                    maxlength="500"
+                                    disabled={docGuardando}
+                                    placeholder="Notas o referencia del documento"
+                                    bind:value={docForm.comentario}
+                                ></textarea>
+                                {#if archivosDoc.length > 1}
+                                    <span class="mt-1 block text-[11px] text-slate-500">
+                                        Se guardará en cada archivo de esta carga.
+                                    </span>
+                                {/if}
+                            </label>
+                        </div>
+
+                        {#if errorFormDoc}
+                            <div
+                                class="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700"
+                                role="alert"
+                            >
+                                <Icono nombre="alerta" clase="mt-0.5 h-4 w-4 shrink-0" />
+                                <p class="min-w-0 break-words">{errorFormDoc}</p>
+                            </div>
+                        {/if}
+
+                        {#if docGuardando}
+                            <div class="space-y-1.5" role="status" aria-live="polite">
+                                <div
+                                    class="flex items-center justify-between gap-2 text-xs text-slate-600"
+                                >
+                                    <span>
+                                        {docProgreso
+                                            ? `Subiendo archivo ${docProgreso}…`
+                                            : 'Preparando archivos…'}
+                                    </span>
+                                    <span class="tabular-nums text-slate-500">
+                                        {docProgresoPct}%
+                                    </span>
+                                </div>
+                                <div
+                                    class="h-1.5 overflow-hidden rounded-full bg-slate-100"
+                                    role="progressbar"
+                                    aria-valuemin="0"
+                                    aria-valuemax="100"
+                                    aria-valuenow={docProgresoPct}
+                                    aria-label="Progreso de subida"
+                                >
+                                    <div
+                                        class="h-full rounded-full bg-institucional-500 transition-all"
+                                        style:width={`${Math.max(4, docProgresoPct)}%`}
+                                    ></div>
+                                </div>
+                            </div>
+                        {/if}
+
+                        <div
+                            class="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                            <p class="text-[11px] text-slate-500" role="status" aria-live="polite">
+                                {#if docGuardando}
+                                    No cierres esta ventana mientras se suben los archivos.
+                                {:else if archivosDoc.length === 0}
+                                    Selecciona al menos un archivo para continuar.
+                                {:else}
+                                    {archivosDoc.length} archivo{archivosDoc.length === 1 ? '' : 's'}
+                                    listo{archivosDoc.length === 1 ? '' : 's'} para subir.
+                                {/if}
+                            </p>
+                            <button
+                                class="btn-primario px-4 py-2 text-xs"
+                                type="submit"
+                                disabled={docGuardando || archivosDoc.length === 0}
+                            >
+                                <Icono nombre="subir" clase="h-3.5 w-3.5" />
+                                {docGuardando
+                                    ? docProgreso
+                                        ? `Subiendo (${docProgreso})…`
+                                        : 'Subiendo…'
+                                    : archivosDoc.length === 0
+                                      ? 'Subir archivos'
+                                      : `Subir ${archivosDoc.length} archivo${archivosDoc.length === 1 ? '' : 's'}`}
+                            </button>
+                        </div>
+                    </form>
+                </section>
             {/if}
         </div>
     </Modal>
@@ -6630,7 +8610,7 @@
                 </span>
                 <span>
                     <span class="font-medium text-slate-700">Tipo:</span>
-                    {vistaPrevia.mime}
+                    {etiquetaMime(vistaPrevia.mime)}
                 </span>
                 {#if vistaPrevia.tamano !== null}
                     <span>

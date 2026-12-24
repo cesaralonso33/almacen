@@ -1,4 +1,4 @@
-# Custodia CradSystem
+# CONTROL CradSystem
 
 Sistema para solicitud, entrega, devolución y cadena de custodia de expedientes jurídicos físicos.
 Estado actual: **funcional, con autenticación, RBAC, operación offline e interfaz de escritorio**.
@@ -143,7 +143,7 @@ La llave privada no se versiona. Si se genera una nueva, hay que reemplazar la l
 `desktop/src-tauri/tauri.conf.json` antes de distribuir. El instalador queda en:
 
 ```
-desktop/src-tauri/target/release/bundle/nsis/Custodia CradSystem_0.1.29_x64-setup.exe
+desktop/src-tauri/target/release/bundle/nsis/CONTROL CradSystem_0.1.29_x64-setup.exe
 ```
 
 ### Configurar el primer acceso

@@ -1,5 +1,5 @@
 {
-  "productName": "Custodia CradSystem",
+  "productName": "CONTROL CradSystem",
   "version": "0.1.34",
   "identifier": "mx.institucion.custodia",
   "build": {
@@ -9,7 +9,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "Custodia CradSystem", "width": 1280, "height": 820 }],
+    "windows": [{ "title": "CONTROL CradSystem", "width": 1280, "height": 820 }],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src blob:; connect-src ipc: http://ipc.localhost"
     }

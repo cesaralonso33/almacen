@@ -17,6 +17,12 @@
     let observaciones = $state('');
     let pagina = $state(1);
     let buscar = $state('');
+    let cargando = $state(true);
+    let aceptandoId = $state<string | null>(null);
+    let rechazandoId = $state<string | null>(null);
+    let devolviendoId = $state<string | null>(null);
+    let solicitando = $state(false);
+    let cargandoDirectorio = $state(false);
 
     let agregando = $state(false);
     let numero = $state('');
@@ -43,6 +49,9 @@
     });
     const paginas = $derived(totalPaginas(custodiasFiltradas.length, POR_PAGINA));
     const visibles = $derived(recortar(custodiasFiltradas, pagina, POR_PAGINA));
+    const ocupado = $derived(
+        aceptandoId !== null || rechazandoId !== null || devolviendoId !== null
+    );
 
     onMount(() => {
         cargar();
@@ -50,12 +59,15 @@
     });
 
     async function cargar() {
+        cargando = true;
         try {
             const respuesta = await api<{ custodias: any[] }>('GET', '/api/v1/custodias');
             custodias = respuesta.custodias;
             pagina = 1;
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            cargando = false;
         }
     }
 
@@ -68,6 +80,7 @@
     }
 
     async function registrar() {
+        if (guardando) return;
         guardando = true;
         try {
             await api('POST', '/api/v1/expedientes', {
@@ -97,6 +110,8 @@
     }
 
     async function aceptar(id: string) {
+        if (ocupado) return;
+        aceptandoId = id;
         try {
             await api('POST', `/api/v1/transferencias/${id}/aceptar`, {});
             app.avisar('Transferencia aceptada; el expediente está en tu custodia');
@@ -105,20 +120,28 @@
             await app.sincronizar(true);
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            aceptandoId = null;
         }
     }
 
     async function rechazar(id: string) {
+        if (ocupado) return;
+        rechazandoId = id;
         try {
             await api('POST', `/api/v1/transferencias/${id}/rechazar`, {});
             app.avisar('Transferencia rechazada');
             await cargarPendientes();
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            rechazandoId = null;
         }
     }
 
     async function devolver(expedienteId: string) {
+        if (ocupado) return;
+        devolviendoId = expedienteId;
         try {
             await api('POST', '/api/v1/devoluciones', {
                 expediente_id: expedienteId,
@@ -128,6 +151,8 @@
             await cargar();
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            devolviendoId = null;
         }
     }
 
@@ -135,16 +160,21 @@
         transferencia = custodia;
         destino = '';
         observaciones = '';
+        directorio = [];
+        cargandoDirectorio = true;
         try {
             const respuesta = await api<{ usuarios: any[] }>('GET', '/api/v1/usuarios/directorio');
             directorio = respuesta.usuarios;
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            cargandoDirectorio = false;
         }
     }
 
     async function transferir() {
-        if (!transferencia || !destino) return;
+        if (!transferencia || !destino || solicitando) return;
+        solicitando = true;
         try {
             await api('POST', '/api/v1/transferencias', {
                 expediente_id: transferencia.expediente_id,
@@ -156,6 +186,8 @@
             await cargar();
         } catch (error) {
             app.avisar(String(error), 'error');
+        } finally {
+            solicitando = false;
         }
     }
 </script>
@@ -163,10 +195,17 @@
 <div class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <p class="text-sm text-slate-500">
-            {custodiasFiltradas.length} expedientes bajo mi custodia
+            {cargando
+                ? 'Cargando custodias…'
+                : `${custodiasFiltradas.length} expedientes bajo mi custodia`}
         </p>
         <div class="flex items-center gap-1">
-            <BotonIcono nombre="actualizar" etiqueta="Actualizar" onclick={cargar} />
+            <BotonIcono
+                nombre="actualizar"
+                etiqueta="Actualizar"
+                onclick={cargar}
+                disabled={cargando}
+            />
             {#if app.permiso('expedientes:crear')}
                 <button class="btn-primario ml-1 px-3 py-1.5 text-xs" onclick={abrirAlta}>
                     <Icono nombre="mas" clase="h-3.5 w-3.5" />
@@ -203,15 +242,17 @@
                                 <div class="flex justify-end gap-1">
                                     <button
                                         class="btn-primario px-2.5 py-1 text-xs"
+                                        disabled={ocupado}
                                         onclick={() => aceptar(pendiente.id)}
                                     >
-                                        Aceptar
+                                        {aceptandoId === pendiente.id ? 'Aceptando…' : 'Aceptar'}
                                     </button>
                                     <button
                                         class="btn-secundario px-2.5 py-1 text-xs"
+                                        disabled={ocupado}
                                         onclick={() => rechazar(pendiente.id)}
                                     >
-                                        Rechazar
+                                        {rechazandoId === pendiente.id ? 'Rechazando…' : 'Rechazar'}
                                     </button>
                                 </div>
                             </td>
@@ -222,7 +263,7 @@
         </section>
     {/if}
 
-    <div class="tarjeta overflow-hidden">
+    <div class="tarjeta overflow-hidden" aria-busy={cargando}>
         <div class="barra-herramientas">
             <div class="relative min-w-0 flex-1 sm:max-w-sm">
                 <Icono
@@ -264,12 +305,14 @@
                                         nombre="devolver"
                                         etiqueta={`Devolver ${custodia.numero}`}
                                         chico
+                                        disabled={ocupado}
                                         onclick={() => devolver(custodia.expediente_id)}
                                     />
                                     <BotonIcono
                                         nombre="transferir"
                                         etiqueta={`Transferir ${custodia.numero}`}
                                         chico
+                                        disabled={ocupado}
                                         onclick={() => abrirTransferencia(custodia)}
                                     />
                                 </div>
@@ -277,10 +320,12 @@
                     </tr>
                 {/each}
                 {#if custodiasFiltradas.length === 0}
-                    <tr><td colspan="5" class="py-6 text-center text-slate-400">
-                        {custodias.length === 0
-                            ? 'No tienes expedientes en custodia'
-                            : 'No hay custodias que coincidan con la búsqueda'}
+                    <tr><td colspan="5" class="py-8 text-center text-slate-400">
+                        {cargando
+                            ? 'Cargando custodias…'
+                            : custodias.length === 0
+                              ? 'No tienes expedientes en custodia'
+                              : 'No hay custodias que coincidan con la búsqueda'}
                     </td></tr>
                 {/if}
             </tbody>
@@ -290,7 +335,12 @@
 </div>
 
 {#if agregando}
-    <Modal titulo="Agregar expediente" oncerrar={() => (agregando = false)}>
+    <Modal
+        titulo="Agregar expediente"
+        oncerrar={() => {
+            if (!guardando) agregando = false;
+        }}
+    >
         <form
             class="space-y-4"
             onsubmit={(evento) => {
@@ -332,7 +382,12 @@
 {/if}
 
 {#if transferencia}
-    <Modal titulo="Transferir custodia" oncerrar={() => (transferencia = null)}>
+    <Modal
+        titulo="Transferir custodia"
+        oncerrar={() => {
+            if (!solicitando) transferencia = null;
+        }}
+    >
         <div class="space-y-4">
             <p class="text-sm text-slate-600">
                 Expediente <strong>{transferencia.numero}</strong>. La custodia cambiará cuando el
@@ -340,8 +395,14 @@
             </p>
             <label class="block text-sm">
                 <span class="mb-1 block font-medium text-slate-600">Usuario destino</span>
-                <select class="campo" bind:value={destino}>
-                    <option value="">Seleccione…</option>
+                <select
+                    class="campo"
+                    bind:value={destino}
+                    disabled={cargandoDirectorio || solicitando}
+                >
+                    <option value="">
+                        {cargandoDirectorio ? 'Cargando usuarios…' : 'Seleccione…'}
+                    </option>
                     {#each directorio as usuario}
                         <option value={usuario.id}>{usuario.nombre}</option>
                     {/each}
@@ -349,10 +410,14 @@
             </label>
             <label class="block text-sm">
                 <span class="mb-1 block font-medium text-slate-600">Observaciones</span>
-                <input class="campo" bind:value={observaciones} />
+                <input class="campo" bind:value={observaciones} disabled={solicitando} />
             </label>
-            <button class="btn-primario" disabled={!destino} onclick={transferir}>
-                Solicitar transferencia
+            <button
+                class="btn-primario"
+                disabled={!destino || solicitando || cargandoDirectorio}
+                onclick={transferir}
+            >
+                {solicitando ? 'Solicitando…' : 'Solicitar transferencia'}
             </button>
         </div>
     </Modal>

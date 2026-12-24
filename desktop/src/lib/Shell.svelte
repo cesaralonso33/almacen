@@ -10,6 +10,7 @@
     import Pa from './paneles/Pa.svelte';
     import Darfes from './paneles/Darfes.svelte';
     import Documentos from './paneles/Documentos.svelte';
+    import Fuds from './paneles/Fuds.svelte';
     import Pedidos from './paneles/Pedidos.svelte';
     import Asignaciones from './paneles/Asignaciones.svelte';
     import Almacen from './paneles/Almacen.svelte';
@@ -26,6 +27,7 @@
         { id: 'pa', etiqueta: 'P.A.', permiso: 'pa:leer', grupo: 'General', icono: 'persona' },
         { id: 'darfes', etiqueta: 'DARFES', permiso: 'darfes:leer', grupo: 'General', icono: 'documento' },
         { id: 'documentos', etiqueta: 'Documentos', permiso: 'documentos:leer', grupo: 'General', icono: 'documento' },
+        { id: 'fuds', etiqueta: 'FUDs', permiso: 'fud:leer', grupo: 'General', icono: 'documento' },
         { id: 'pedidos', etiqueta: 'Mis pedidos', permiso: 'pedidos:leer', grupo: 'Operación', icono: 'lista' },
         { id: 'asignaciones', etiqueta: 'Asignaciones', permiso: 'pedidos:asignar', grupo: 'Operación', icono: 'transferir' },
         { id: 'almacen', etiqueta: 'Almacén', permiso: 'pedidos:preparar', grupo: 'Operación', icono: 'caja' },
@@ -42,6 +44,24 @@
     let verConflictos = $state(false);
     let verPassword = $state(false);
     let menuAbierto = $state(false);
+    let menuContraido = $state(leerPreferenciaMenu());
+
+    function leerPreferenciaMenu(): boolean {
+        try {
+            return window.localStorage.getItem('custodia.menu.contraido') === '1';
+        } catch {
+            return false;
+        }
+    }
+
+    function alternarMenuPrincipal() {
+        menuContraido = !menuContraido;
+        try {
+            window.localStorage.setItem('custodia.menu.contraido', menuContraido ? '1' : '0');
+        } catch {
+            // Sin almacenamiento local: la preferencia solo dura la sesión actual.
+        }
+    }
 
     const titulo = $derived(items.find((item) => item.id === app.panel)?.etiqueta ?? 'Inicio');
     const estadoSync = $derived(app.sync?.estado ?? 'SIN_CONEXION');
@@ -80,19 +100,39 @@
     {/if}
 
     <aside
-        class="fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col bg-institucional-900 text-slate-200 transition-transform lg:static lg:translate-x-0 {menuAbierto
+        id="menu-principal"
+        class="fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col bg-institucional-900 text-slate-200 transition-[width,transform] duration-200 ease-out lg:static lg:translate-x-0 {menuAbierto
             ? 'translate-x-0'
-            : '-translate-x-full'}"
+            : '-translate-x-full'} {menuContraido ? 'lg:w-[72px]' : 'lg:w-60'}"
         aria-label="Menú lateral"
     >
-        <div class="px-5 py-5">
-            <p class="text-[10px] font-semibold uppercase tracking-[0.2em] text-institucional-100/70">
-                Institución
-            </p>
-            <h1 class="mt-1 text-base font-semibold text-white">Custodia CradSystem</h1>
+        <div
+            class="flex items-center gap-3 px-5 py-5 {menuContraido
+                ? 'lg:justify-center lg:px-0'
+                : ''}"
+        >
+            <div class="min-w-0 {menuContraido ? 'lg:hidden' : ''}">
+                <p
+                    class="text-[10px] font-semibold uppercase tracking-[0.2em] text-institucional-100/70"
+                >
+                    Institución
+                </p>
+                <h1 class="mt-1 text-base font-semibold text-white">Custodia CradSystem</h1>
+            </div>
+            {#if menuContraido}
+                <span
+                    class="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/10 text-sm font-bold tracking-wide text-white lg:flex"
+                    aria-hidden="true">CC</span
+                >
+            {/if}
         </div>
 
-        <nav class="flex-1 space-y-0.5 overflow-y-auto px-3 pb-4" aria-label="Navegación principal">
+        <nav
+            class="flex-1 space-y-0.5 overflow-y-auto px-3 pb-4 {menuContraido
+                ? 'lg:px-2'
+                : ''}"
+            aria-label="Navegación principal"
+        >
             {#each grupos as grupo}
                 {@const visibles = items.filter(
                     (item) =>
@@ -101,40 +141,73 @@
                         (item.id !== 'configuracion' || app.esAdministrador())
                 )}
                 {#if visibles.length > 0}
-                    <p class="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                    <p
+                        class="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500 {menuContraido
+                            ? 'lg:hidden'
+                            : ''}"
+                    >
                         {grupo}
                     </p>
                     {#each visibles as item}
                         <button
-                            class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition {app.panel ===
-                            item.id
+                            class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition {menuContraido
+                                ? 'lg:justify-center lg:px-0'
+                                : ''} {app.panel === item.id
                                 ? 'bg-white/10 font-semibold text-white'
                                 : 'text-slate-300 hover:bg-white/5'}"
+                            type="button"
+                            title={item.etiqueta}
+                            aria-current={app.panel === item.id ? 'page' : undefined}
                             onclick={() => {
                                 app.panel = item.id;
                                 menuAbierto = false;
                             }}
-                            aria-current={app.panel === item.id ? 'page' : undefined}
                         >
                             <Icono
                                 nombre={item.icono}
-                                clase="h-4 w-4 shrink-0 {app.panel === item.id
-                                    ? 'text-white'
-                                    : 'text-slate-400'}"
+                                clase="h-4 w-4 shrink-0 {menuContraido
+                                    ? 'lg:h-5 lg:w-5'
+                                    : ''} {app.panel === item.id ? 'text-white' : 'text-slate-400'}"
                             />
-                            <span class="truncate">{item.etiqueta}</span>
+                            <span
+                                class="truncate {menuContraido ? 'lg:sr-only' : ''}"
+                            >
+                                {item.etiqueta}
+                            </span>
                         </button>
                     {/each}
                 {/if}
             {/each}
         </nav>
 
-        <div class="border-t border-white/10 px-4 py-4 text-sm">
-            <p class="truncate font-medium text-white">{app.usuario?.nombre}</p>
-            <div class="mt-2 flex flex-wrap gap-3 text-xs text-slate-300">
-                <button class="underline" onclick={() => (verPassword = true)}>Contraseña</button>
-                <button class="underline" onclick={() => app.salir()}>Cerrar sesión</button>
+        <div class="border-t border-white/10 px-4 py-4 text-sm {menuContraido ? 'lg:px-2' : ''}">
+            <div class="{menuContraido ? 'lg:hidden' : ''}">
+                <p class="truncate font-medium text-white">{app.usuario?.nombre}</p>
+                <div class="mt-2 flex flex-wrap gap-3 text-xs text-slate-300">
+                    <button type="button" class="underline" onclick={() => (verPassword = true)}>
+                        Contraseña
+                    </button>
+                    <button type="button" class="underline" onclick={() => app.salir()}>
+                        Cerrar sesión
+                    </button>
+                </div>
             </div>
+            {#if menuContraido}
+                <div class="hidden flex-col items-center gap-2 lg:flex">
+                    <BotonIcono
+                        nombre="candado"
+                        etiqueta="Cambiar contraseña"
+                        extra="text-slate-300 hover:bg-white/10 hover:text-white"
+                        onclick={() => (verPassword = true)}
+                    />
+                    <BotonIcono
+                        nombre="cerrar"
+                        etiqueta="Cerrar sesión"
+                        extra="text-slate-300 hover:bg-white/10 hover:text-white"
+                        onclick={() => app.salir()}
+                    />
+                </div>
+            {/if}
         </div>
     </aside>
 
@@ -149,6 +222,17 @@
                     extra="lg:hidden"
                     onclick={() => (menuAbierto = true)}
                 />
+                <button
+                    class="boton-icono hidden lg:inline-flex"
+                    type="button"
+                    aria-label={menuContraido ? 'Expandir menú principal' : 'Contraer menú principal'}
+                    title={menuContraido ? 'Expandir menú principal' : 'Contraer menú principal'}
+                    aria-expanded={!menuContraido}
+                    aria-controls="menu-principal"
+                    onclick={alternarMenuPrincipal}
+                >
+                    <Icono nombre="menu" clase="h-4 w-4" />
+                </button>
                 <h2 class="truncate text-base font-semibold text-slate-800 sm:text-lg">{titulo}</h2>
             </div>
 
@@ -193,6 +277,7 @@
             {#if app.panel === 'pa'}<Pa />{/if}
             {#if app.panel === 'darfes'}<Darfes />{/if}
             {#if app.panel === 'documentos'}<Documentos />{/if}
+            {#if app.panel === 'fuds'}<Fuds />{/if}
             {#if app.panel === 'pedidos'}<Pedidos />{/if}
             {#if app.panel === 'asignaciones'}<Asignaciones />{/if}
             {#if app.panel === 'almacen'}<Almacen />{/if}

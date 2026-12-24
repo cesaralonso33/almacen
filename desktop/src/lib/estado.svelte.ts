@@ -31,7 +31,7 @@ class EstadoApp {
     }
 
     permiso(clave: string): boolean {
-        return this.usuario?.permisos.includes(clave) ?? false;
+        return this.esAdministrador() || (this.usuario?.permisos.includes(clave) ?? false);
     }
 
     esAdministrador(): boolean {

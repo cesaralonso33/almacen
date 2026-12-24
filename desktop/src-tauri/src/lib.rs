@@ -2,6 +2,7 @@
 
 mod api;
 mod db;
+mod fud;
 mod seguridad;
 mod sync;
 
@@ -17,20 +18,24 @@ use tauri::Manager;
 use uuid::Uuid;
 
 #[derive(Clone)]
-struct Sesion {
-    access_token: String,
-    access_expira_en: DateTime<Utc>,
-    refresh_token: String,
-    refresh_expira_en: DateTime<Utc>,
-    usuario_id: String,
-    nombre: String,
+pub(crate) struct Sesion {
+    pub(crate) access_token: String,
+    pub(crate) access_expira_en: DateTime<Utc>,
+    pub(crate) refresh_token: String,
+    pub(crate) refresh_expira_en: DateTime<Utc>,
+    pub(crate) usuario_id: String,
+    pub(crate) nombre: String,
+    pub(crate) correo: String,
+    pub(crate) permisos: Vec<String>,
+    pub(crate) roles: Vec<String>,
 }
 
-struct EstadoApp {
-    ruta_db: PathBuf,
-    base_url: Mutex<String>,
-    sesion: Mutex<Option<Sesion>>,
-    refresco: tokio::sync::Mutex<()>,
+pub(crate) struct EstadoApp {
+    pub(crate) ruta_db: PathBuf,
+    pub(crate) base_url: Mutex<String>,
+    pub(crate) sesion: Mutex<Option<Sesion>>,
+    pub(crate) refresco: tokio::sync::Mutex<()>,
+    pub(crate) fud_db: tokio::sync::RwLock<Option<sqlx::PgPool>>,
 }
 
 #[derive(Serialize)]
@@ -69,7 +74,7 @@ struct EstadoSync {
     usuario: Option<String>,
 }
 
-fn abrir(estado: &EstadoApp) -> Result<rusqlite::Connection, String> {
+pub(crate) fn abrir(estado: &EstadoApp) -> Result<rusqlite::Connection, String> {
     db::abrir(&estado.ruta_db).map_err(|error| error.to_string())
 }
 
@@ -81,7 +86,7 @@ fn base_url(estado: &EstadoApp) -> Result<String, String> {
         .map_err(|_| "configuración bloqueada".to_string())
 }
 
-fn sesion_actual(estado: &EstadoApp) -> Result<Sesion, String> {
+pub(crate) fn sesion_actual(estado: &EstadoApp) -> Result<Sesion, String> {
     let guardia = estado.sesion.lock().map_err(|_| "sesión bloqueada".to_string())?;
     guardia
         .as_ref()
@@ -144,6 +149,13 @@ async fn login(
         .and_then(|v| v.as_str())
         .unwrap_or("Usuario")
         .to_string();
+    let correo_sesion = respuesta
+        .pointer("/usuario/correo")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| correo.trim().to_lowercase());
 
     let conexion = abrir(&estado)?;
     let clave_meta = format!("dispositivo:{usuario_id}");
@@ -189,6 +201,9 @@ async fn login(
             refresh_expira_en,
             usuario_id: usuario_id.clone(),
             nombre: nombre.clone(),
+            correo: correo_sesion,
+            permisos: permisos.clone(),
+            roles: roles.clone(),
         },
     )?;
     Ok(SesionInfo { nombre, usuario_id, permisos, roles })
@@ -428,6 +443,13 @@ async fn renovar_sesion(
         .unwrap_or_else(|_| Utc::now() + chrono::Duration::minutes(18 * 60 - 5));
     let refresh_expira_en = fecha_campo(&cuerpo, "refresh_expira_en")
         .unwrap_or_else(|_| Utc::now() + chrono::Duration::hours(23));
+    let correo = cuerpo
+        .pointer("/usuario/correo")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| sesion.correo.clone());
 
     guardar_sesion(
         estado,
@@ -438,6 +460,9 @@ async fn renovar_sesion(
             refresh_expira_en,
             usuario_id: sesion.usuario_id,
             nombre: sesion.nombre,
+            correo,
+            permisos: sesion.permisos,
+            roles: sesion.roles,
         },
     )?;
     Ok(access_token)
@@ -569,7 +594,7 @@ fn limpiar_nombre_descarga(nombre: &str) -> String {
     }
 }
 
-fn guardar_bytes_descarga(
+pub(crate) fn guardar_bytes_descarga(
     app: &tauri::AppHandle,
     nombre: &str,
     bytes: &[u8],
@@ -1286,6 +1311,7 @@ pub fn run() {
                 base_url: Mutex::new(base_inicial),
                 sesion: Mutex::new(None),
                 refresco: tokio::sync::Mutex::new(()),
+                fud_db: tokio::sync::RwLock::new(None),
             });
             Ok(())
         })
@@ -1311,7 +1337,8 @@ pub fn run() {
             guardar_respaldo_base,
             guardar_exportacion_expedientes,
             servidor_actual,
-            configurar_servidor
+            configurar_servidor,
+            fud::fud_peticion
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Tauri");

@@ -179,6 +179,10 @@ cd /opt/expedientes && git pull
 cd infra && bash ./backup/backup.sh && docker compose up -d --build
 ```
 
+Si cambió `POSTGRES_PASSWORD` en `.env` sobre un volumen ya inicializado, ejecute antes
+`./sincronizar-password-db.sh` y luego `docker compose up -d --force-recreate api` (ver
+[Contraseña de PostgreSQL desincronizada](#contraseña-de-postgresql-desincronizada)).
+
 ### 9. Advertencia de datos
 
 Los expedientes jurídicos son información sensible. Antes de alojarlos en un VPS confirme que la
@@ -264,18 +268,82 @@ no se sustituyen automáticamente.
 - Institucional: copie `tls.crt` y `tls.key` en `infra/certs/` (ver `certs/LEEME.md`).
 - VPS con dominio público: use `Caddyfile.publico` (Let's Encrypt automático).
 - Pruebas en LAN: use `Caddyfile.interno` (CA interna) y distribuya la raíz a los clientes.
+- LAN + NetBird (sin dominio público): use `Caddyfile.interno-lan` (CA interna, responde por
+  `SITIO`, por la IP de LAN y por la IP de NetBird). Ver
+  [TLS con CA interna de Caddy](#tls-con-ca-interna-de-caddy-lan--netbird-caddyfileinterno-lan).
 
 La variante se elige con `CADDYFILE` en `.env`; no hace falta copiar archivos:
 
 ```env
-CADDYFILE=./Caddyfile.publico   # dominio público, Let's Encrypt
-CADDYFILE=./Caddyfile.interno   # solo IP o LAN, CA interna
-CADDYFILE=./Caddyfile           # certificados institucionales en certs/
+CADDYFILE=./Caddyfile.publico     # dominio público, Let's Encrypt
+CADDYFILE=./Caddyfile.interno     # solo IP o LAN, CA interna
+CADDYFILE=./Caddyfile.interno-lan # LAN + NetBird, CA interna (requiere IP_LAN e IP_NETBIRD)
+CADDYFILE=./Caddyfile             # certificados institucionales en certs/
 ```
 
 Estas rutas relativas son para el despliegue por CLI. En el stack de Portainer deben ser
 **absolutas** (`/opt/.../infra/Caddyfile.publico` y `/opt/.../infra/certs`);
 `preparar-vps.sh --portainer` las genera así.
+
+### TLS con CA interna de Caddy (LAN + NetBird: `Caddyfile.interno-lan`)
+
+Variante para un servidor en LXC/contenedor o VPS sin dominio público ni certificados
+institucionales, alcanzable por LAN y eventualmente por NetBird. Caddy emite el certificado con
+su CA interna y lo sirve por tres nombres: el hostname `SITIO`, la IP de la LAN y la IP de
+NetBird. El bloque global `default_sni {$SITIO}` atiende a los clientes que se conectan por IP
+sin SNI.
+
+1. En `infra/.env` defina las cuatro variables; `IP_LAN` e `IP_NETBIRD` son obligatorias para
+   esta variante (si falta una, Caddy no carga la lista de direcciones):
+
+   ```env
+   CADDYFILE=./Caddyfile.interno-lan
+   SITIO=almacen.institucion.mx
+   IP_LAN=192.168.1.50
+   IP_NETBIRD=100.106.125.107
+   ```
+
+2. Recrea Caddy para aplicar el montaje y el entorno (los cambios de `CADDYFILE`, `SITIO`,
+   `IP_LAN` o `IP_NETBIRD` no se aplican solos):
+
+   ```bash
+   docker compose up -d --force-recreate caddy
+   ```
+
+   En Portainer, actualice las variables del stack (incluidas `IP_LAN` e `IP_NETBIRD`; use la
+   ruta absoluta en `CADDYFILE`) y pulse *Update the stack*. `preparar-vps.sh --portainer`
+   agrega `IP_LAN` e `IP_NETBIRD` a `portainer.env` cuando tienen valor.
+
+3. Exporte la raíz de la CA interna e instálela en cada equipo cliente (Windows: doble clic →
+   **Instalar certificado** → **Equipo local** → *Entidades de certificación raíz de
+   confianza*; en dominio, por GPO):
+
+   ```bash
+   cd /opt/expedientes/infra
+   docker compose exec caddy cat /data/caddy/pki/authorities/local/root.crt > caddy-root.crt
+   ```
+
+   `infra/caddy-root.crt` está en `.gitignore`: no versione la CA ni los certificados.
+
+4. Verifique el certificado y el servicio. Use `curl -sk` solo como diagnóstico; la validación
+   definitiva es con la CA instalada:
+
+   ```bash
+   curl -sk https://192.168.1.50/health              # 200 por LAN (diagnóstico)
+   curl -sk https://100.106.125.107/health           # 200 por IP NetBird (diagnóstico)
+   curl --cacert caddy-root.crt https://almacen.institucion.mx/health   # 200 con CA
+   openssl s_client -connect 192.168.1.50:443 -servername almacen.institucion.mx </dev/null \
+     2>/dev/null | openssl x509 -noout -subject -ext subjectAltName
+   ```
+
+5. En la aplicación (y en **Configuración → Base FUD** si usa el hostname o la IP) configure la
+   URL `https://almacen.institucion.mx` (o la IP de LAN/NetBird). El escritorio usa el almacén
+   de certificados del sistema (`rustls-tls-native-roots`), por lo que confía en la CA una vez
+   instalada. Si cambia una IP, vuelva a emitir (recreando Caddy) y redistribuya la CA solo si
+   cambió el certificado raíz.
+
+`Caddyfile.interno` sigue siendo válido para instalaciones solo-LAN que ya lo usan; no es
+necesario migrar a `Caddyfile.interno-lan` si no se publica por NetBird.
 
 ## Sin TLS (solo HTTP, red cerrada)
 
@@ -317,13 +385,194 @@ Alternativas recomendadas, en orden:
 
 Planifique migrar a TLS: el modo HTTP es una contingencia, no un estado final.
 
+## Módulo FUD (PostgreSQL existente de Filament, 100 % escritorio)
+
+El módulo **FUDs** (FUDs, Designaciones y Asesores) funciona por completo en la aplicación de
+escritorio Tauri y usa una base PostgreSQL separada de la base operativa de almacén. El escritorio
+se conecta directamente a esa base para ejecutar los CRUD (FUDs, Designaciones, Asesores y
+documentos); la API del servidor ya no tiene módulo ni rutas FUD y no requiere variables de
+entorno adicionales. `infra` y `FUD_DATABASE_URL` ya no se usan ni se necesitan.
+
+La conexión se configura en cada equipo desde **Configuración → Base FUD** (solo administrador):
+indique host, puerto, base de datos, usuario, contraseña, modo SSL, active la conexión, use
+**Probar conexión** y **Guardar cambios**. La validación comprueba la conexión y que existan las
+tablas `fuds`, `designaciones`, `asesores` y `documentos`; la contraseña no se devuelve en las
+respuestas. La configuración se guarda cifrada en el SQLite/SQLCipher local del escritorio. El
+escritorio nunca crea las tablas FUD ni ejecuta migraciones sobre esa base.
+
+Los permisos FUD se crean en la base operativa con las migraciones `0026_fud_permisos.sql`
+(permisos de acceso y edición) y `0027_fud_imprimir.sql` (permiso para generar el PDF); el login
+los entrega al escritorio como el resto de permisos. Si no hay configuración FUD activa en el
+equipo, el resto de la aplicación funciona normalmente y solo el panel FUD muestra que no hay
+conexión.
+
+### Columnas, documentos y baja de FUD (versión 0.1.34)
+
+- **Columnas configurables**: las tablas de FUDs, Designaciones y Asesores tienen un botón
+  **Columnas** con casillas accesibles por columna y **Mostrar todas**. La selección por tabla se
+  guarda en el `localStorage` del equipo (`custodia.fud.columnas.fuds`,
+  `custodia.fud.columnas.designaciones` y `custodia.fud.columnas.asesores`); la columna **Acciones**
+  no se puede ocultar. Las tarjetas móviles conservan todos los datos. La tabla de FUDs agrega la
+  columna **Edad** (`edad_victima`), configurable y visible por defecto incluso si la selección
+  guardada en `localStorage` es anterior a esta columna; se muestra como «N años» o «—».
+- **Carga de múltiples archivos**: el modal de Documentos exige seleccionar al menos un archivo
+  PDF o imagen (`application/pdf`, `image/png`, `image/jpeg`, `image/webp`, `image/gif`) de hasta
+  10 MiB cada uno; el usuario solo elige archivos y, si lo desea, captura la etiqueta **Nombre del
+  documento** y un **Comentario**. El nombre del archivo y la ruta local (`local://fud-doc/...`) los
+  genera automáticamente el sistema al subir: la interfaz ya no solicita `name` ni `file_path` y
+  solo envía a `POST /api/v1/fuds/{fud_id}/documentos` `archivo_base64`, `archivo_mime`,
+  `archivo_nombre` (sin prefijo `data:`) y, opcionalmente, `nombre_doc` y `comentario`; el backend
+  los almacena cifrados en el SQLite/SQLCipher local del escritorio.
+- **Vista previa**: los documentos con archivo local (`tiene_archivo` y `previsualizable`; la UI
+  también considera previsualizable un documento con archivo y MIME permitido aunque el backend
+  omita el flag) ofrecen **Vista previa**, que descarga
+  `GET /api/v1/fuds/{fud_id}/documentos/{doc_id}/archivo` y muestra PDF en un visor incrustado o
+  imágenes en un modal, con nombre, MIME y tamaño legible; la vista previa usa el archivo local
+  cifrado SQLite/SQLCipher. Los documentos heredados de PostgreSQL sin archivo local (registrados
+  solo con metadatos) muestran **Sin archivo local** y no son previsualizables hasta cargarse de
+  nuevo en el equipo.
+- **Baja de FUD solo para administrador**: la eliminación lógica de un FUD solo es visible y
+  ejecutable para el rol `ADMINISTRADOR` en la tabla de escritorio y en las tarjetas móviles. Las
+  bajas de designaciones, asesores y documentos conservan sus permisos específicos.
+
+### Generación e impresión del PDF del FUD (versión 0.1.34)
+
+La acción **Imprimir FUD** (botón con icono PDF en la tabla de escritorio y en las tarjetas
+móviles del panel **FUDs**, visible con el permiso `fud:imprimir`) llama a
+`POST /api/v1/fuds/{id}/pdf` mediante `fud_peticion` y genera localmente el archivo
+`formulario_{id}.pdf` con la plantilla oficial del FUD y sus 15 fondos/imágenes, incluidos en el
+binario del escritorio; no requiere internet ni servicios externos como Google Maps.
+
+El PDF se guarda en la carpeta **Descargas** del equipo y la interfaz muestra la ruta en un aviso
+(**PDF guardado en …**). La generación usa Microsoft Edge o Chromium instalado localmente en modo
+headless y puede tardar unos segundos; funciona igual en línea y en modo offline FUD (con los datos
+disponibles en la caché local, incluidos registros con id temporal negativo), siempre reportando
+los errores con un aviso de la aplicación.
+
+El permiso `fud:imprimir` se crea en la base operativa con la migración del servidor
+`0027_fud_imprimir.sql` (además de `0026_fud_permisos.sql`, que crea el resto de permisos FUD) y el
+login lo entrega al escritorio; el rol `ADMINISTRADOR`
+tiene acceso por su bypass de administrador. Si el permiso aún no está asignado a un usuario, debe
+cerrar sesión y volver a entrar tras aplicar la migración.
+
+### Documentos en RustFS (S3) (versión 0.1.34)
+
+En **Configuración → Base FUD**, debajo de los datos de PostgreSQL, la sección **RustFS (S3)
+para documentos** permite guardar los documentos del módulo FUD en un almacenamiento compatible
+con S3 (RustFS/MinIO). Los campos son:
+
+- **Endpoint S3**: URL `http://` o `https://` del servicio (por ejemplo
+  `http://192.168.1.42:9000` o `https://rustfs.institucional.mx`). Debe ser accesible desde
+  **cada PC** que use la aplicación; no se resuelve a través del servidor de almacén.
+- **Bucket**, **Access key**, **Secret key** y **Región** (predeterminada `us-east-1`).
+- **Usar path-style**: activado por defecto; requerido para RustFS/MinIO en red local.
+- **Usar RustFS para documentos**: activa el uso de RustFS.
+
+**Probar RustFS (S3)** llama a `POST /api/v1/fud/configuracion/s3/probar` con los valores
+capturados en pantalla, aunque todavía no se hayan guardado; si no se escribe una secret key
+nueva, el backend usa la guardada. La prueba funciona también con **Usar RustFS** desactivado
+para verificar la conexión antes de activarla. **Guardar cambios** guarda en una sola operación
+la configuración de PostgreSQL y la de RustFS; si se activa RustFS, el backend prueba la conexión
+S3 antes de persistir y devuelve error si falla. Dejar la secret key vacía conserva la guardada;
+escribir una nueva la reemplaza y el campo se limpia tras guardar. La secret key se guarda
+cifrada en el SQLite/SQLCipher local del equipo (migración local v6, tabla
+`configuracion_fud`) y nunca se devuelve al cliente: solo se informa `s3_secret_configurado`.
+
+Con RustFS activo, los documentos nuevos se suben al bucket y la **Vista previa** puede leer
+documentos existentes almacenados en el bucket (por ejemplo rutas `uploads/...`). Los documentos
+locales previos guardados en el SQLite cifrado siguen siendo compatibles y se leen del
+almacenamiento local como antes.
+
+### Filtros avanzados del módulo FUD (versión 0.1.34)
+
+Cada pestaña del panel **FUDs** (FUDs, Designaciones y Asesores) tiene un botón **Filtros
+avanzados** con contador de filtros activos (`aria-expanded` y `aria-controls`) que despliega un
+panel accesible bajo la barra de herramientas. Los campos disponibles son:
+
+- **FUDs**: rango de edades (edad mínima y máxima, enteros opcionales de 0 a 150 años), año
+  (2000–2099), sexo y tipo de víctima, municipio de hechos, delito, asesor actual, fecha
+  desde/hasta, con documentos y con asesor. El filtro Estatus se retiró de esta pestaña.
+- **Designaciones**: estatus (activas/inactivas), asunto (AA/RA), asesor, fecha desde/hasta y
+  enviado.
+- **Asesores**: estatus (activos/inactivos), sexo (hombre/mujer/sin definir) y con designaciones
+  activas.
+
+La interfaz valida el rango de fechas, el año numérico y el rango de edades (enteros 0–150; si la
+edad mínima es mayor que la máxima muestra «La edad mínima no puede ser mayor que la edad máxima»)
+antes de aplicar y avisa con el mensaje de error sin lanzar la petición. **Aplicar filtros** reinicia la página a 1, cierra el panel y recarga
+la pestaña conservando la búsqueda básica; **Limpiar filtros** solo borra los filtros avanzados de
+la pestaña activa. Los filtros se conservan por pestaña en el `localStorage` del equipo
+(`custodia.fud.filtros.fuds`, `custodia.fud.filtros.designaciones` y
+`custodia.fud.filtros.asesores`) y se muestran como resumen con opción de limpiarlos; el estado
+vacío indica «No hay resultados con los filtros seleccionados.» y ofrece **Limpiar filtros**. La
+paginación, las recargas tras guardar/eliminar/documentos y la sincronización offline construyen la
+consulta con los filtros activos. Los filtros se envían con los mismos parámetros a la Base FUD y
+a la caché local: `year`, `edad_min`, `edad_max` (solo si tienen valor), `sexo_victima`,
+`tipovictima`, `municipio_hechos`, `delito`, `asesor`, `fecha_desde`, `fecha_hasta`,
+`con_documentos` y `con_asesor` en `/api/v1/fuds` (ya no se envía `status` para FUDs y los datos
+antiguos con `status` guardados en `localStorage` se ignoran al normalizar);
+`status`, `asunto`, `asesor`, `fecha_desde`, `fecha_hasta` y `enviado` en
+`/api/v1/designaciones`; `status`, `sexo` y `con_designaciones` en `/api/v1/asesores`. Por tanto,
+se aplican igual en línea y en modo offline sobre la caché local.
+
+### Operación offline del módulo FUD (versión 0.1.34)
+
+El escritorio mantiene un modo local para que el módulo FUD siga siendo utilizable cuando la
+PostgreSQL de la Base FUD no es alcanzable. Todo se guarda en el SQLite/SQLCipher local del
+equipo:
+
+- **Caché de lecturas (`fud_cache`)**: conserva los datos ya consultados o sincronizados (FUDs,
+  designaciones, asesores y documentos). Sin conexión, las listas y los detalles se responden
+  desde esta caché.
+- **Cola de operaciones (`fud_outbox`)**: las altas, ediciones y eliminaciones realizadas sin
+  conexión se encolan como pendientes y la respuesta usa la misma forma que en línea, con `id`
+  temporal negativo en las creaciones. La UI las marca como pendientes de sincronizar y muestra el
+  aviso **Guardado localmente; pendiente de sincronizar**.
+- **Mapa de ids temporales (`fud_id_map`)**: relaciona los ids locales negativos con los ids
+  definitivos asignados por PostgreSQL cuando la operación se sincroniza, de modo que las
+  operaciones dependientes (por ejemplo, documentos o designaciones de un FUD creado offline) se
+  envíen con el id real.
+- **Estado de sincronización (`fud_sincronizacion`)**: guarda el estado que expone
+  `GET /api/v1/fud/sincronizacion` (`configurada`, `fuera_de_linea`, `pendientes`, `conflictos`,
+  `ultimo_error`, `ultima_sync`). `POST /api/v1/fud/sincronizar` procesa la cola y devuelve el
+  mismo estado más `sincronizados`.
+
+Al recuperar la conexión, la sincronización se dispara desde el botón **Sincronizar ahora** del
+panel FUD o al reintentar operaciones. Los conflictos detectados (por ejemplo, un registro
+modificado o eliminado en el servidor) no se sobrescriben: quedan contabilizados en `conflictos` y
+descritos en `ultimo_error` para revisión humana. La cola solo procesa operaciones del usuario de
+la sesión actual; si otro usuario inicia sesión en el mismo equipo, las operaciones pendientes del
+usuario anterior permanecen en espera hasta que ese usuario vuelva a iniciar sesión.
+
+El panel FUD muestra el estado con un indicador visible y accesible: **En línea**, **Sin
+conexión** (se muestran datos locales y las altas/ediciones se encolan), **Pendiente de
+sincronizar (N)**, **Conflicto de sincronización** o **Error de sincronización** (con el detalle
+de `ultimo_error`) y **Sin configurar** cuando la Base FUD aún no se ha configurado.
+
+**Limitación de autenticación**: si la aplicación no puede autenticarse contra la API del
+servidor, no es posible iniciar sesión. El modo offline del FUD aplica con una sesión ya iniciada
+y cuando la PostgreSQL FUD no es alcanzable (o cuando el módulo ya venía operando en modo local).
+No concede permisos nuevos sin sesión y no sustituye la autenticación del servidor.
+
+Verificación de la interfaz: en `desktop/`, `npm run check` (0 errores, 0 advertencias) y
+`npm run build` pasan con la versión `0.1.34`. Las pruebas Rust de la capa offline (caché, outbox,
+ids temporales y conflictos) son responsabilidad del cambio del backend en `desktop/src-tauri` y
+se reportan por separado.
+
 ## NetBird para integraciones privadas
 
-La API puede usar un proxy SOCKS5 o HTTP de NetBird para alcanzar Paperless-ngx o la API de
-consulta de expedientes en una red privada. El cliente NetBird y su proxy se instalan y conectan
-fuera de esta aplicación; después, en **Configuración → NetBird (proxy de salida)**:
+La API puede usar un proxy SOCKS5 o HTTP para alcanzar Paperless-ngx o la API de consulta de
+expedientes en una red privada. El proxy debe ser **alcanzable desde el contenedor `api`** (red
+bridge `interna` del stack). En el sidecar NetBird de este repositorio el proxy SOCKS escucha
+solo en `127.0.0.1:1080` del host, por lo que la API en bridge no puede usar
+`socks5h://netbird:1080` en ese modo (ver "NetBird como ingreso a la API en LXC sin TUN"). Si
+dispone de un proxy alcanzable desde la API (por ejemplo `http://192.168.1.50:3128`, o un SOCKS
+en la IP LAN del servidor), configúrelo en **Configuración → NetBird (proxy de salida)**:
 
-1. Capture la URL del proxy, por ejemplo `socks5h://netbird:1080` o `http://127.0.0.1:3128`.
+1. Capture la URL del proxy, por ejemplo `http://192.168.1.50:3128` o
+   `socks5h://192.168.1.50:1080`. Un `socks5h://netbird:1080` solo sirve si existe un proxy
+   escuchando en la red `interna` del stack (por ejemplo, un cliente/proxy NetBird publicado en
+   esa red o un sidecar con proxy accesible por los contenedores).
 2. Active la integración y guarde. La API usará el proxy en Paperless-ngx y en la consulta de
    expedientes; Microsoft To Do no lo usa.
 3. Use **Probar conexión** para verificar, a través del proxy, que el servidor alcanza la URL base
@@ -331,6 +580,91 @@ fuera de esta aplicación; después, en **Configuración → NetBird (proxy de s
 
 No escriba usuario ni contraseña en la URL. Si la integración está inactiva, la API se conecta
 directamente como antes.
+
+### Despliegue en intranet o con NetBird
+
+El stack `infra/docker-compose*.yml` incluye un servicio `netbird` opcional (perfil `netbird`).
+Se activa solo si `NB_SETUP_KEY` está definido en `infra/.env` y se sincroniza el perfil con
+`./preparar-vps.sh` (equivale a `COMPOSE_PROFILES=netbird` o `--profile netbird`):
+
+- **Solo intranet/LAN:** deje `NB_SETUP_KEY=` vacío. `./preparar-vps.sh` limpia
+  `COMPOSE_PROFILES` y no arranca el sidecar. Los clientes acceden por DNS/IP interna y TLS
+  institucional o CA interna; cada PC debe alcanzar la API, PostgreSQL FUD (`5432`) y RustFS
+  (`9000`) por LAN/VPN.
+- **Con NetBird:** capture `NB_SETUP_KEY=...` en `infra/.env` y ejecute
+  `./preparar-vps.sh`. El script sincroniza `COMPOSE_PROFILES=netbird` y arranca el sidecar;
+  también puede ejecutar `docker compose --profile netbird up -d --build` manualmente. En
+  Portainer, `./preparar-vps.sh --portainer` agrega `NB_SETUP_KEY` y
+  `COMPOSE_PROFILES=netbird` a `portainer.env`; regenere el archivo y actualice las variables
+  del stack.
+
+El sidecar `netbird` corre con la red del host (`network_mode: host`, sin `networks`) y actúa
+como **punto de ingreso a la API**: recibe el tráfico de los peers NetBird en la IP NetBird del
+servidor y lo reenvía por forwarding local a Caddy (`https://<IP NetBird>/health` → 200). No
+publica puertos al exterior (`docker port expedientes-netbird-1` no muestra puertos del sidecar)
+y el proxy SOCKS local queda en `127.0.0.1:1080` del host. Tampoco conecta por sí solo a las PCs
+hacia PostgreSQL FUD o RustFS: si el despliegue completo debe funcionar solo por NetBird, cada PC
+necesita el cliente NetBird y ACL/rutas para los puertos necesarios (`443` API, `5432`
+PostgreSQL FUD, `9000` RustFS). El módulo FUD se conecta directamente desde el escritorio a
+PostgreSQL FUD y RustFS, por lo que cada PC necesita esa ruta y configurar
+**Configuración → Base FUD**.
+
+#### NetBird como ingreso a la API en LXC sin TUN
+
+En un VPS Alpine en LXC (Proxmox) no existe `/dev/net/tun` (`mknod /dev/net/tun` devuelve
+"Operation not permitted") y NetBird no puede crear la interfaz TUN. Por eso el sidecar debe
+cumplir tres requisitos, ya aplicados en los `docker-compose`:
+
+1. **Red del host:** `network_mode: host` y sin `networks` (incompatible con host). El forwarding
+   local reenvía al host, así que Caddy debe escuchar en una dirección alcanzable desde él: por
+   omisión `BIND_IP=0.0.0.0` (si fija `BIND_IP` solo a la IP LAN, el reenvío local a
+   `127.0.0.1:443` no encontrará a Caddy y el ingreso por NetBird fallará).
+2. **Modo netstack:** `NB_USE_NETSTACK_MODE: "true"`, para operar sin TUN.
+3. **Forwarding local:** `NB_ENABLE_LOCAL_FORWARDING: "true"` y
+   `NB_ENABLE_NETSTACK_LOCAL_FORWARDING: "true"`. Sin estas variables, en netstack el contenedor
+   **rechaza** las conexiones entrantes a su IP de NetBird (`connection was refused`: `connect to
+   100.106.125.107:443 failed: connection was refused`). El proxy SOCKS queda en loopback del
+   host con `NB_SOCKS5_LISTENER_ADDRESS: "127.0.0.1"` y `NB_SOCKS5_LISTENER_PORT: "1080"`.
+
+Activación: capture `NB_SETUP_KEY` en `infra/.env` y ejecute `./preparar-vps.sh` (sincroniza
+`COMPOSE_PROFILES=netbird` y arranca con `--profile netbird`), o use
+`docker compose --profile netbird up -d --build` directamente.
+
+Verificación (la IP entre `<>` es la que asigna NetBird al servidor, p. ej. `100.106.125.107`;
+la IP LAN es la del servidor en la red institucional, p. ej. `192.168.1.50`):
+
+```bash
+# 1. El sidecar está conectado a la red NetBird
+docker exec expedientes-netbird-1 netbird status
+
+# 2. Desde otro peer de la red NetBird: debe responder 200
+curl -sk https://<IP NetBird>/health
+
+# 3. Desde la LAN: debe responder 200
+curl -sk https://<IP LAN>/health
+
+# 4. Por hostname con la CA interna (validación TLS real)
+curl --cacert caddy-root.crt https://<SITIO>/health
+
+# 5. El SOCKS local solo escucha en loopback del host (no 0.0.0.0 ni *)
+sudo ss -tlnp | grep ':1080'
+```
+
+`ss -tlnp | grep ':1080'` debe mostrar únicamente `127.0.0.1:1080`; si aparece `0.0.0.0:1080` o
+`*:1080`, revise las variables del sidecar y recréelo. Como el proxy SOCKS queda en loopback del
+host, la API (en la red bridge) no puede usar `socks5h://netbird:1080`: para **Configuración →
+NetBird (proxy de salida)** la API necesita un proxy alcanzable desde su red (por ejemplo, un
+proxy NetBird en el host publicado en la IP LAN o en la red `interna`); si no lo hay, deje la
+integración inactiva.
+
+Los accesos por IP LAN, IP NetBird y hostname usan TLS con la CA interna cuando se configura
+`Caddyfile.interno-lan`; ver
+[TLS con CA interna de Caddy](#tls-con-ca-interna-de-caddy-lan--netbird-caddyfileinterno-lan).
+
+Para desactivar NetBird, deje `NB_SETUP_KEY=` vacío y ejecute `./preparar-vps.sh`; el script
+quita `COMPOSE_PROFILES` y elimina el contenedor `netbird`
+(`docker compose --profile netbird rm -sf netbird`). En Portainer elimine `NB_SETUP_KEY` y
+`COMPOSE_PROFILES` del stack y actualícelo.
 
 ## Coexistencia con Portainer
 
@@ -523,7 +857,8 @@ Genere el manifiesto y copie los artefactos:
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts/publicar-actualizacion.ps1 \
-  -Version 0.1.29 \
+  -Version 0.1.34 \
+  -Notas "Módulo FUD de escritorio (0.1.34)" \
   -BaseUrl https://129-121-117-177.sslip.io
 ```
 
@@ -555,6 +890,34 @@ chmod +x backup/backup.sh
 ./backup/backup.sh
 docker compose up -d --build
 ```
+
+Si el despliegue usa el sidecar NetBird y cambió el compose o sus variables, ejecute
+`docker compose --profile netbird up -d --build` (o `./preparar-vps.sh`). Si cambió `CADDYFILE`,
+`SITIO`, `IP_LAN` o `IP_NETBIRD`, recree Caddy con
+`docker compose up -d --force-recreate caddy`.
+
+### Contraseña de PostgreSQL desincronizada
+
+Si cambió `POSTGRES_PASSWORD` en `infra/.env` sobre un volumen `pgdata` ya inicializado, el
+volumen conserva la contraseña anterior y la API entra en bucle con
+`password authentication failed for user "expedientes"`. Cambiar `.env` o recrear los
+contenedores no actualiza el rol ya creado. Alinee la contraseña del rol con la de `.env`:
+
+```bash
+cd /opt/expedientes/infra
+chmod +x sincronizar-password-db.sh
+./sincronizar-password-db.sh
+docker compose up -d --force-recreate api
+```
+
+El script lee `POSTGRES_USER`, `POSTGRES_PASSWORD` y `POSTGRES_DB` de `infra/.env`, ejecuta
+`ALTER ROLE ... WITH PASSWORD` dentro del servicio `postgres` (SQL por STDIN; la contraseña no
+aparece en argumentos ni en la salida) y no modifica el esquema ni las migraciones. En un stack
+administrado por Portainer, las variables efectivas son las de la UI: alinee `infra/.env` con
+esos valores (o ejecute el script en el host con el mismo `.env` del stack) antes de recrear la
+API.
+
+En la versión 0.1.34, reconstruya y recree la API para retirar las rutas FUD del servidor y aplicar las migraciones `0026_fud_permisos.sql` y `0027_fud_imprimir.sql` (el arranque de la API las ejecuta). Los usuarios deben cerrar sesión y volver a entrar para recibir los permisos FUD actualizados. El instalador 0.1.34 del escritorio se publica por separado con `scripts/publicar-actualizacion.ps1` y requiere en cada PC acceso directo a PostgreSQL FUD y RustFS (LAN/NetBird), configuración en **Configuración → Base FUD** y Edge o Chromium para generar el PDF.
 
 Las migraciones se aplican al iniciar la API. Si una migración falla, la API no arranca y el
 `restore/restore.sh` permite volver al respaldo previo.

@@ -85,7 +85,12 @@ Después verifique `/health`, el inicio de sesión y la bitácora.
 
 ## Rotación de secretos
 
-- `POSTGRES_PASSWORD`: actualizar `.env`, recrear el contenedor de PostgreSQL y la API.
+- `POSTGRES_PASSWORD`: cambiar `.env` no actualiza la contraseña de un volumen PostgreSQL ya
+  inicializado; si no se alinea, la API entra en bucle con
+  `password authentication failed for user "expedientes"`. Actualizar `infra/.env` y ejecutar
+  `./sincronizar-password-db.sh` (lee la contraseña de `.env`, la envía a psql por STDIN y no la
+  imprime), luego recrear la API con `docker compose up -d --force-recreate api`. No modifica
+  esquema ni migraciones. En Portainer, use el mismo valor que el stack tenga en la UI.
 - `JWT_SECRET`: invalida todos los accesos; los usuarios deben volver a iniciar sesión (el refresh
   también deja de servir). Programar en ventana de mantenimiento.
 

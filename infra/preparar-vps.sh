@@ -101,6 +101,17 @@ if ! grep -qE '^JWT_SECRET=.{32,}' .env || grep -q '^JWT_SECRET=cambie' .env; th
     echo "JWT_SECRET generado"
 fi
 
+# NetBird es opcional: solo se activa si infra/.env contiene NB_SETUP_KEY.
+NETBIRD_KEY="$(valor NB_SETUP_KEY | tr -d '[:space:]')"
+if [ -n "$NETBIRD_KEY" ]; then
+    definir COMPOSE_PROFILES "netbird"
+    NETBIRD_ACTIVO=1
+    echo "NetBird activado (perfil netbird)"
+else
+    definir COMPOSE_PROFILES ""
+    NETBIRD_ACTIVO=0
+fi
+
 IP_PUBLICA=""
 if [ -z "$SITIO_MANUAL" ]; then
     IP_PUBLICA="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)"
@@ -131,6 +142,12 @@ fi
 
 echo "Modo: $MODO"
 echo "Sitio: $SITIO"
+if [ "$NETBIRD_ACTIVO" -eq 1 ]; then
+    echo "NetBird: activo (sidecar en red host, netstack con forwarding local hacia la API;"
+    echo "         proxy SOCKS local solo en 127.0.0.1:1080 del host)"
+else
+    echo "NetBird: desactivado (sin NB_SETUP_KEY)"
+fi
 
 if [ "$MODO" = "tls" ]; then
     echo "Requisitos TLS: DNS de $SITIO debe apuntar a este VPS; puertos TCP 80 y 443 abiertos"
@@ -184,12 +201,17 @@ if [ "$PORTAINER" -eq 1 ]; then
         printf 'BIND_IP=%s\n' "$bind_ip"
         for clave in \
             POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD JWT_SECRET \
+            IP_LAN IP_NETBIRD \
             ACCESS_TTL_MINUTOS REFRESH_TTL_MINUTOS IDLE_TTL_MINUTOS RESERVA_TTL_MINUTOS RUST_LOG; do
             valor_clave="$(valor "$clave")"
             if [ -n "$valor_clave" ]; then
                 printf '%s=%s\n' "$clave" "$valor_clave"
             fi
         done
+        if [ "$NETBIRD_ACTIVO" -eq 1 ]; then
+            printf 'COMPOSE_PROFILES=netbird\n'
+            printf 'NB_SETUP_KEY=%s\n' "$NETBIRD_KEY"
+        fi
     } > "$archivo"
     chmod 600 "$archivo"
 
@@ -223,7 +245,12 @@ if [ "$PORTAINER" -eq 1 ]; then
     exit 0
 fi
 
-docker compose up -d --build
+if [ "$NETBIRD_ACTIVO" -eq 1 ]; then
+    docker compose --profile netbird up -d --build
+else
+    docker compose up -d --build
+    docker compose --profile netbird rm -sf netbird >/dev/null 2>&1 || true
+fi
 
 echo "Esperando a que responda $ESQUEMA://$SITIO/health ..."
 listo=0
@@ -253,7 +280,10 @@ if [ "$listo" -ne 1 ]; then
     echo "  ss -tlnp | grep -E ':80|:443'" >&2
     echo "  getent hosts '$SITIO'" >&2
     echo "Confirme DNS y reglas TCP 80/443 en ufw y en el firewall del proveedor." >&2
-    echo "Si cambió CADDYFILE en .env, recree Caddy: docker compose up -d --force-recreate caddy" >&2
+    echo "Si cambió CADDYFILE, SITIO o IP_LAN/IP_NETBIRD en .env, recree Caddy:" >&2
+    echo "  docker compose up -d --force-recreate caddy" >&2
+    echo "Si la API registra 'password authentication failed', sincronice la contraseña del" >&2
+    echo "rol con ./sincronizar-password-db.sh y luego: docker compose up -d --force-recreate api" >&2
     echo "No use --http en una red pública: transmite credenciales y expedientes sin cifrar." >&2
     exit 1
 fi

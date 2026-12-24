@@ -38,6 +38,11 @@ infra/backup/salidas/*
 infra/updates/*
 !infra/updates/README.md
 
+# Artefactos locales de despliegue (respaldos manuales y CA exportada)
+*.bak*
+infra/caddy-root.crt
+infra/raiz-interna.crt
+
 # Sistema
 .DS_Store
 Thumbs.db

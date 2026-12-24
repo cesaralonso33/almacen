@@ -67,6 +67,24 @@ services:
     networks:
       - interna
 
+  netbird:
+    image: netbirdio/netbird:latest
+    profiles: ["netbird"]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      NB_SETUP_KEY: ${NB_SETUP_KEY:-}
+      NB_USE_NETSTACK_MODE: "true"
+      NB_ENABLE_LOCAL_FORWARDING: "true"
+      NB_ENABLE_NETSTACK_LOCAL_FORWARDING: "true"
+      NB_SOCKS5_LISTENER_ADDRESS: "127.0.0.1"
+      NB_SOCKS5_LISTENER_PORT: "1080"
+    volumes:
+      - netbird_data:/var/lib/netbird
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
   npm:
     image: jc21/nginx-proxy-manager:2.17.0
     restart: unless-stopped
@@ -89,6 +107,7 @@ services:
 
 volumes:
   pgdata:
+  netbird_data:
   npm_data:
   npm_letsencrypt:
 

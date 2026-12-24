@@ -1,0 +1,50 @@
+# Variante LAN + NetBird sin certificados institucionales ni dominio público.
+# Caddy emite con su CA interna y responde por el nombre interno (SITIO), por la
+# IP de la LAN y por la IP de NetBird del servidor. Pensada para servidores en
+# LXC/contenedor o VPS sin dominio propio (por ejemplo, ingreso por NetBird).
+#
+# Requiere en infra/.env (además de SITIO y CADDYFILE):
+#   CADDYFILE=./Caddyfile.interno-lan
+#   IP_LAN=192.168.1.50          # IP del servidor en la LAN institucional
+#   IP_NETBIRD=100.106.125.107   # IP del servidor en la red NetBird
+# El Compose publica ambas variables al contenedor caddy (IP_LAN e IP_NETBIRD).
+# Deben definir las dos; si falta una, Caddy rechaza la lista de direcciones.
+#
+# El bloque global default_sni hace que las conexiones por IP sin SNI usen el
+# certificado de SITIO (que incluye las IPs como SAN).
+#
+# Exporte la raíz de la CA e instálela en los clientes antes de usar HTTPS:
+#   docker compose exec caddy cat /data/caddy/pki/authorities/local/root.crt > caddy-root.crt
+#
+# Si cambia CADDYFILE, SITIO o alguna de las IPs en .env, recree Caddy para
+# aplicar el nuevo montaje y entorno:
+#   docker compose up -d --force-recreate caddy
+
+{
+    default_sni {$SITIO}
+}
+
+{$SITIO}, {$IP_LAN}, {$IP_NETBIRD} {
+    tls internal
+
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+
+    reverse_proxy api:3000 {
+        health_uri /health
+    }
+
+    log {
+        output file /data/access.log {
+            roll_size 10MiB
+            roll_keep 10
+        }
+    }
+}

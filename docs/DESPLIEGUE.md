@@ -387,9 +387,9 @@ Planifique migrar a TLS: el modo HTTP es una contingencia, no un estado final.
 
 ## Módulo FUD (PostgreSQL existente de Filament, 100 % escritorio)
 
-El módulo **FUDs** (FUDs, Designaciones y Asesores) funciona por completo en la aplicación de
+El módulo **FUDs** (FUDs, Designaciones, Asesores y Registro) funciona por completo en la aplicación de
 escritorio Tauri y usa una base PostgreSQL separada de la base operativa de almacén. El escritorio
-se conecta directamente a esa base para ejecutar los CRUD (FUDs, Designaciones, Asesores y
+se conecta directamente a esa base para ejecutar los CRUD (FUDs, Designaciones, Asesores, Registro y
 documentos); la API del servidor ya no tiene módulo ni rutas FUD y no requiere variables de
 entorno adicionales. `infra` y `FUD_DATABASE_URL` ya no se usan ni se necesitan.
 
@@ -397,21 +397,41 @@ La conexión se configura en cada equipo desde **Configuración → Base FUD** (
 indique host, puerto, base de datos, usuario, contraseña, modo SSL, active la conexión, use
 **Probar conexión** y **Guardar cambios**. La validación comprueba la conexión y que existan las
 tablas `fuds`, `designaciones`, `asesores` y `documentos`; la contraseña no se devuelve en las
-respuestas. La configuración se guarda cifrada en el SQLite/SQLCipher local del escritorio. El
-escritorio nunca crea las tablas FUD ni ejecuta migraciones sobre esa base.
+respuestas. La tabla `BD_` (pestaña Registro) se comprueba al consultar esa pestaña, por lo que su
+ausencia no impide usar el resto del módulo. La configuración se guarda cifrada en el
+SQLite/SQLCipher local del escritorio. El escritorio nunca crea las tablas FUD ni ejecuta
+migraciones sobre esa base.
 
 Los permisos FUD se crean en la base operativa con las migraciones `0026_fud_permisos.sql`
-(permisos de acceso y edición) y `0027_fud_imprimir.sql` (permiso para generar el PDF); el login
-los entrega al escritorio como el resto de permisos. Si no hay configuración FUD activa en el
-equipo, el resto de la aplicación funciona normalmente y solo el panel FUD muestra que no hay
-conexión.
+(permisos de acceso y edición), `0027_fud_imprimir.sql` (permiso para generar el PDF) y
+`0028_registros_permisos.sql` (permisos `registros:leer/crear/editar/eliminar` para
+`ADMINISTRADOR`); el login los entrega al escritorio como el resto de permisos. Si no hay
+configuración FUD activa en el equipo, el resto de la aplicación funciona normalmente y solo el
+panel FUD muestra que no hay conexión.
+
+### Pestaña Registro (tabla `BD_`)
+
+- La pestaña **Registro** administra la tabla existente `BD_` de la base FUD: listado con búsqueda,
+  paginación, filtros (con/sin registro, año `CONTROLR`, tipo de víctima y sexo) persistidos en
+  `custodia.fud.filtros.registros`, columnas configurables en
+  `custodia.fud.columnas.registros`, alta, edición y eliminación definitiva, sección de
+  `seguimientos` (solo lectura) y accesos para abrir el FUD vinculado o sus documentos.
+- Los campos `id`, `AnioExpediente` y `CONTROLR` solo los edita el rol `ADMINISTRADOR`; el backend
+  los descarta si los envía otro usuario. `tipodevictima` y `tipvictima` se mantienen sincronizados.
+- Funciona también sin conexión con la caché local y la cola FUD (`entidad=registro`, usando
+  `id_db` como identificador y conservando el `id` de negocio de la tabla).
+- No se portaron del Filament original: envío Acumulativo RENAVI, acción «Generar Registro»
+  (creación de Memo/Oficio), plantillas Word de formatos, exportación y gráficos del resumen.
+  `FECHAREGISTRO` se convierte de `dd/mm/yyyy` a `yyyy-mm-dd`; una fecha heredada no reconocible se
+  guarda vacía al editar.
 
 ### Columnas, documentos y baja de FUD (versión 0.1.34)
 
-- **Columnas configurables**: las tablas de FUDs, Designaciones y Asesores tienen un botón
+- **Columnas configurables**: las tablas de FUDs, Designaciones, Asesores y Registro tienen un botón
   **Columnas** con casillas accesibles por columna y **Mostrar todas**. La selección por tabla se
   guarda en el `localStorage` del equipo (`custodia.fud.columnas.fuds`,
-  `custodia.fud.columnas.designaciones` y `custodia.fud.columnas.asesores`); la columna **Acciones**
+  `custodia.fud.columnas.designaciones`, `custodia.fud.columnas.asesores` y
+  `custodia.fud.columnas.registros`); la columna **Acciones**
   no se puede ocultar. Las tarjetas móviles conservan todos los datos. La tabla de FUDs agrega la
   columna **Edad** (`edad_victima`), configurable y visible por defecto incluso si la selección
   guardada en `localStorage` es anterior a esta columna; se muestra como «N años» o «—».

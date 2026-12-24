@@ -19,7 +19,7 @@
     ];
     const ACEPTAR_ARCHIVOS = MIMES_ARCHIVO_PERMITIDOS.join(',');
 
-    type Pestana = 'fuds' | 'designaciones' | 'asesores';
+    type Pestana = 'fuds' | 'designaciones' | 'asesores' | 'registro';
 
     type EstadoFud = {
         configurada: boolean;
@@ -155,6 +155,423 @@
     const CLAVE_FILTROS_FUDS = 'custodia.fud.filtros.fuds';
     const CLAVE_FILTROS_DES = 'custodia.fud.filtros.designaciones';
     const CLAVE_FILTROS_ASES = 'custodia.fud.filtros.asesores';
+
+    const CAMPOS_FILA_REGISTRO = [
+        'id',
+        'tt',
+        'FolioFUD',
+        'sexocol2',
+        'Oficio_archivo',
+        'nombrevictima',
+        'numeroexpediente',
+        'REGISTRO',
+        'tipodevictima',
+        'tipvictima',
+        'oficio_reg',
+        'delitovictima',
+        'DREGISTRO',
+        'carpetadb',
+        'MinisterioPublico',
+        'SEXOABODADO',
+        'oficiomp',
+        'unidadespecializada',
+        'fechaoficiomp1',
+        'formula',
+        'formula1',
+        'fechaoficiomp',
+        'dependenciamp',
+        'fechamemo',
+        'memoatencion',
+        'determinacionmp',
+        'cargomp',
+        'memodireccion',
+        'nombredelfamiliar',
+        'numerodedictamen',
+        'info_gob',
+        'SEMANAL',
+        'MEDIDORES',
+        'DEPENDENCIA',
+        'MP',
+        'DH',
+        'sem',
+        'ARCHIVADO',
+        'Memoentregado',
+        'EDAD',
+        'GRUPOS',
+        'MUNICIPIO',
+        'grupos_e',
+        'periodistas',
+        'reg',
+        'periodistas_1',
+        'Indigena',
+        'Migrante',
+        'discapa',
+        'Express',
+        'AnioExpediente',
+        'CONTROLR',
+        'CURPSOLI',
+        'QRCURPSOLI',
+        'FECHAREGISTRO',
+        'ORDER',
+        'HOJAS',
+        'RENAVI',
+        'CEDAVIM'
+    ] as const;
+
+    type CampoTablaRegistro = (typeof CAMPOS_FILA_REGISTRO)[number];
+    type ValorRegistro = string | number | null;
+    type FilaRegistro = { id_db: number } & Record<CampoTablaRegistro, ValorRegistro>;
+
+    type SeguimientoReg = {
+        id: number;
+        fecha: string | null;
+        tipo: string | null;
+        comentario: string | null;
+        adscrip: number | null;
+        usuario_nombre: string | null;
+    };
+
+    type CampoRegistro =
+        | 'nombredelfamiliar'
+        | 'CURPSOLI'
+        | 'fechamemo'
+        | 'memoatencion'
+        | 'ORDER'
+        | 'SEMANAL'
+        | 'QRCURPSOLI'
+        | 'determinacionmp'
+        | 'nombrevictima'
+        | 'tt'
+        | 'FolioFUD'
+        | 'EDAD'
+        | 'sexocol2'
+        | 'tipodevictima'
+        | 'delitovictima'
+        | 'MUNICIPIO'
+        | 'Express'
+        | 'reg'
+        | 'MinisterioPublico'
+        | 'cargomp'
+        | 'oficiomp'
+        | 'carpetadb'
+        | 'fechaoficiomp'
+        | 'SEXOABODADO'
+        | 'unidadespecializada'
+        | 'dependenciamp'
+        | 'GRUPOS'
+        | 'grupos_e'
+        | 'periodistas_1'
+        | 'periodistas'
+        | 'Indigena'
+        | 'Migrante'
+        | 'discapa'
+        | 'id'
+        | 'AnioExpediente'
+        | 'CONTROLR'
+        | 'REGISTRO'
+        | 'memodireccion'
+        | 'numerodedictamen'
+        | 'oficio_reg'
+        | 'FECHAREGISTRO'
+        | 'sem'
+        | 'info_gob'
+        | 'MP'
+        | 'DH'
+        | 'ARCHIVADO'
+        | 'HOJAS'
+        | 'RENAVI'
+        | 'CEDAVIM';
+
+    type TipoCampoRegistro = 'texto' | 'area' | 'numero' | 'fecha' | 'email' | 'select';
+
+    type DefinicionCampoRegistro = {
+        clave: CampoRegistro;
+        etiqueta: string;
+        tipo?: TipoCampoRegistro;
+        opciones?: readonly { valor: string; etiqueta: string }[];
+        ancho?: string;
+        placeholder?: string;
+        requerido?: boolean;
+        soloAdmin?: boolean;
+    };
+
+    type SeccionRegistro = {
+        id: 'solicitante' | 'victima' | 'autoridad' | 'grupos' | 'registro';
+        titulo: string;
+        corto: string;
+        descripcion: string;
+        campos: DefinicionCampoRegistro[];
+    };
+
+    type SeccionRegId = SeccionRegistro['id'] | 'seguimiento' | 'formatos' | 'documentos';
+
+    const OPCIONES_ORDER = [
+        { valor: 'Víctima', etiqueta: 'Víctima' },
+        { valor: 'Familiar o persona de confianza', etiqueta: 'Familiar o persona de confianza' },
+        { valor: 'MP', etiqueta: 'MP' }
+    ] as const;
+    const OPCIONES_SEXO = [
+        { valor: 'Hombre', etiqueta: 'Hombre' },
+        { valor: 'Mujer', etiqueta: 'Mujer' }
+    ] as const;
+    const OPCIONES_TIPO_VICTIMA = [
+        { valor: '1', etiqueta: '1 Víctima Directa' },
+        { valor: '2', etiqueta: '2 Víctima Indirecta' },
+        { valor: '3', etiqueta: '3 Víctima Potencial' }
+    ] as const;
+    const OPCIONES_MESES = [
+        { valor: 'ENE', etiqueta: 'ENE' },
+        { valor: 'FEB', etiqueta: 'FEB' },
+        { valor: 'MAR', etiqueta: 'MAR' },
+        { valor: 'ABR', etiqueta: 'ABR' },
+        { valor: 'MAY', etiqueta: 'MAY' },
+        { valor: 'JUN', etiqueta: 'JUN' },
+        { valor: 'JUL', etiqueta: 'JUL' },
+        { valor: 'AGO', etiqueta: 'AGO' },
+        { valor: 'SEP', etiqueta: 'SEP' },
+        { valor: 'OCT', etiqueta: 'OCT' },
+        { valor: 'NOV', etiqueta: 'NOV' },
+        { valor: 'DIC', etiqueta: 'DIC' }
+    ] as const;
+    const OPCIONES_MP = [{ valor: 'MP', etiqueta: 'MP' }] as const;
+    const OPCIONES_DH = [{ valor: 'DH', etiqueta: 'DH' }] as const;
+
+    const SECCIONES_REGISTRO: SeccionRegistro[] = [
+        {
+            id: 'solicitante',
+            titulo: 'Solicitante',
+            corto: 'Solicitante',
+            descripcion: 'Datos de la persona solicitante y del memorial.',
+            campos: [
+                { clave: 'nombredelfamiliar', etiqueta: 'Nombre del solicitante' },
+                { clave: 'CURPSOLI', etiqueta: 'CURP del solicitante' },
+                {
+                    clave: 'fechamemo',
+                    etiqueta: 'Fecha del memorial',
+                    placeholder: '01 de enero de 2026',
+                    requerido: true
+                },
+                { clave: 'ORDER', etiqueta: 'Orden', tipo: 'select', opciones: OPCIONES_ORDER, requerido: true },
+                { clave: 'SEMANAL', etiqueta: 'Correo SEMANAL', tipo: 'email' },
+                {
+                    clave: 'memoatencion',
+                    etiqueta: 'Memoria de atención',
+                    tipo: 'area',
+                    ancho: 'sm:col-span-2 lg:col-span-3',
+                    requerido: true
+                },
+                {
+                    clave: 'QRCURPSOLI',
+                    etiqueta: 'Zona/área QRCURPSOLI',
+                    tipo: 'area',
+                    ancho: 'sm:col-span-2'
+                },
+                {
+                    clave: 'determinacionmp',
+                    etiqueta: 'Determinación del MP',
+                    tipo: 'area',
+                    ancho: 'sm:col-span-2'
+                }
+            ]
+        },
+        {
+            id: 'victima',
+            titulo: 'Víctima',
+            corto: 'Víctima',
+            descripcion: 'Datos de la víctima u ofendido.',
+            campos: [
+                { clave: 'nombrevictima', etiqueta: 'Nombre de la víctima' },
+                { clave: 'tt', etiqueta: 'CURP', requerido: true },
+                { clave: 'FolioFUD', etiqueta: 'Folio FUD' },
+                { clave: 'EDAD', etiqueta: 'Edad', tipo: 'numero', requerido: true },
+                {
+                    clave: 'sexocol2',
+                    etiqueta: 'Sexo',
+                    tipo: 'select',
+                    opciones: OPCIONES_SEXO,
+                    requerido: true
+                },
+                {
+                    clave: 'tipodevictima',
+                    etiqueta: 'Tipo de víctima',
+                    tipo: 'select',
+                    opciones: OPCIONES_TIPO_VICTIMA,
+                    requerido: true
+                },
+                { clave: 'delitovictima', etiqueta: 'Delito', requerido: true },
+                { clave: 'MUNICIPIO', etiqueta: 'Municipio', requerido: true },
+                { clave: 'Express', etiqueta: 'Correo Express', tipo: 'email' },
+                { clave: 'reg', etiqueta: 'Área/reg', tipo: 'area', ancho: 'sm:col-span-2' }
+            ]
+        },
+        {
+            id: 'autoridad',
+            titulo: 'Autoridad',
+            corto: 'Autoridad',
+            descripcion: 'Datos de la autoridad ministerial.',
+            campos: [
+                { clave: 'MinisterioPublico', etiqueta: 'Ministerio Público' },
+                { clave: 'cargomp', etiqueta: 'Cargo del MP' },
+                { clave: 'oficiomp', etiqueta: 'Oficio del MP' },
+                { clave: 'carpetadb', etiqueta: 'Carpeta' },
+                { clave: 'fechaoficiomp', etiqueta: 'Fecha del oficio MP' },
+                {
+                    clave: 'SEXOABODADO',
+                    etiqueta: 'Sexo del abogado',
+                    tipo: 'select',
+                    opciones: OPCIONES_SEXO,
+                    requerido: true
+                },
+                {
+                    clave: 'unidadespecializada',
+                    etiqueta: 'Unidad especializada',
+                    tipo: 'area',
+                    ancho: 'sm:col-span-2'
+                },
+                {
+                    clave: 'dependenciamp',
+                    etiqueta: 'Dependencia del MP',
+                    tipo: 'area',
+                    ancho: 'sm:col-span-2'
+                }
+            ]
+        },
+        {
+            id: 'grupos',
+            titulo: 'Grupos vulnerables',
+            corto: 'Grupos vulnerables',
+            descripcion: 'Indicadores de grupos en situación de vulnerabilidad.',
+            campos: [
+                { clave: 'GRUPOS', etiqueta: 'Grupos' },
+                { clave: 'grupos_e', etiqueta: 'Grupo etario' },
+                { clave: 'periodistas_1', etiqueta: 'Periodistas 1' },
+                { clave: 'periodistas', etiqueta: 'Periodistas' },
+                { clave: 'Indigena', etiqueta: 'Indígena' },
+                { clave: 'Migrante', etiqueta: 'Migrante' },
+                { clave: 'discapa', etiqueta: 'Discapacidad' }
+            ]
+        },
+        {
+            id: 'registro',
+            titulo: 'Registro',
+            corto: 'Registro',
+            descripcion: 'Datos administrativos del registro.',
+            campos: [
+                { clave: 'id', etiqueta: 'ID FUD', tipo: 'numero', soloAdmin: true },
+                { clave: 'AnioExpediente', etiqueta: 'Año del expediente', tipo: 'numero', soloAdmin: true },
+                { clave: 'CONTROLR', etiqueta: 'Control R', tipo: 'numero', soloAdmin: true },
+                { clave: 'REGISTRO', etiqueta: 'Registro', tipo: 'numero' },
+                {
+                    clave: 'memodireccion',
+                    etiqueta: 'Memoria de dirección',
+                    tipo: 'area',
+                    ancho: 'sm:col-span-2'
+                },
+                { clave: 'numerodedictamen', etiqueta: 'Número de dictamen' },
+                { clave: 'oficio_reg', etiqueta: 'Oficio de registro' },
+                { clave: 'FECHAREGISTRO', etiqueta: 'Fecha de registro', tipo: 'fecha' },
+                { clave: 'sem', etiqueta: 'Sem' },
+                {
+                    clave: 'info_gob',
+                    etiqueta: 'Info. gobierno',
+                    tipo: 'select',
+                    opciones: OPCIONES_MESES
+                },
+                { clave: 'MP', etiqueta: 'MP', tipo: 'select', opciones: OPCIONES_MP },
+                { clave: 'DH', etiqueta: 'DH', tipo: 'select', opciones: OPCIONES_DH },
+                { clave: 'ARCHIVADO', etiqueta: 'Archivado' },
+                { clave: 'HOJAS', etiqueta: 'Hojas', tipo: 'numero' },
+                { clave: 'RENAVI', etiqueta: 'RENAVI' },
+                { clave: 'CEDAVIM', etiqueta: 'BANAVIM' }
+            ]
+        }
+    ];
+
+    const DEFINICIONES_REGISTRO: DefinicionCampoRegistro[] = SECCIONES_REGISTRO.flatMap(
+        (seccion) => seccion.campos
+    );
+    const ETIQUETAS_REGISTRO = Object.fromEntries(
+        DEFINICIONES_REGISTRO.map((campo) => [campo.clave, campo.etiqueta])
+    ) as Record<CampoRegistro, string>;
+    const CAMPOS_REGISTRO_REQUERIDOS: readonly CampoRegistro[] = [
+        'fechamemo',
+        'memoatencion',
+        'ORDER',
+        'tt',
+        'EDAD',
+        'sexocol2',
+        'tipodevictima',
+        'delitovictima',
+        'MUNICIPIO',
+        'SEXOABODADO'
+    ];
+    const CAMPOS_REGISTRO_NUMERICOS: readonly CampoRegistro[] = [
+        'id',
+        'EDAD',
+        'AnioExpediente',
+        'CONTROLR',
+        'REGISTRO',
+        'HOJAS'
+    ];
+    const CAMPOS_REGISTRO_DEFECTO_CERO: readonly CampoRegistro[] = [
+        'GRUPOS',
+        'grupos_e',
+        'periodistas_1',
+        'periodistas',
+        'Indigena',
+        'Migrante',
+        'discapa',
+        'HOJAS'
+    ];
+
+    const COLUMNAS_REG = [
+        { clave: 'id_db', etiqueta: 'ID' },
+        { clave: 'registro', etiqueta: 'Registro' },
+        { clave: 'FolioFUD', etiqueta: 'Folio FUD' },
+        { clave: 'nombrevictima', etiqueta: 'Víctima' },
+        { clave: 'CONTROLR', etiqueta: 'Control R' },
+        { clave: 'HOJAS', etiqueta: 'Hojas' },
+        { clave: 'RENAVI', etiqueta: 'RENAVI' },
+        { clave: 'CEDAVIM', etiqueta: 'BANAVIM' },
+        { clave: 'tt', etiqueta: 'CURP' },
+        { clave: 'sexocol2', etiqueta: 'Sexo' },
+        { clave: 'tipodevictima', etiqueta: 'Tipo de víctima' },
+        { clave: 'delitovictima', etiqueta: 'Delito' },
+        { clave: 'nombredelfamiliar', etiqueta: 'Solicitante' },
+        { clave: 'DREGISTRO', etiqueta: 'Registro (clave)' },
+        { clave: 'info_gob', etiqueta: 'Info. gobierno' },
+        { clave: 'DEPENDENCIA', etiqueta: 'Dependencia' },
+        { clave: 'sem', etiqueta: 'Sem' },
+        { clave: 'MUNICIPIO', etiqueta: 'Municipio' },
+        { clave: 'id', etiqueta: 'ID FUD' },
+        { clave: 'numeroexpediente', etiqueta: 'No. expediente' },
+        { clave: 'AnioExpediente', etiqueta: 'Año expediente' },
+        { clave: 'DH', etiqueta: 'DH' },
+        { clave: 'EDAD', etiqueta: 'Edad' }
+    ] as const;
+
+    type ClaveColumnaReg = (typeof COLUMNAS_REG)[number]['clave'];
+    const CLAVES_COLUMNAS_REG: readonly ClaveColumnaReg[] = COLUMNAS_REG.map(
+        (columna) => columna.clave
+    );
+    const CLAVES_COLUMNAS_REG_OCULTAS: readonly ClaveColumnaReg[] = COLUMNAS_REG.slice(8).map(
+        (columna) => columna.clave
+    );
+
+    const CLAVE_COLUMNAS_REG = 'custodia.fud.columnas.registros';
+    const CLAVE_FILTROS_REG = 'custodia.fud.filtros.registros';
+    const ANIOS_REGISTRO: readonly string[] = Array.from(
+        { length: Math.max(1, new Date().getFullYear() - 2021 + 1) },
+        (_, indice) => String(2021 + indice)
+    );
+
+    type FiltrosReg = {
+        buscar: string;
+        con_registro: string;
+        year: string;
+        tipodevictima: string;
+        sexo: string;
+    };
 
     type FiltrosFuds = {
         year: string;
@@ -579,13 +996,16 @@
     let columnasAses = $state<Record<ClaveColumnaAses, boolean>>(
         columnasTodasVisibles(CLAVES_COLUMNAS_ASES)
     );
+    let columnasReg = $state<Record<ClaveColumnaReg, boolean>>(columnasRegPorDefecto());
     let menuColumnas = $state<Pestana | null>(null);
     let menuColumnasEl = $state<HTMLDivElement | undefined>(undefined);
+    let menuColumnasRegEl = $state<HTMLDivElement | undefined>(undefined);
 
     // Filtros avanzados por pestaña (persistentes por equipo)
     let filtrosFuds = $state<FiltrosFuds>(filtrosFudsVacios());
     let filtrosDes = $state<FiltrosDes>(filtrosDesVacios());
     let filtrosAses = $state<FiltrosAses>(filtrosAsesVacios());
+    let filtrosReg = $state<FiltrosReg>(filtrosRegVacios());
     let filtrosAbiertos = $state<Pestana | null>(null);
 
     // Estado de sincronización offline del módulo FUD
@@ -688,6 +1108,30 @@
     let detalleAsesorRaw = $state<string | number | null>(null);
     let asesorNombreEdicion = $state('');
 
+    // Pestaña Registro
+    let registros = $state<FilaRegistro[]>([]);
+    let regTotal = $state(0);
+    let regPagina = $state(1);
+    let regCargando = $state(false);
+    let regError = $state('');
+    let regListo = $state(false);
+    let regIniciado = false;
+    let regSolicitud = 0;
+    let regAccionandoId = $state<number | null>(null);
+    let temporizadorReg: ReturnType<typeof setTimeout> | null = null;
+
+    // Modal Registro
+    let modalReg = $state(false);
+    let editandoRegId = $state<number | null>(null);
+    let formReg = $state<Record<CampoRegistro, string>>(vacioFormRegistro());
+    let seccionReg = $state<SeccionRegId>('solicitante');
+    let guardandoReg = $state(false);
+    let errorFormularioReg = $state('');
+    let cargandoDetalleReg = $state(false);
+    let errorCargaReg = $state('');
+    let detalleRegSolicitud = 0;
+    let seguimientosReg = $state<SeguimientoReg[]>([]);
+
     // ------------------------------------------------------------------
     // Derivados
     // ------------------------------------------------------------------
@@ -695,12 +1139,14 @@
     const pestanaVisible: Pestana = $derived.by(() => {
         if (pestanaActiva === 'designaciones' && !app.permiso('designaciones:leer')) return 'fuds';
         if (pestanaActiva === 'asesores' && !app.permiso('asesores:leer')) return 'fuds';
+        if (pestanaActiva === 'registro' && !app.permiso('registros:leer')) return 'fuds';
         return pestanaActiva;
     });
 
     const fudPaginas = $derived(totalPaginas(fudTotal, TAMANO));
     const desPaginas = $derived(totalPaginas(desTotal, TAMANO));
     const asesPaginas = $derived(totalPaginas(asesTotal, TAMANO));
+    const regPaginas = $derived(totalPaginas(regTotal, TAMANO));
 
     const columnasFudsVisibles = $derived(
         COLUMNAS_FUDS.filter((columna) => columnasFuds[columna.clave]).length
@@ -710,6 +1156,9 @@
     );
     const columnasAsesVisibles = $derived(
         COLUMNAS_ASES.filter((columna) => columnasAses[columna.clave]).length
+    );
+    const columnasRegVisibles = $derived(
+        COLUMNAS_REG.filter((columna) => columnasReg[columna.clave]).length
     );
 
     const resumenFiltrosFuds: string[] = $derived.by(() => {
@@ -784,6 +1233,49 @@
         return lista;
     });
     const filtrosAsesActivos = $derived(resumenFiltrosAses.length);
+
+    const resumenFiltrosReg: string[] = $derived.by(() => {
+        const filtros = normalizarFiltrosReg(filtrosReg);
+        const lista: string[] = [];
+        if (filtros.con_registro === 'true') lista.push('Con registro');
+        if (filtros.con_registro === 'false') lista.push('Sin registro');
+        if (filtros.year) lista.push(`Año: ${filtros.year}`);
+        if (filtros.tipodevictima) {
+            const etiquetas: Record<string, string> = {
+                '1': 'Víctima Directa',
+                '2': 'Víctima Indirecta',
+                '3': 'Víctima Potencial'
+            };
+            lista.push(
+                `Tipo de víctima: ${etiquetas[filtros.tipodevictima] ?? filtros.tipodevictima}`
+            );
+        }
+        if (filtros.sexo) lista.push(`Sexo: ${filtros.sexo}`);
+        return lista;
+    });
+    const filtrosRegActivos = $derived(resumenFiltrosReg.length);
+
+    const seccionesRegVisibles: { id: SeccionRegId; titulo: string; corto: string }[] =
+        $derived.by(() => {
+            const lista: { id: SeccionRegId; titulo: string; corto: string }[] =
+                SECCIONES_REGISTRO.map((seccion) => ({
+                    id: seccion.id,
+                    titulo: seccion.titulo,
+                    corto: seccion.corto
+                }));
+            if (editandoRegId !== null) {
+                lista.push(
+                    { id: 'seguimiento', titulo: 'Seguimiento', corto: 'Seguimiento' },
+                    { id: 'formatos', titulo: 'Formatos', corto: 'Formatos' },
+                    { id: 'documentos', titulo: 'Documentos', corto: 'Documentos' }
+                );
+            }
+            return lista;
+        });
+
+    const seccionRegDatosActual: SeccionRegistro | null = $derived(
+        SECCIONES_REGISTRO.find((seccion) => seccion.id === seccionReg) ?? null
+    );
 
     const jsonInvalidos: { clave: JsonCampo; etiqueta: string; error: string }[] = $derived.by(
         () => {
@@ -911,6 +1403,7 @@
         if (temporizadorFuds) clearTimeout(temporizadorFuds);
         if (temporizadorDes) clearTimeout(temporizadorDes);
         if (temporizadorAses) clearTimeout(temporizadorAses);
+        if (temporizadorReg) clearTimeout(temporizadorReg);
         liberarVistaPrevia();
     });
 
@@ -957,6 +1450,8 @@
             await cargarDesignaciones(recargarEstado);
         } else if (pestanaVisible === 'asesores') {
             await cargarAsesores(recargarEstado);
+        } else if (pestanaVisible === 'registro') {
+            await cargarRegistros(recargarEstado);
         } else {
             await cargarFuds(recargarEstado);
         }
@@ -1170,11 +1665,19 @@
         return resultado;
     }
 
+    function columnasRegPorDefecto(): Record<ClaveColumnaReg, boolean> {
+        const resultado = columnasTodasVisibles(CLAVES_COLUMNAS_REG);
+        for (const clave of CLAVES_COLUMNAS_REG_OCULTAS) resultado[clave] = false;
+        return resultado;
+    }
+
     function leerColumnasGuardadas<T extends string>(
         llave: string,
-        claves: readonly T[]
+        claves: readonly T[],
+        porDefecto?: Record<T, boolean>
     ): Record<T, boolean> {
-        const resultado = columnasTodasVisibles(claves);
+        const base = porDefecto ? { ...porDefecto } : columnasTodasVisibles(claves);
+        const resultado = { ...base };
         try {
             const guardado = window.localStorage.getItem(llave);
             if (!guardado) return resultado;
@@ -1184,9 +1687,9 @@
                 const valor = (valores as Record<string, unknown>)[clave];
                 if (typeof valor === 'boolean') resultado[clave] = valor;
             }
-            if (!claves.some((clave) => resultado[clave])) return columnasTodasVisibles(claves);
+            if (!claves.some((clave) => resultado[clave])) return { ...base };
         } catch {
-            return columnasTodasVisibles(claves);
+            return { ...base };
         }
         return resultado;
     }
@@ -1203,6 +1706,11 @@
         columnasFuds = leerColumnasGuardadas(CLAVE_COLUMNAS_FUDS, CLAVES_COLUMNAS_FUDS);
         columnasDes = leerColumnasGuardadas(CLAVE_COLUMNAS_DES, CLAVES_COLUMNAS_DES);
         columnasAses = leerColumnasGuardadas(CLAVE_COLUMNAS_ASES, CLAVES_COLUMNAS_ASES);
+        columnasReg = leerColumnasGuardadas(
+            CLAVE_COLUMNAS_REG,
+            CLAVES_COLUMNAS_REG,
+            columnasRegPorDefecto()
+        );
     }
 
     function alternarColumnaFuds(clave: ClaveColumnaFuds, visible: boolean) {
@@ -1238,6 +1746,17 @@
         guardarColumnas(CLAVE_COLUMNAS_ASES, columnasAses);
     }
 
+    function alternarColumnaReg(clave: ClaveColumnaReg, visible: boolean) {
+        if (!visible && columnasRegVisibles === 1) return;
+        columnasReg = { ...columnasReg, [clave]: visible };
+        guardarColumnas(CLAVE_COLUMNAS_REG, columnasReg);
+    }
+
+    function mostrarTodasColumnasReg() {
+        columnasReg = columnasTodasVisibles(CLAVES_COLUMNAS_REG);
+        guardarColumnas(CLAVE_COLUMNAS_REG, columnasReg);
+    }
+
     function alternarMenuColumnas(pestana: Pestana) {
         menuColumnas = menuColumnas === pestana ? null : pestana;
         if (menuColumnas) filtrosAbiertos = null;
@@ -1246,7 +1765,12 @@
     function cerrarMenuColumnas(evento: MouseEvent) {
         if (!menuColumnas) return;
         const destino = evento.target as Node | null;
-        if (destino && menuColumnasEl?.contains(destino)) return;
+        if (
+            destino &&
+            (menuColumnasEl?.contains(destino) || menuColumnasRegEl?.contains(destino))
+        ) {
+            return;
+        }
         menuColumnas = null;
     }
 
@@ -1290,6 +1814,10 @@
 
     function filtrosAsesVacios(): FiltrosAses {
         return { status: '', sexo: '', con_designaciones: '' };
+    }
+
+    function filtrosRegVacios(): FiltrosReg {
+        return { buscar: '', con_registro: '', year: '', tipodevictima: '', sexo: '' };
     }
 
     function fechaFiltroValida(valor: string): boolean {
@@ -1362,6 +1890,23 @@
         };
     }
 
+    function normalizarFiltrosReg(filtros: FiltrosReg): FiltrosReg {
+        const year = filtros.year.trim();
+        const anio =
+            /^\d{4}$/.test(year) && Number(year) >= 2000 && Number(year) <= 2099 ? year : '';
+        const tipo = ['1', '2', '3'].includes(filtros.tipodevictima.trim())
+            ? filtros.tipodevictima.trim()
+            : '';
+        const sexo = filtros.sexo === 'Hombre' || filtros.sexo === 'Mujer' ? filtros.sexo : '';
+        return {
+            buscar: filtros.buscar.trim(),
+            con_registro: booleanoFiltro(filtros.con_registro),
+            year: anio,
+            tipodevictima: tipo,
+            sexo
+        };
+    }
+
     function leerFiltrosGuardados<T extends Record<string, string>>(llave: string, base: T): T {
         const resultado: T = { ...base };
         try {
@@ -1396,6 +1941,9 @@
         );
         filtrosAses = normalizarFiltrosAses(
             leerFiltrosGuardados(CLAVE_FILTROS_ASES, filtrosAsesVacios())
+        );
+        filtrosReg = normalizarFiltrosReg(
+            leerFiltrosGuardados(CLAVE_FILTROS_REG, filtrosRegVacios())
         );
     }
 
@@ -1509,6 +2057,39 @@
         void cargarAsesores();
     }
 
+    function validarFiltrosReg(): string | null {
+        const year = filtrosReg.year.trim();
+        if (!year) return null;
+        if (!/^\d{4}$/.test(year)) {
+            return 'Seleccione un año válido de 4 dígitos.';
+        }
+        const numero = Number(year);
+        if (!Number.isInteger(numero) || numero < 2000 || numero > 2099) {
+            return 'El año debe estar entre 2000 y 2099.';
+        }
+        return null;
+    }
+
+    function aplicarFiltrosReg() {
+        const error = validarFiltrosReg();
+        if (error) {
+            app.avisar(error, 'error');
+            return;
+        }
+        filtrosReg = normalizarFiltrosReg(filtrosReg);
+        guardarFiltros(CLAVE_FILTROS_REG, filtrosReg);
+        filtrosAbiertos = null;
+        regPagina = 1;
+        void cargarRegistros();
+    }
+
+    function limpiarFiltrosReg() {
+        filtrosReg = { ...filtrosRegVacios(), buscar: filtrosReg.buscar };
+        guardarFiltros(CLAVE_FILTROS_REG, filtrosReg);
+        regPagina = 1;
+        void cargarRegistros();
+    }
+
     function construirParametrosFuds(): URLSearchParams {
         const parametros = new URLSearchParams();
         const buscar = fudBuscar.trim();
@@ -1564,6 +2145,19 @@
         return parametros;
     }
 
+    function construirParametrosRegistros(): URLSearchParams {
+        const parametros = new URLSearchParams();
+        const filtros = normalizarFiltrosReg(filtrosReg);
+        if (filtros.buscar) parametros.set('buscar', filtros.buscar);
+        if (filtros.con_registro) parametros.set('con_registro', filtros.con_registro);
+        if (filtros.year) parametros.set('year', filtros.year);
+        if (filtros.tipodevictima) parametros.set('tipodevictima', filtros.tipodevictima);
+        if (filtros.sexo) parametros.set('sexo', filtros.sexo);
+        parametros.set('pagina', String(regPagina));
+        parametros.set('tamano', String(TAMANO));
+        return parametros;
+    }
+
     // ------------------------------------------------------------------
     // Pestañas y búsquedas con retardo
     // ------------------------------------------------------------------
@@ -1578,6 +2172,9 @@
         } else if (pestana === 'asesores' && !asesIniciado) {
             asesIniciado = true;
             void cargarAsesores();
+        } else if (pestana === 'registro' && !regIniciado) {
+            regIniciado = true;
+            void cargarRegistros();
         }
     }
 
@@ -1602,6 +2199,14 @@
         temporizadorAses = setTimeout(() => {
             temporizadorAses = null;
             buscarAses();
+        }, 350);
+    }
+
+    function programarBusquedaReg() {
+        if (temporizadorReg) clearTimeout(temporizadorReg);
+        temporizadorReg = setTimeout(() => {
+            temporizadorReg = null;
+            buscarReg();
         }, 350);
     }
 
@@ -1799,7 +2404,7 @@
         modalFud = true;
     }
 
-    async function abrirEdicionFud(fila: FilaFud) {
+    async function abrirEdicionFud(fila: { id: number }) {
         editandoFudId = fila.id;
         errorFormularioFud = '';
         errorCargaFud = '';
@@ -1945,8 +2550,12 @@
     // Documentos del FUD
     // ------------------------------------------------------------------
 
-    function abrirDocs(fila: FilaFud) {
-        docsFud = { id: fila.id, unico: fila.unico, folioFUD: fila.folioFUD };
+    function abrirDocs(fila: {
+        id: number;
+        unico?: string | null;
+        folioFUD?: string | null;
+    }) {
+        docsFud = { id: fila.id, unico: fila.unico ?? null, folioFUD: fila.folioFUD ?? null };
         documentos = [];
         docsError = '';
         errorFormDoc = '';
@@ -2683,6 +3292,344 @@
             guardandoDes = false;
         }
     }
+
+    // ------------------------------------------------------------------
+    // Pestaña Registro: listado
+    // ------------------------------------------------------------------
+
+    function valorRegistro(valor: unknown): ValorRegistro {
+        if (valor === null || valor === undefined) return null;
+        if (typeof valor === 'string') {
+            const texto = valor.trim();
+            return texto || null;
+        }
+        if (typeof valor === 'number') return Number.isFinite(valor) ? valor : null;
+        if (typeof valor === 'boolean') return valor ? 1 : 0;
+        return String(valor);
+    }
+
+    function normalizarFilaRegistro(crudo: Record<string, unknown>): FilaRegistro {
+        const idDb = Number(crudo.id_db);
+        const fila = {
+            id_db: Number.isFinite(idDb) ? idDb : 0
+        } as unknown as FilaRegistro;
+        for (const clave of CAMPOS_FILA_REGISTRO) {
+            fila[clave] = valorRegistro(crudo[clave]);
+        }
+        return fila;
+    }
+
+    function formatearRegistroReg(fila: FilaRegistro): string {
+        const registro = fila.REGISTRO;
+        if (registro === null || registro === undefined) return '—';
+        const textoRegistro = String(registro).trim();
+        if (!textoRegistro || textoRegistro === '0') return '—';
+        const base = textoRegistro.padStart(5, '0');
+        const dregistro = textoValor(fila.DREGISTRO).trim();
+        return dregistro ? `${base}/${dregistro}` : base;
+    }
+
+    function formatearTipoVictima(valor: ValorRegistro): string {
+        const texto = textoValor(valor).trim();
+        if (!texto) return '—';
+        const etiquetas: Record<string, string> = {
+            '1': 'Víctima Directa',
+            '2': 'Víctima Indirecta',
+            '3': 'Víctima Potencial'
+        };
+        return etiquetas[texto] ?? texto;
+    }
+
+    function etiquetaRegistroReg(fila: FilaRegistro): string {
+        const registro = formatearRegistroReg(fila);
+        return registro !== '—' ? registro : `#${fila.id_db}`;
+    }
+
+    function valorColumnaReg(fila: FilaRegistro, clave: ClaveColumnaReg): string {
+        if (clave === 'registro') return formatearRegistroReg(fila);
+        if (clave === 'tipodevictima') return formatearTipoVictima(fila.tipodevictima);
+        const texto = textoValor(fila[clave]).trim();
+        return texto || '—';
+    }
+
+    async function cargarRegistros(recargarEstado = true) {
+        const solicitud = ++regSolicitud;
+        regCargando = true;
+        regError = '';
+        const parametros = construirParametrosRegistros();
+        try {
+            const respuesta = await api<{
+                total: number;
+                pagina: number;
+                tamano: number;
+                elementos: Record<string, unknown>[];
+            }>('GET', `/api/v1/registros?${parametros.toString()}`);
+            if (solicitud !== regSolicitud) return;
+            const paginasMax = totalPaginas(respuesta.total, TAMANO);
+            if (regPagina > paginasMax && respuesta.total > 0) {
+                regPagina = paginasMax;
+                void cargarRegistros();
+                return;
+            }
+            registros = (respuesta.elementos ?? []).map(normalizarFilaRegistro);
+            regTotal = respuesta.total;
+            regListo = true;
+            if (recargarEstado) await cargarEstadoFud();
+        } catch (error) {
+            if (solicitud !== regSolicitud) return;
+            regError = String(error);
+            app.avisar(regError, 'error');
+        } finally {
+            if (solicitud === regSolicitud) regCargando = false;
+        }
+    }
+
+    function buscarReg() {
+        if (temporizadorReg) {
+            clearTimeout(temporizadorReg);
+            temporizadorReg = null;
+        }
+        guardarFiltros(CLAVE_FILTROS_REG, filtrosReg);
+        regPagina = 1;
+        void cargarRegistros();
+    }
+
+    function limpiarBusquedaReg() {
+        filtrosReg = { ...filtrosReg, buscar: '' };
+        buscarReg();
+    }
+
+    function cambiarPaginaReg(valor: number) {
+        regPagina = valor;
+        void cargarRegistros();
+    }
+
+    async function eliminarRegistro(fila: FilaRegistro) {
+        const etiqueta = etiquetaRegistroReg(fila);
+        if (!confirm(`¿Eliminar el registro ${etiqueta}? Esta acción no se puede deshacer.`)) {
+            return;
+        }
+        regAccionandoId = fila.id_db;
+        try {
+            await api('DELETE', `/api/v1/registros/${fila.id_db}`);
+            const estado = await cargarEstadoFud();
+            avisarResultadoFud('Registro eliminado', estado);
+            await cargarRegistros(false);
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            regAccionandoId = null;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Pestaña Registro: modal de alta y edición
+    // ------------------------------------------------------------------
+
+    function vacioFormRegistro(): Record<CampoRegistro, string> {
+        const form = Object.fromEntries(
+            DEFINICIONES_REGISTRO.map((campo) => [campo.clave, ''])
+        ) as Record<CampoRegistro, string>;
+        for (const clave of CAMPOS_REGISTRO_DEFECTO_CERO) form[clave] = '0';
+        return form;
+    }
+
+    function valorFechaRegistro(valor: unknown): string {
+        const texto = textoValor(valor).trim();
+        if (!texto) return '';
+        const iso = /^(\d{4}-\d{2}-\d{2})/.exec(texto);
+        if (iso) return iso[1];
+        const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(texto);
+        if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+        return '';
+    }
+
+    function idFudRegistro(): number | null {
+        const texto = formReg.id.trim();
+        if (!/^\d+$/.test(texto)) return null;
+        const numero = Number(texto);
+        return Number.isSafeInteger(numero) && numero > 0 ? numero : null;
+    }
+
+    function aplicarDetalleRegistro(detalle: Record<string, unknown>) {
+        const siguiente = vacioFormRegistro();
+        for (const campo of DEFINICIONES_REGISTRO) {
+            const valor = detalle[campo.clave];
+            siguiente[campo.clave] =
+                campo.clave === 'FECHAREGISTRO' ? valorFechaRegistro(valor) : textoValor(valor);
+        }
+        formReg = siguiente;
+
+        const crudos = Array.isArray(detalle.seguimientos) ? detalle.seguimientos : [];
+        seguimientosReg = crudos.map((item, indice) => {
+            const registro =
+                item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+            const idCrudo = Number(registro.id);
+            const adscripCrudo = registro.adscrip;
+            const adscripNumero = Number(adscripCrudo);
+            const tieneAdscrip =
+                adscripCrudo !== null &&
+                adscripCrudo !== undefined &&
+                String(adscripCrudo).trim() !== '' &&
+                Number.isFinite(adscripNumero);
+            return {
+                id: Number.isFinite(idCrudo) ? idCrudo : indice,
+                fecha: textoValor(registro.fecha).trim() || null,
+                tipo: textoValor(registro.tipo).trim() || null,
+                comentario: textoValor(registro.comentario).trim() || null,
+                adscrip: tieneAdscrip ? adscripNumero : null,
+                usuario_nombre: textoValor(registro.usuario_nombre).trim() || null
+            };
+        });
+    }
+
+    async function cargarDetalleRegistro(id: number) {
+        const solicitud = ++detalleRegSolicitud;
+        cargandoDetalleReg = true;
+        errorCargaReg = '';
+        try {
+            const detalle = await api<Record<string, unknown>>(
+                'GET',
+                `/api/v1/registros/${id}`
+            );
+            if (solicitud !== detalleRegSolicitud) return;
+            aplicarDetalleRegistro(detalle);
+            void cargarEstadoFud();
+        } catch (error) {
+            if (solicitud !== detalleRegSolicitud) return;
+            errorCargaReg = String(error);
+            app.avisar(errorCargaReg, 'error');
+        } finally {
+            if (solicitud === detalleRegSolicitud) cargandoDetalleReg = false;
+        }
+    }
+
+    function reintentarDetalleRegistro() {
+        if (editandoRegId !== null) void cargarDetalleRegistro(editandoRegId);
+    }
+
+    function invalidarDetalleRegistro() {
+        detalleRegSolicitud += 1;
+        cargandoDetalleReg = false;
+    }
+
+    function abrirNuevoRegistro() {
+        editandoRegId = null;
+        errorFormularioReg = '';
+        errorCargaReg = '';
+        invalidarDetalleRegistro();
+        seguimientosReg = [];
+        seccionReg = 'solicitante';
+        formReg = vacioFormRegistro();
+        modalReg = true;
+    }
+
+    async function abrirEdicionRegistro(fila: FilaRegistro) {
+        editandoRegId = fila.id_db;
+        errorFormularioReg = '';
+        errorCargaReg = '';
+        seguimientosReg = [];
+        seccionReg = 'solicitante';
+        formReg = vacioFormRegistro();
+        modalReg = true;
+        await cargarDetalleRegistro(fila.id_db);
+    }
+
+    function cerrarModalReg() {
+        if (guardandoReg) return;
+        invalidarDetalleRegistro();
+        modalReg = false;
+    }
+
+    function abrirFudDesdeRegistro() {
+        const id = idFudRegistro();
+        if (id === null) return;
+        modalReg = false;
+        pestanaActiva = 'fuds';
+        menuColumnas = null;
+        filtrosAbiertos = null;
+        void abrirEdicionFud({ id });
+    }
+
+    function verDocumentosRegistro() {
+        const id = idFudRegistro();
+        if (id === null) return;
+        const folioFUD = formReg.FolioFUD.trim();
+        modalReg = false;
+        abrirDocs({ id, unico: folioFUD, folioFUD });
+    }
+
+    function construirCuerpoRegistro():
+        | { cuerpo: Record<string, unknown> }
+        | { error: string } {
+        const faltantes: string[] = [];
+        for (const clave of CAMPOS_REGISTRO_REQUERIDOS) {
+            if (!formReg[clave].trim()) faltantes.push(ETIQUETAS_REGISTRO[clave]);
+        }
+        if (faltantes.length > 0) {
+            return { error: `Complete los campos obligatorios: ${faltantes.join(', ')}.` };
+        }
+
+        const esAdmin = app.esAdministrador();
+        const cuerpo: Record<string, unknown> = {};
+        const invalidos: string[] = [];
+        for (const campo of DEFINICIONES_REGISTRO) {
+            const clave = campo.clave;
+            if (campo.soloAdmin && !esAdmin) continue;
+            const texto = formReg[clave].trim();
+            if (CAMPOS_REGISTRO_NUMERICOS.includes(clave)) {
+                if (!texto) {
+                    cuerpo[clave] = null;
+                    continue;
+                }
+                const numero = Number(texto);
+                if (!/^\d+$/.test(texto) || !Number.isSafeInteger(numero)) {
+                    invalidos.push(campo.etiqueta);
+                    continue;
+                }
+                if (clave === 'EDAD' && numero > 150) {
+                    return { error: 'La edad debe ser un número entero entre 0 y 150 años.' };
+                }
+                cuerpo[clave] = numero;
+            } else {
+                cuerpo[clave] = texto || null;
+            }
+        }
+        if (invalidos.length > 0) {
+            return { error: `Capture números enteros válidos en: ${invalidos.join(', ')}.` };
+        }
+        return { cuerpo };
+    }
+
+    async function guardarRegistro() {
+        if (guardandoReg) return;
+        errorFormularioReg = '';
+        const resultado = construirCuerpoRegistro();
+        if ('error' in resultado) {
+            errorFormularioReg = resultado.error;
+            app.avisar(errorFormularioReg, 'error');
+            return;
+        }
+        const eraEdicion = editandoRegId !== null;
+        guardandoReg = true;
+        try {
+            if (editandoRegId !== null) {
+                await api('PUT', `/api/v1/registros/${editandoRegId}`, resultado.cuerpo);
+            } else {
+                await api('POST', '/api/v1/registros', resultado.cuerpo);
+            }
+            modalReg = false;
+            if (!eraEdicion) regPagina = 1;
+            const estado = await cargarEstadoFud();
+            avisarResultadoFud(eraEdicion ? 'Registro actualizado' : 'Registro creado', estado);
+            await cargarRegistros(false);
+        } catch (error) {
+            errorFormularioReg = String(error);
+            app.avisar(errorFormularioReg, 'error');
+        } finally {
+            guardandoReg = false;
+        }
+    }
 </script>
 
 <svelte:window onclick={cerrarMenuColumnas} onkeydown={alPresionarTecla} />
@@ -2709,7 +3656,7 @@
             {/if}
         </h2>
         <p class="text-sm text-slate-500">
-            Formatos Únicos de Declaración, designaciones de asesores y catálogo de asesores.
+            Formatos Únicos de Declaración, designaciones de asesores, catálogo de asesores y registros.
         </p>
     </header>
 
@@ -2765,15 +3712,6 @@
             >
                 <Icono nombre="documento" clase="h-4 w-4" />
                 FUDs
-                {#if fudListo}
-                    <span
-                        class="insignia {pestanaVisible === 'fuds'
-                            ? 'bg-institucional-50 text-institucional-700'
-                            : 'bg-slate-100 text-slate-600'}"
-                    >
-                        {fudTotal}
-                    </span>
-                {/if}
             </button>
             {#if app.permiso('designaciones:leer')}
                 <button
@@ -2790,15 +3728,6 @@
                 >
                     <Icono nombre="lista" clase="h-4 w-4" />
                     Designaciones
-                    {#if desListo}
-                        <span
-                            class="insignia {pestanaVisible === 'designaciones'
-                                ? 'bg-institucional-50 text-institucional-700'
-                                : 'bg-slate-100 text-slate-600'}"
-                        >
-                            {desTotal}
-                        </span>
-                    {/if}
                 </button>
             {/if}
             {#if app.permiso('asesores:leer')}
@@ -2816,15 +3745,23 @@
                 >
                     <Icono nombre="persona" clase="h-4 w-4" />
                     Asesores
-                    {#if asesListo}
-                        <span
-                            class="insignia {pestanaVisible === 'asesores'
-                                ? 'bg-institucional-50 text-institucional-700'
-                                : 'bg-slate-100 text-slate-600'}"
-                        >
-                            {asesTotal}
-                        </span>
-                    {/if}
+                </button>
+            {/if}
+            {#if app.permiso('registros:leer')}
+                <button
+                    type="button"
+                    role="tab"
+                    id="tab-registro"
+                    aria-selected={pestanaVisible === 'registro'}
+                    aria-controls="panel-registro"
+                    class="inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition {pestanaVisible ===
+                    'registro'
+                        ? 'border-institucional-500 text-institucional-700'
+                        : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'}"
+                    onclick={() => cambiarPestana('registro')}
+                >
+                    <Icono nombre="lista" clase="h-4 w-4" />
+                    Registro
                 </button>
             {/if}
         </div>
@@ -3287,7 +4224,7 @@
                                                 <span
                                                     class="font-mono text-xs font-semibold text-institucional-700"
                                                 >
-                                                    {fila.unico || '—'}
+                                                    {fila.unico || fila.folioFUD || '—'}
                                                 </span>
                                                 {#if inactivo}
                                                     <span
@@ -4076,6 +5013,531 @@
                 paginas={desPaginas}
                 total={desTotal}
                 onCambiar={cambiarPaginaDes}
+            />
+        </div>
+    {:else if pestanaVisible === 'registro'}
+        <div
+            id="panel-registro"
+            role="tabpanel"
+            aria-labelledby="tab-registro"
+            class="tarjeta {menuColumnas ? 'overflow-visible' : 'overflow-hidden'}"
+            aria-busy={regCargando}
+        >
+            {#if regCargando}
+                <div class="h-0.5 w-full overflow-hidden bg-slate-100" aria-hidden="true">
+                    <div class="h-full w-1/3 animate-pulse rounded-full bg-institucional-500"></div>
+                </div>
+            {/if}
+            <div class="barra-herramientas">
+                <div class="relative min-w-0 flex-1 sm:min-w-64">
+                    <Icono
+                        nombre="buscar"
+                        clase="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    />
+                    <input
+                        class="campo border-transparent bg-slate-50 pl-9 focus:bg-white"
+                        placeholder="Buscar por CURP, registro, víctima, familiar, delito o municipio…"
+                        aria-label="Buscar registros"
+                        bind:value={filtrosReg.buscar}
+                        oninput={programarBusquedaReg}
+                        onkeydown={(evento) => {
+                            if (evento.key === 'Enter') {
+                                evento.preventDefault();
+                                buscarReg();
+                            }
+                        }}
+                    />
+                </div>
+                <BotonIcono
+                    nombre="buscar"
+                    etiqueta="Buscar"
+                    disabled={regCargando}
+                    onclick={buscarReg}
+                />
+                {#if filtrosReg.buscar}
+                    <button
+                        class="rounded-md px-2 py-1 text-xs font-medium text-institucional-600 hover:bg-institucional-50"
+                        type="button"
+                        onclick={limpiarBusquedaReg}
+                    >
+                        Limpiar
+                    </button>
+                {/if}
+                <button
+                    class="btn-secundario px-2.5 py-1.5 text-xs {filtrosAbiertos === 'registro'
+                        ? 'border-institucional-300 bg-institucional-50 text-institucional-700'
+                        : ''}"
+                    type="button"
+                    aria-expanded={filtrosAbiertos === 'registro'}
+                    aria-controls="filtros-panel-registro"
+                    onclick={() => alternarPanelFiltros('registro')}
+                >
+                    <Icono nombre="filtros" clase="h-4 w-4" />
+                    {filtrosRegActivos > 0
+                        ? `Filtros avanzados (${filtrosRegActivos})`
+                        : 'Filtros avanzados'}
+                </button>
+                <div class="ml-auto flex items-center gap-1">
+                    <div class="relative" bind:this={menuColumnasRegEl}>
+                        <button
+                            class="boton-icono {menuColumnas === 'registro'
+                                ? 'boton-icono-activo'
+                                : ''}"
+                            type="button"
+                            aria-label="Columnas visibles de registros"
+                            title="Columnas"
+                            aria-haspopup="true"
+                            aria-expanded={menuColumnas === 'registro'}
+                            onclick={() => alternarMenuColumnas('registro')}
+                        >
+                            <Icono nombre="columnas" clase="h-4 w-4" />
+                        </button>
+                        {#if menuColumnas === 'registro'}
+                            <div
+                                class="absolute right-0 z-20 mt-1 w-64 rounded-lg border border-slate-200 bg-white p-3 shadow-xl"
+                                role="group"
+                                aria-label="Columnas visibles de registros"
+                            >
+                                <div class="mb-2 flex items-center justify-between gap-2">
+                                    <p
+                                        class="text-xs font-semibold uppercase tracking-wide text-slate-500"
+                                    >
+                                        Columnas visibles
+                                    </p>
+                                    <button
+                                        class="text-xs font-medium text-institucional-600 hover:underline"
+                                        type="button"
+                                        onclick={mostrarTodasColumnasReg}
+                                    >
+                                        Mostrar todas
+                                    </button>
+                                </div>
+                                <div class="space-y-1">
+                                    {#each COLUMNAS_REG as columna}
+                                        <label class="flex items-center gap-2 text-sm text-slate-700">
+                                            <input
+                                                type="checkbox"
+                                                checked={columnasReg[columna.clave]}
+                                                disabled={columnasReg[columna.clave] &&
+                                                    columnasRegVisibles === 1}
+                                                onchange={(evento) =>
+                                                    alternarColumnaReg(
+                                                        columna.clave,
+                                                        evento.currentTarget.checked
+                                                    )}
+                                            />
+                                            {columna.etiqueta}
+                                        </label>
+                                    {/each}
+                                </div>
+                            </div>
+                        {/if}
+                    </div>
+                    <BotonIcono
+                        nombre="actualizar"
+                        etiqueta="Actualizar"
+                        disabled={regCargando}
+                        onclick={() => cargarRegistros()}
+                    />
+                    {#if app.permiso('registros:crear')}
+                        <button
+                            class="btn-primario ml-1 px-3 py-1.5 text-xs"
+                            type="button"
+                            onclick={abrirNuevoRegistro}
+                        >
+                            <Icono nombre="mas" clase="h-3.5 w-3.5" />
+                            Nuevo registro
+                        </button>
+                    {/if}
+                </div>
+            </div>
+
+            {#if filtrosRegActivos > 0}
+                <div
+                    class="flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-slate-50/60 px-3 py-2"
+                    role="group"
+                    aria-label="Filtros activos de registros"
+                >
+                    <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        Filtros activos
+                    </span>
+                    {#each resumenFiltrosReg as filtro}
+                        <span class="insignia bg-institucional-50 text-institucional-700">
+                            {filtro}
+                        </span>
+                    {/each}
+                    <button
+                        class="ml-auto text-xs font-medium text-institucional-600 hover:underline"
+                        type="button"
+                        onclick={limpiarFiltrosReg}
+                    >
+                        Limpiar filtros
+                    </button>
+                </div>
+            {/if}
+
+            <div
+                id="filtros-panel-registro"
+                class="border-b border-slate-200 bg-slate-50/60 px-3 py-3"
+                role="region"
+                aria-label="Filtros avanzados de registros"
+                hidden={filtrosAbiertos !== 'registro'}
+            >
+                <form
+                    class="space-y-3"
+                    onsubmit={(evento) => {
+                        evento.preventDefault();
+                        aplicarFiltrosReg();
+                    }}
+                >
+                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                            Con registro
+                            <select
+                                class="campo py-1.5 text-sm"
+                                bind:value={filtrosReg.con_registro}
+                            >
+                                <option value="">Cualquiera</option>
+                                <option value="true">Con registro</option>
+                                <option value="false">Sin registro</option>
+                            </select>
+                        </label>
+                        <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                            Año
+                            <select class="campo py-1.5 text-sm" bind:value={filtrosReg.year}>
+                                <option value="">Todos</option>
+                                {#each ANIOS_REGISTRO as anio}
+                                    <option value={anio}>{anio}</option>
+                                {/each}
+                                {#if filtrosReg.year && !ANIOS_REGISTRO.includes(filtrosReg.year)}
+                                    <option value={filtrosReg.year}>{filtrosReg.year}</option>
+                                {/if}
+                            </select>
+                        </label>
+                        <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                            Tipo de víctima
+                            <select
+                                class="campo py-1.5 text-sm"
+                                bind:value={filtrosReg.tipodevictima}
+                            >
+                                <option value="">Todos</option>
+                                <option value="1">1 Víctima Directa</option>
+                                <option value="2">2 Víctima Indirecta</option>
+                                <option value="3">3 Víctima Potencial</option>
+                            </select>
+                        </label>
+                        <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                            Sexo
+                            <select class="campo py-1.5 text-sm" bind:value={filtrosReg.sexo}>
+                                <option value="">Todos</option>
+                                <option value="Hombre">Hombre</option>
+                                <option value="Mujer">Mujer</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-end gap-2">
+                        <button
+                            class="btn-secundario px-3 py-1.5 text-xs"
+                            type="button"
+                            onclick={limpiarFiltrosReg}
+                        >
+                            Limpiar filtros
+                        </button>
+                        <button
+                            class="btn-secundario px-3 py-1.5 text-xs"
+                            type="button"
+                            onclick={cerrarPanelFiltros}
+                        >
+                            Cerrar
+                        </button>
+                        <button class="btn-primario px-3 py-1.5 text-xs" type="submit">
+                            Aplicar filtros
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            {#if regCargando && registros.length === 0}
+                <div class="space-y-3 p-4" aria-hidden="true">
+                    {#each Array(6) as _fila}
+                        <div class="flex items-center gap-3">
+                            <div class="h-4 w-24 animate-pulse rounded bg-slate-100"></div>
+                            <div class="h-4 flex-1 animate-pulse rounded bg-slate-100"></div>
+                            <div class="hidden h-4 w-20 animate-pulse rounded bg-slate-100 sm:block"></div>
+                            <div class="h-4 w-16 animate-pulse rounded bg-slate-100"></div>
+                        </div>
+                    {/each}
+                </div>
+                <p class="sr-only" role="status">Cargando registros…</p>
+            {:else if regError}
+                <div class="flex flex-col items-center gap-3 px-4 py-12 text-center" role="alert">
+                    <Icono nombre="alerta" clase="h-8 w-8 text-rose-500" />
+                    <div>
+                        <p class="text-sm font-medium text-slate-700">
+                            No se pudieron cargar los registros
+                        </p>
+                        <p class="mx-auto mt-1 max-w-md break-words text-xs text-rose-600">
+                            {regError}
+                        </p>
+                    </div>
+                    <button
+                        class="btn-secundario px-3 py-1.5 text-xs"
+                        type="button"
+                        onclick={() => cargarRegistros()}
+                    >
+                        Reintentar
+                    </button>
+                </div>
+            {:else if registros.length === 0}
+                <div class="flex flex-col items-center gap-2 px-4 py-12 text-center">
+                    <Icono nombre="lista" clase="h-8 w-8 text-slate-300" />
+                    <p class="text-sm font-medium text-slate-700">
+                        {filtrosRegActivos > 0 || filtrosReg.buscar.trim()
+                            ? 'No hay resultados con los filtros seleccionados.'
+                            : 'Aún no hay registros capturados'}
+                    </p>
+                    <p class="max-w-sm text-xs text-slate-500">
+                        {filtrosRegActivos > 0 || filtrosReg.buscar.trim()
+                            ? 'Pruebe con otros filtros o límpielos para ampliar la búsqueda.'
+                            : 'Cree el primer registro para comenzar.'}
+                    </p>
+                    {#if filtrosRegActivos > 0 || filtrosReg.buscar.trim()}
+                        <div class="mt-1 flex flex-wrap justify-center gap-2">
+                            {#if filtrosRegActivos > 0}
+                                <button
+                                    class="btn-secundario px-3 py-1.5 text-xs"
+                                    type="button"
+                                    onclick={limpiarFiltrosReg}
+                                >
+                                    Limpiar filtros
+                                </button>
+                            {/if}
+                            {#if filtrosReg.buscar.trim()}
+                                <button
+                                    class="btn-secundario px-3 py-1.5 text-xs"
+                                    type="button"
+                                    onclick={limpiarBusquedaReg}
+                                >
+                                    Limpiar búsqueda
+                                </button>
+                            {/if}
+                        </div>
+                    {:else if app.permiso('registros:crear')}
+                        <button
+                            class="btn-primario mt-1 px-3 py-1.5 text-xs"
+                            type="button"
+                            onclick={abrirNuevoRegistro}
+                        >
+                            <Icono nombre="mas" clase="h-3.5 w-3.5" />
+                            Nuevo registro
+                        </button>
+                    {/if}
+                </div>
+            {:else}
+                <div class="hidden max-h-[64vh] overflow-auto md:block">
+                    <table class="tabla min-w-[1120px]">
+                        <thead>
+                            <tr>
+                                {#each COLUMNAS_REG as columna (columna.clave)}
+                                    {#if columnasReg[columna.clave]}
+                                        <th>{columna.etiqueta}</th>
+                                    {/if}
+                                {/each}
+                                <th class="text-right">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {#each registros as fila (fila.id_db)}
+                                <tr>
+                                    {#each COLUMNAS_REG as columna (columna.clave)}
+                                        {#if columnasReg[columna.clave]}
+                                            {@const valor = valorColumnaReg(fila, columna.clave)}
+                                            <td
+                                                class={columna.clave === 'registro'
+                                                    ? 'whitespace-nowrap'
+                                                    : columna.clave === 'nombrevictima' ||
+                                                        columna.clave === 'delitovictima' ||
+                                                        columna.clave === 'nombredelfamiliar' ||
+                                                        columna.clave === 'MUNICIPIO' ||
+                                                        columna.clave === 'DEPENDENCIA'
+                                                      ? 'max-w-60 truncate text-xs text-slate-600'
+                                                      : 'whitespace-nowrap text-xs text-slate-600'}
+                                                title={valor}
+                                            >
+                                                {#if columna.clave === 'registro'}
+                                                    {#if app.permiso('registros:editar') &&
+                                                    valor !== '—'}
+                                                        <button
+                                                            class="font-mono text-xs font-semibold text-institucional-700 hover:underline"
+                                                            type="button"
+                                                            title="Editar registro"
+                                                            onclick={() =>
+                                                                abrirEdicionRegistro(fila)}
+                                                        >
+                                                            {valor}
+                                                        </button>
+                                                    {:else}
+                                                        <span
+                                                            class="font-mono text-xs font-semibold text-institucional-700"
+                                                        >
+                                                            {valor}
+                                                        </span>
+                                                    {/if}
+                                                {:else if columna.clave === 'id_db'}
+                                                    <span
+                                                        class="font-mono text-xs font-semibold text-slate-700"
+                                                    >
+                                                        {valor}
+                                                    </span>
+                                                {:else}
+                                                    {valor}
+                                                {/if}
+                                            </td>
+                                        {/if}
+                                    {/each}
+                                    <td class="whitespace-nowrap text-right">
+                                        <div class="flex justify-end gap-1">
+                                            {#if app.permiso('registros:editar')}
+                                                <BotonIcono
+                                                    nombre="editar"
+                                                    etiqueta={`Editar registro ${etiquetaRegistroReg(
+                                                        fila
+                                                    )}`}
+                                                    chico
+                                                    onclick={() => abrirEdicionRegistro(fila)}
+                                                />
+                                            {/if}
+                                            {#if app.permiso('registros:eliminar')}
+                                                <BotonIcono
+                                                    nombre="eliminar"
+                                                    etiqueta={`Eliminar registro ${etiquetaRegistroReg(
+                                                        fila
+                                                    )}`}
+                                                    chico
+                                                    peligro
+                                                    disabled={regAccionandoId === fila.id_db}
+                                                    onclick={() => eliminarRegistro(fila)}
+                                                />
+                                            {/if}
+                                        </div>
+                                    </td>
+                                </tr>
+                            {/each}
+                        </tbody>
+                    </table>
+                </div>
+
+                <ul class="divide-y divide-slate-100 md:hidden">
+                    {#each registros as fila (fila.id_db)}
+                        {@const registroTexto = formatearRegistroReg(fila)}
+                        <li class="space-y-2 p-3">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    {#if app.permiso('registros:editar') && registroTexto !== '—'}
+                                        <button
+                                            class="font-mono text-xs font-semibold text-institucional-700 hover:underline"
+                                            type="button"
+                                            onclick={() => abrirEdicionRegistro(fila)}
+                                        >
+                                            {registroTexto}
+                                        </button>
+                                    {:else}
+                                        <p
+                                            class="font-mono text-xs font-semibold text-institucional-700"
+                                        >
+                                            {registroTexto}
+                                        </p>
+                                    {/if}
+                                    <p class="mt-0.5 truncate text-sm font-medium text-slate-800">
+                                        {textoValor(fila.nombrevictima) || 'Sin víctima'}
+                                    </p>
+                                </div>
+                                <span
+                                    class="insignia shrink-0 bg-slate-100 font-mono text-slate-600"
+                                >
+                                    #{fila.id_db}
+                                </span>
+                            </div>
+                            <dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                                <div>
+                                    <dt class="text-slate-500">Folio FUD</dt>
+                                    <dd class="truncate font-mono text-slate-700">
+                                        {textoValor(fila.FolioFUD) || '—'}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Edad</dt>
+                                    <dd class="text-slate-700">
+                                        {textoValor(fila.EDAD) || '—'}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Sexo</dt>
+                                    <dd class="text-slate-700">
+                                        {textoValor(fila.sexocol2) || '—'}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Municipio</dt>
+                                    <dd class="truncate text-slate-700">
+                                        {textoValor(fila.MUNICIPIO) || '—'}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Control R</dt>
+                                    <dd class="text-slate-700">
+                                        {textoValor(fila.CONTROLR) || '—'}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Hojas</dt>
+                                    <dd class="text-slate-700">
+                                        {textoValor(fila.HOJAS) || '—'}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">RENAVI</dt>
+                                    <dd class="truncate text-slate-700">
+                                        {textoValor(fila.RENAVI) || '—'}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">BANAVIM</dt>
+                                    <dd class="truncate text-slate-700">
+                                        {textoValor(fila.CEDAVIM) || '—'}
+                                    </dd>
+                                </div>
+                            </dl>
+                            <div class="flex justify-end gap-1">
+                                {#if app.permiso('registros:editar')}
+                                    <BotonIcono
+                                        nombre="editar"
+                                        etiqueta={`Editar registro ${registroTexto}`}
+                                        chico
+                                        onclick={() => abrirEdicionRegistro(fila)}
+                                    />
+                                {/if}
+                                {#if app.permiso('registros:eliminar')}
+                                    <BotonIcono
+                                        nombre="eliminar"
+                                        etiqueta={`Eliminar registro ${registroTexto}`}
+                                        chico
+                                        peligro
+                                        disabled={regAccionandoId === fila.id_db}
+                                        onclick={() => eliminarRegistro(fila)}
+                                    />
+                                {/if}
+                            </div>
+                        </li>
+                    {/each}
+                </ul>
+            {/if}
+
+            <Paginacion
+                pagina={regPagina}
+                paginas={regPaginas}
+                total={regTotal}
+                onCambiar={cambiarPaginaReg}
             />
         </div>
     {:else}
@@ -5200,6 +6662,353 @@
                 </button>
             </div>
         </div>
+    </Modal>
+{/if}
+
+<!-- Modal de registro -->
+{#if modalReg}
+    <Modal
+        titulo={editandoRegId !== null ? 'Editar registro' : 'Nuevo registro'}
+        ancho={90}
+        oncerrar={cerrarModalReg}
+    >
+        {#if cargandoDetalleReg}
+            <div class="space-y-4" aria-busy="true" aria-label="Cargando registro">
+                {#each Array(2) as _seccion}
+                    <div class="rounded-xl border border-slate-200 p-5">
+                        <div class="h-4 w-40 animate-pulse rounded bg-slate-200"></div>
+                        <div class="mt-4 grid gap-3 sm:grid-cols-3">
+                            {#each Array(6) as _campo}
+                                <div class="h-9 animate-pulse rounded-lg bg-slate-100"></div>
+                            {/each}
+                        </div>
+                    </div>
+                {/each}
+            </div>
+            <p class="sr-only" role="status">Cargando datos del registro…</p>
+        {:else if errorCargaReg}
+            <div
+                class="flex flex-col items-center gap-3 rounded-xl border border-rose-200 bg-rose-50/60 px-4 py-8 text-center"
+                role="alert"
+            >
+                <Icono nombre="alerta" clase="h-8 w-8 text-rose-500" />
+                <div>
+                    <p class="text-sm font-medium text-rose-800">No se pudo cargar el registro</p>
+                    <p class="mx-auto mt-1 max-w-lg break-words text-xs text-rose-700">
+                        {errorCargaReg}
+                    </p>
+                </div>
+                <div class="flex gap-2">
+                    <button
+                        class="btn-secundario px-3 py-1.5 text-xs"
+                        type="button"
+                        onclick={cerrarModalReg}
+                    >
+                        Cerrar
+                    </button>
+                    <button
+                        class="btn-primario px-3 py-1.5 text-xs"
+                        type="button"
+                        onclick={reintentarDetalleRegistro}
+                    >
+                        Reintentar
+                    </button>
+                </div>
+            </div>
+        {:else}
+            <form
+                class="space-y-4"
+                onsubmit={(evento) => {
+                    evento.preventDefault();
+                    guardarRegistro();
+                }}
+            >
+                <nav
+                    class="sticky top-0 z-10 -mx-4 flex gap-1 overflow-x-auto border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur sm:-mx-5 sm:px-5"
+                    aria-label="Secciones del formulario de registro"
+                >
+                    {#each seccionesRegVisibles as seccion (seccion.id)}
+                        <button
+                            class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium transition {seccionReg ===
+                            seccion.id
+                                ? 'bg-institucional-50 text-institucional-700'
+                                : 'text-slate-600 hover:bg-institucional-50 hover:text-institucional-700'}"
+                            type="button"
+                            aria-current={seccionReg === seccion.id ? 'page' : undefined}
+                            onclick={() => (seccionReg = seccion.id)}
+                        >
+                            {seccion.corto}
+                        </button>
+                    {/each}
+                </nav>
+
+                {#if seccionRegDatosActual}
+                    <section class="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+                        <header class="mb-3">
+                            <h3 class="text-sm font-semibold text-slate-800">
+                                {seccionRegDatosActual.titulo}
+                            </h3>
+                            <p class="mt-0.5 text-xs text-slate-500">
+                                {seccionRegDatosActual.descripcion}
+                            </p>
+                        </header>
+                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                            {#each seccionRegDatosActual.campos as campo (campo.clave)}
+                                {@const bloqueadoAdmin =
+                                    campo.soloAdmin === true && !app.esAdministrador()}
+                                <label class="block text-sm {campo.ancho ?? ''}">
+                                    <span
+                                        class="mb-1 flex items-center gap-1 text-xs font-medium text-slate-600"
+                                    >
+                                        {campo.etiqueta}
+                                        {#if campo.requerido}
+                                            <span class="text-rose-600" aria-hidden="true">*</span>
+                                        {/if}
+                                        {#if campo.soloAdmin}
+                                            <span
+                                                class="ml-auto text-[11px] font-normal text-slate-400"
+                                            >
+                                                Solo administrador
+                                            </span>
+                                        {/if}
+                                    </span>
+                                    {#if campo.tipo === 'select'}
+                                        <select
+                                            class="campo {bloqueadoAdmin
+                                                ? 'bg-slate-100 text-slate-600'
+                                                : ''}"
+                                            disabled={bloqueadoAdmin}
+                                            aria-required={campo.requerido ? 'true' : undefined}
+                                            bind:value={formReg[campo.clave]}
+                                        >
+                                            <option value="">Sin especificar</option>
+                                            {#each campo.opciones ?? [] as opcion (opcion.valor)}
+                                                <option value={opcion.valor}>{opcion.etiqueta}</option>
+                                            {/each}
+                                            {#if formReg[campo.clave] &&
+                                            !(campo.opciones ?? []).some(
+                                                (opcion) => opcion.valor === formReg[campo.clave]
+                                            )}
+                                                <option value={formReg[campo.clave]}>
+                                                    {formReg[campo.clave]}
+                                                </option>
+                                            {/if}
+                                        </select>
+                                    {:else if campo.tipo === 'area'}
+                                        <textarea
+                                            class="campo min-h-24 resize-y {bloqueadoAdmin
+                                                ? 'bg-slate-100 text-slate-600'
+                                                : ''}"
+                                            placeholder={campo.placeholder ?? ''}
+                                            disabled={bloqueadoAdmin}
+                                            aria-required={campo.requerido ? 'true' : undefined}
+                                            bind:value={formReg[campo.clave]}
+                                        ></textarea>
+                                    {:else if campo.tipo === 'fecha'}
+                                        <input
+                                            class="campo {bloqueadoAdmin
+                                                ? 'bg-slate-100 text-slate-600'
+                                                : ''}"
+                                            type="date"
+                                            disabled={bloqueadoAdmin}
+                                            bind:value={formReg[campo.clave]}
+                                        />
+                                    {:else if campo.tipo === 'numero'}
+                                        <input
+                                            class="campo {bloqueadoAdmin
+                                                ? 'bg-slate-100 text-slate-600'
+                                                : ''}"
+                                            type="text"
+                                            inputmode="numeric"
+                                            autocomplete="off"
+                                            placeholder={campo.placeholder ?? ''}
+                                            disabled={bloqueadoAdmin}
+                                            aria-required={campo.requerido ? 'true' : undefined}
+                                            bind:value={formReg[campo.clave]}
+                                        />
+                                    {:else if campo.tipo === 'email'}
+                                        <input
+                                            class="campo {bloqueadoAdmin
+                                                ? 'bg-slate-100 text-slate-600'
+                                                : ''}"
+                                            type="email"
+                                            autocomplete="off"
+                                            placeholder={campo.placeholder ?? ''}
+                                            disabled={bloqueadoAdmin}
+                                            aria-required={campo.requerido ? 'true' : undefined}
+                                            bind:value={formReg[campo.clave]}
+                                        />
+                                    {:else}
+                                        <input
+                                            class="campo {bloqueadoAdmin
+                                                ? 'bg-slate-100 text-slate-600'
+                                                : ''}"
+                                            type="text"
+                                            autocomplete="off"
+                                            placeholder={campo.placeholder ?? ''}
+                                            disabled={bloqueadoAdmin}
+                                            aria-required={campo.requerido ? 'true' : undefined}
+                                            bind:value={formReg[campo.clave]}
+                                        />
+                                    {/if}
+                                </label>
+                            {/each}
+                        </div>
+                    </section>
+                {:else if seccionReg === 'seguimiento'}
+                    <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+                        <header>
+                            <h3 class="text-sm font-semibold text-slate-800">Seguimiento</h3>
+                            <p class="mt-0.5 text-xs text-slate-500">
+                                Historial de seguimientos registrados para este registro.
+                            </p>
+                        </header>
+                        {#if seguimientosReg.length === 0}
+                            <p
+                                class="rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center text-xs text-slate-500"
+                            >
+                                Sin seguimientos registrados.
+                            </p>
+                        {:else}
+                            <div class="max-h-[50vh] overflow-auto rounded-lg border border-slate-200">
+                                <table class="tabla min-w-[720px]">
+                                    <thead>
+                                        <tr>
+                                            <th>Fecha</th>
+                                            <th>Tipo</th>
+                                            <th>Comentario</th>
+                                            <th>Adscripción</th>
+                                            <th>Usuario</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {#each seguimientosReg as seguimiento, indice (`${seguimiento.id}-${indice}`)}
+                                            <tr>
+                                                <td
+                                                    class="whitespace-nowrap text-xs text-slate-600"
+                                                >
+                                                    {formatearFechaCorta(seguimiento.fecha)}
+                                                </td>
+                                                <td
+                                                    class="whitespace-nowrap text-xs text-slate-700"
+                                                >
+                                                    {seguimiento.tipo || '—'}
+                                                </td>
+                                                <td
+                                                    class="max-w-80 whitespace-normal break-words text-xs text-slate-700"
+                                                >
+                                                    {seguimiento.comentario || '—'}
+                                                </td>
+                                                <td
+                                                    class="whitespace-nowrap text-xs text-slate-600"
+                                                >
+                                                    {seguimiento.adscrip ?? '—'}
+                                                </td>
+                                                <td
+                                                    class="whitespace-nowrap text-xs text-slate-600"
+                                                >
+                                                    {seguimiento.usuario_nombre || '—'}
+                                                </td>
+                                            </tr>
+                                        {/each}
+                                    </tbody>
+                                </table>
+                            </div>
+                        {/if}
+                    </section>
+                {:else if seccionReg === 'formatos'}
+                    <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+                        <header>
+                            <h3 class="text-sm font-semibold text-slate-800">Formatos</h3>
+                            <p class="mt-0.5 text-xs text-slate-500">
+                                Formatos oficiales vinculados al registro.
+                            </p>
+                        </header>
+                        <p
+                            class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
+                        >
+                            La generación de formatos Word y el envío RENAVI no están disponibles en
+                            esta versión.
+                        </p>
+                        {#if idFudRegistro() === null}
+                            <p class="text-xs text-slate-500">
+                                El registro no tiene un ID de FUD vinculado.
+                            </p>
+                        {:else if app.permiso('fud:leer')}
+                            <button
+                                class="btn-secundario px-3 py-1.5 text-xs"
+                                type="button"
+                                onclick={abrirFudDesdeRegistro}
+                            >
+                                Abrir FUD
+                            </button>
+                        {/if}
+                    </section>
+                {:else if seccionReg === 'documentos'}
+                    <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+                        <header>
+                            <h3 class="text-sm font-semibold text-slate-800">Documentos</h3>
+                            <p class="mt-0.5 text-xs text-slate-500">
+                                Documentos del FUD relacionado.
+                            </p>
+                        </header>
+                        {#if idFudRegistro() === null}
+                            <p class="text-xs text-slate-500">
+                                El registro no tiene un ID de FUD vinculado.
+                            </p>
+                        {:else if app.permiso('fud_documentos:leer')}
+                            <button
+                                class="btn-secundario px-3 py-1.5 text-xs"
+                                type="button"
+                                onclick={verDocumentosRegistro}
+                            >
+                                Ver documentos
+                            </button>
+                        {:else}
+                            <p class="text-xs text-slate-500">
+                                No tiene permiso para consultar los documentos del FUD vinculado.
+                            </p>
+                        {/if}
+                    </section>
+                {/if}
+
+                {#if errorFormularioReg}
+                    <p
+                        class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700"
+                        role="alert"
+                    >
+                        {errorFormularioReg}
+                    </p>
+                {/if}
+
+                <div
+                    class="sticky bottom-0 z-10 -mx-4 flex flex-col-reverse gap-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-5 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                >
+                    <p class="text-xs text-slate-500">
+                        {editandoRegId !== null
+                            ? 'Los cambios se guardan al confirmar.'
+                            : 'Revise la información antes de crear el registro.'}
+                    </p>
+                    <div class="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+                        <button
+                            class="btn-secundario"
+                            type="button"
+                            onclick={cerrarModalReg}
+                            disabled={guardandoReg}
+                        >
+                            Cancelar
+                        </button>
+                        <button class="btn-primario" type="submit" disabled={guardandoReg}>
+                            {guardandoReg
+                                ? 'Guardando…'
+                                : editandoRegId !== null
+                                  ? 'Guardar cambios'
+                                  : 'Crear registro'}
+                        </button>
+                    </div>
+                </div>
+            </form>
+        {/if}
     </Modal>
 {/if}
 

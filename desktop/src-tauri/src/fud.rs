@@ -425,6 +425,441 @@ fn metadatos_lista(filtro: &FiltroLista) -> (i64, i64, i64) {
 }
 
 // ---------------------------------------------------------------------------
+// Registros (tabla BD_ de la base FUD)
+// ---------------------------------------------------------------------------
+
+const REGISTRO_COLUMNAS: &[&str] = &[
+    "id_db",
+    "tt",
+    "FolioFUD",
+    "sexocol2",
+    "Oficio_archivo",
+    "nombrevictima",
+    "numeroexpediente",
+    "REGISTRO",
+    "tipodevictima",
+    "tipvictima",
+    "oficio_reg",
+    "delitovictima",
+    "DREGISTRO",
+    "carpetadb",
+    "MinisterioPublico",
+    "SEXOABODADO",
+    "oficiomp",
+    "unidadespecializada",
+    "fechaoficiomp1",
+    "formula",
+    "formula1",
+    "fechaoficiomp",
+    "dependenciamp",
+    "fechamemo",
+    "memoatencion",
+    "determinacionmp",
+    "cargomp",
+    "memodireccion",
+    "nombredelfamiliar",
+    "numerodedictamen",
+    "info_gob",
+    "SEMANAL",
+    "MEDIDORES",
+    "DEPENDENCIA",
+    "id",
+    "MP",
+    "DH",
+    "sem",
+    "ARCHIVADO",
+    "Memoentregado",
+    "EDAD",
+    "GRUPOS",
+    "MUNICIPIO",
+    "grupos_e",
+    "periodistas",
+    "reg",
+    "periodistas_1",
+    "Indigena",
+    "Migrante",
+    "discapa",
+    "Express",
+    "AnioExpediente",
+    "CONTROLR",
+    "CURPSOLI",
+    "QRCURPSOLI",
+    "FECHAREGISTRO",
+    "ORDER",
+    "HOJAS",
+    "RENAVI",
+    "CEDAVIM",
+];
+
+const REGISTRO_EDITABLES: &[&str] = &[
+    "tt",
+    "FolioFUD",
+    "sexocol2",
+    "Oficio_archivo",
+    "nombrevictima",
+    "numeroexpediente",
+    "REGISTRO",
+    "tipodevictima",
+    "tipvictima",
+    "oficio_reg",
+    "delitovictima",
+    "DREGISTRO",
+    "carpetadb",
+    "MinisterioPublico",
+    "SEXOABODADO",
+    "oficiomp",
+    "unidadespecializada",
+    "fechaoficiomp1",
+    "formula",
+    "formula1",
+    "fechaoficiomp",
+    "dependenciamp",
+    "fechamemo",
+    "memoatencion",
+    "determinacionmp",
+    "cargomp",
+    "memodireccion",
+    "nombredelfamiliar",
+    "numerodedictamen",
+    "info_gob",
+    "SEMANAL",
+    "MEDIDORES",
+    "DEPENDENCIA",
+    "id",
+    "MP",
+    "DH",
+    "sem",
+    "ARCHIVADO",
+    "Memoentregado",
+    "EDAD",
+    "GRUPOS",
+    "MUNICIPIO",
+    "grupos_e",
+    "periodistas",
+    "reg",
+    "periodistas_1",
+    "Indigena",
+    "Migrante",
+    "discapa",
+    "Express",
+    "AnioExpediente",
+    "CONTROLR",
+    "CURPSOLI",
+    "QRCURPSOLI",
+    "FECHAREGISTRO",
+    "ORDER",
+    "HOJAS",
+    "RENAVI",
+    "CEDAVIM",
+];
+
+const REGISTRO_ENTEROS: &[&str] = &[
+    "numeroexpediente",
+    "REGISTRO",
+    "tipodevictima",
+    "id",
+    "EDAD",
+    "AnioExpediente",
+    "CONTROLR",
+    "HOJAS",
+];
+
+const REGISTRO_ADMIN: &[&str] = &["id", "AnioExpediente", "CONTROLR"];
+
+const REGISTRO_REQUERIDOS: &[&str] = &[
+    "fechamemo",
+    "memoatencion",
+    "ORDER",
+    "tt",
+    "EDAD",
+    "sexocol2",
+    "tipodevictima",
+    "delitovictima",
+    "MUNICIPIO",
+    "SEXOABODADO",
+];
+
+const REGISTRO_GRUPOS_DEFECTO: &[&str] = &[
+    "GRUPOS",
+    "grupos_e",
+    "periodistas_1",
+    "periodistas",
+    "Indigena",
+    "Migrante",
+    "discapa",
+];
+
+const REGISTRO_BUSQUEDA: &[&str] = &[
+    "tt",
+    "FolioFUD",
+    "nombrevictima",
+    "delitovictima",
+    "nombredelfamiliar",
+    "MUNICIPIO",
+    "RENAVI",
+    "CEDAVIM",
+    "DREGISTRO",
+    "DEPENDENCIA",
+    "sem",
+    "info_gob",
+    "ARCHIVADO",
+    "id_db",
+    "id",
+    "numeroexpediente",
+    "REGISTRO",
+    "CONTROLR",
+    "EDAD",
+    "CURPSOLI",
+];
+
+fn tipo_victima_texto(valor: i64) -> Option<&'static str> {
+    match valor {
+        1 => Some("Víctima Directa"),
+        2 => Some("Víctima Indirecta"),
+        3 => Some("Víctima Potencial"),
+        _ => None,
+    }
+}
+
+fn tipo_victima_numero(texto: &str) -> Option<i64> {
+    let texto = texto.trim().to_ascii_lowercase();
+    match texto.as_str() {
+        "1" => return Some(1),
+        "2" => return Some(2),
+        "3" => return Some(3),
+        _ => {}
+    }
+    if texto.contains("indirecta") {
+        Some(2)
+    } else if texto.contains("potencial") {
+        Some(3)
+    } else if texto.contains("directa") {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+fn normalizar_entero_registro(campo: &str, valor: &Value) -> Result<Value, FudError> {
+    match valor {
+        Value::Null => Ok(Value::Null),
+        Value::Number(numero) => {
+            if let Some(entero) = numero.as_i64() {
+                return Ok(Value::from(entero));
+            }
+            match numero.as_f64() {
+                Some(decimal)
+                    if decimal.fract() == 0.0
+                        && decimal >= i64::MIN as f64
+                        && decimal <= i64::MAX as f64 =>
+                {
+                    Ok(Value::from(decimal as i64))
+                }
+                _ => Err(FudError::solicitud_invalida(format!(
+                    "El campo {campo} debe ser un número entero"
+                ))),
+            }
+        }
+        Value::String(texto) => {
+            let texto = texto.trim();
+            if texto.is_empty() {
+                return Ok(Value::Null);
+            }
+            texto.parse::<i64>().map(Value::from).map_err(|_| {
+                FudError::solicitud_invalida(format!("El campo {campo} debe ser un número entero"))
+            })
+        }
+        _ => Err(FudError::solicitud_invalida(format!(
+            "El campo {campo} debe ser un número entero"
+        ))),
+    }
+}
+
+fn normalizar_texto_registro(campo: &str, valor: &Value) -> Result<Value, FudError> {
+    match valor {
+        Value::Null => Ok(Value::Null),
+        Value::String(texto) => {
+            let texto = texto.trim();
+            if texto.is_empty() {
+                Ok(Value::Null)
+            } else {
+                Ok(Value::String(texto.to_string()))
+            }
+        }
+        Value::Number(numero) => Ok(Value::String(numero.to_string())),
+        Value::Bool(valor) => Ok(Value::String(if *valor { "1" } else { "0" }.to_string())),
+        Value::Array(_) | Value::Object(_) => Err(FudError::solicitud_invalida(format!(
+            "El campo {campo} debe ser texto"
+        ))),
+    }
+}
+
+fn preparar_datos_registro(
+    mapa: &mut Map<String, Value>,
+    sesion: &Sesion,
+    es_creacion: bool,
+) -> Result<(), FudError> {
+    let mut normalizado = Map::new();
+    for columna in REGISTRO_EDITABLES {
+        if let Some(valor) = mapa.get(*columna) {
+            let valor = if REGISTRO_ENTEROS.contains(columna) {
+                normalizar_entero_registro(columna, valor)?
+            } else {
+                normalizar_texto_registro(columna, valor)?
+            };
+            normalizado.insert((*columna).to_string(), valor);
+        }
+    }
+    if !sesion.es_administrador() {
+        for columna in REGISTRO_ADMIN {
+            normalizado.remove(*columna);
+        }
+    }
+
+    let tipo_desde_entero = match normalizado.get("tipodevictima") {
+        Some(Value::Number(numero)) => numero.as_i64(),
+        _ => None,
+    };
+    let tipo_desde_texto = normalizado
+        .get("tipvictima")
+        .and_then(Value::as_str)
+        .and_then(tipo_victima_numero);
+    let tipo = match (tipo_desde_entero, tipo_desde_texto) {
+        (Some(valor), _) => Some(valor),
+        (None, Some(valor)) => Some(valor),
+        (None, None) => match normalizado.get("tipodevictima") {
+            Some(Value::Null) | None => {
+                if normalizado.contains_key("tipvictima") {
+                    return Err(FudError::solicitud_invalida(
+                        "El campo tipodevictima debe ser 1, 2 o 3",
+                    ));
+                }
+                None
+            }
+            _ => {
+                return Err(FudError::solicitud_invalida(
+                    "El campo tipodevictima debe ser 1, 2 o 3",
+                ))
+            }
+        },
+    };
+    if let Some(tipo) = tipo {
+        let Some(texto) = tipo_victima_texto(tipo) else {
+            return Err(FudError::solicitud_invalida(
+                "El campo tipodevictima debe ser 1, 2 o 3",
+            ));
+        };
+        normalizado.insert("tipodevictima".into(), json!(tipo));
+        normalizado.insert("tipvictima".into(), json!(texto));
+    }
+
+    if let Some(edad) = normalizado.get("EDAD").and_then(Value::as_i64) {
+        if !(0..=150).contains(&edad) {
+            return Err(FudError::inprocesable(
+                "La edad debe ser un número entero entre 0 y 150 años",
+            ));
+        }
+    }
+
+    if es_creacion {
+        for columna in REGISTRO_GRUPOS_DEFECTO {
+            if matches!(normalizado.get(*columna), None | Some(Value::Null)) {
+                normalizado.insert((*columna).to_string(), json!("0"));
+            }
+        }
+        if matches!(normalizado.get("HOJAS"), None | Some(Value::Null)) {
+            normalizado.insert("HOJAS".into(), json!(0));
+        }
+    }
+
+    for columna in REGISTRO_REQUERIDOS {
+        let valor = normalizado.get(*columna);
+        if es_creacion {
+            if matches!(valor, None | Some(Value::Null)) {
+                return Err(FudError::inprocesable(format!(
+                    "El campo {columna} es obligatorio"
+                )));
+            }
+        } else if matches!(valor, Some(Value::Null)) {
+            return Err(FudError::inprocesable(format!(
+                "El campo {columna} es obligatorio"
+            )));
+        }
+    }
+
+    if !es_creacion && normalizado.is_empty() {
+        return Err(FudError::inprocesable("No hay campos para actualizar"));
+    }
+
+    *mapa = normalizado;
+    Ok(())
+}
+
+async fn siguiente_id_bd(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+    let tabla = "\"BD_\"";
+    let secuencia: Option<String> =
+        sqlx::query_scalar("SELECT pg_get_serial_sequence($1, 'id_db')")
+            .bind(tabla)
+            .fetch_one(&mut *conn)
+            .await?;
+    if let Some(secuencia) = secuencia.filter(|valor| !valor.is_empty()) {
+        let fila = sqlx::query(&format!("SELECT last_value, is_called FROM {secuencia}"))
+            .fetch_one(&mut *conn)
+            .await?;
+        let ultimo: i64 = fila.try_get(0)?;
+        let usado: bool = fila.try_get(1)?;
+        let maximo: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(\"id_db\"), 0)::bigint FROM \"BD_\"",
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        if ultimo < maximo || (ultimo == maximo && !usado) {
+            sqlx::query("SELECT setval($1::regclass, $2, true)")
+                .bind(&secuencia)
+                .bind(maximo)
+                .execute(&mut *conn)
+                .await?;
+        }
+        return sqlx::query_scalar("SELECT nextval($1::regclass)::bigint")
+            .bind(&secuencia)
+            .fetch_one(&mut *conn)
+            .await;
+    }
+    sqlx::query_scalar("SELECT COALESCE(MAX(\"id_db\"), 0)::bigint + 1 FROM \"BD_\"")
+        .fetch_one(&mut *conn)
+        .await
+}
+
+async fn actualizar_registro_bd(
+    conn: &mut PgConnection,
+    id_db: i64,
+    datos: &Map<String, Value>,
+) -> Result<Option<Value>, FudError> {
+    let seleccion = filtrar_mapa(datos, REGISTRO_EDITABLES);
+    if seleccion.is_empty() {
+        return Err(FudError::inprocesable("No hay campos para actualizar"));
+    }
+    let usadas = filtro_columnas(&seleccion, REGISTRO_EDITABLES);
+    let asignaciones = usadas
+        .iter()
+        .map(|columna| format!("{} = r.{}", ident(columna), ident(columna)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "UPDATE \"BD_\" AS t SET {asignaciones} \
+         FROM jsonb_populate_record(NULL::\"BD_\", $1::jsonb) r \
+         WHERE t.\"id_db\" = $2 RETURNING to_jsonb(t)::text"
+    );
+    let texto: Option<String> = sqlx::query_scalar(&sql)
+        .bind(Value::Object(seleccion).to_string())
+        .bind(id_db)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(error_datos)?;
+    Ok(texto.map(parsear_json))
+}
+
+// ---------------------------------------------------------------------------
 // FUDs
 // ---------------------------------------------------------------------------
 
@@ -697,6 +1132,23 @@ struct FiltroLista {
     enviado: Option<bool>,
     con_designaciones: Option<bool>,
     sexo: Option<SexoAsesorFiltro>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct FiltroRegistros {
+    buscar: Option<String>,
+    con_registro: Option<bool>,
+    year: Option<i32>,
+    tipodevictima: Option<i32>,
+    sexo: Option<String>,
+    pagina: Option<i64>,
+    tamano: Option<i64>,
+}
+
+fn metadatos_registros(filtro: &FiltroRegistros) -> (i64, i64, i64) {
+    let pagina = filtro.pagina.unwrap_or(1).clamp(1, 1_000_000);
+    let tamano = filtro.tamano.unwrap_or(20).clamp(1, 100);
+    (pagina, tamano, (pagina - 1) * tamano)
 }
 
 const FUD_SELECT: &str = "SELECT (to_jsonb(f) || jsonb_build_object(\
@@ -2574,6 +3026,199 @@ async fn eliminar_designacion(
 }
 
 // ---------------------------------------------------------------------------
+// Registros (tabla BD_)
+// ---------------------------------------------------------------------------
+
+async fn asegurar_tabla_registros(pool: &PgPool) -> Result<(), FudError> {
+    let existe: bool = sqlx::query_scalar("SELECT to_regclass('\"BD_\"') IS NOT NULL")
+        .fetch_one(pool)
+        .await
+        .map_err(error_datos)?;
+    if !existe {
+        return Err(FudError::inprocesable(
+            "La base FUD no contiene la tabla BD_ (Registro)",
+        ));
+    }
+    Ok(())
+}
+
+async fn listar_registros(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    filtro: FiltroRegistros,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:leer")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let (pagina, tamano, offset) = metadatos_registros(&filtro);
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(|valor| format!("%{valor}%"));
+    let busqueda_sql = REGISTRO_BUSQUEDA
+        .iter()
+        .map(|columna| format!("COALESCE(b.{}::text, '') ILIKE $1", ident(columna)))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let where_sql = format!(
+        "WHERE ($1::text IS NULL OR ({busqueda_sql})) \
+         AND ($2::bool IS NULL OR (($2::bool = true AND b.\"REGISTRO\" IS NOT NULL AND b.\"REGISTRO\" > 0) \
+              OR ($2::bool = false AND (b.\"REGISTRO\" IS NULL OR b.\"REGISTRO\" = 0)))) \
+         AND ($3::int IS NULL OR b.\"CONTROLR\" = $3) \
+         AND ($4::int IS NULL OR b.\"tipodevictima\" = $4) \
+         AND ($5::text IS NULL OR lower(COALESCE(b.\"sexocol2\", '')) = lower($5::text))"
+    );
+    let sql_conteo = format!("SELECT count(*)::bigint FROM \"BD_\" b {where_sql}");
+    let total: i64 = sqlx::query_scalar(&sql_conteo)
+        .bind(buscar.as_deref())
+        .bind(filtro.con_registro)
+        .bind(filtro.year)
+        .bind(filtro.tipodevictima)
+        .bind(filtro.sexo.as_deref())
+        .fetch_one(&pool)
+        .await
+        .map_err(error_datos)?;
+    let sql = format!(
+        "SELECT to_jsonb(b)::text FROM \"BD_\" b {where_sql} \
+         ORDER BY b.\"id_db\" DESC LIMIT $6 OFFSET $7"
+    );
+    let filas: Vec<String> = sqlx::query_scalar(&sql)
+        .bind(buscar.as_deref())
+        .bind(filtro.con_registro)
+        .bind(filtro.year)
+        .bind(filtro.tipodevictima)
+        .bind(filtro.sexo.as_deref())
+        .bind(tamano)
+        .bind(offset)
+        .fetch_all(&pool)
+        .await
+        .map_err(error_datos)?;
+    Ok(json!({
+        "total": total,
+        "pagina": pagina,
+        "tamano": tamano,
+        "elementos": filas.into_iter().map(parsear_json).collect::<Vec<_>>(),
+    }))
+}
+
+async fn detalle_registro(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id_db: i64,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:leer")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let fila: Option<String> = sqlx::query_scalar(
+        "SELECT to_jsonb(b)::text FROM \"BD_\" b WHERE b.\"id_db\" = $1",
+    )
+    .bind(id_db)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?;
+    let mut registro = fila
+        .map(parsear_json)
+        .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
+    let fud_id = registro
+        .as_object()
+        .and_then(|objeto| objeto_a_i64(objeto, "id"));
+    let seguimientos = match fud_id {
+        Some(fud_id) => {
+            let resultado = sqlx::query_scalar::<_, String>(
+                "SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                        'id', s.id,
+                        'fecha', s.fecha,
+                        'tipo', s.tipo,
+                        'comentario', s.comentario,
+                        'adscrip', s.adscrip,
+                        'usuario_nombre', u.name
+                    ) ORDER BY s.fecha DESC NULLS LAST, s.id DESC), '[]'::jsonb)::text
+                 FROM seguimientos s
+                 LEFT JOIN users u ON u.id = s.user_id
+                 WHERE s.fud_id = $1",
+            )
+            .bind(fud_id)
+            .fetch_one(&pool)
+            .await;
+            match resultado {
+                Ok(texto) => parsear_json(texto),
+                Err(error) => {
+                    eprintln!(
+                        "[FUD] no se pudieron cargar los seguimientos del registro {id_db}: {error}"
+                    );
+                    json!([])
+                }
+            }
+        }
+        None => json!([]),
+    };
+    if let Some(objeto) = registro.as_object_mut() {
+        objeto.insert("seguimientos".into(), seguimientos);
+    }
+    Ok(registro)
+}
+
+async fn crear_registro(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    cuerpo: Option<Value>,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:crear")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let mut datos = cuerpo_objeto(cuerpo)?;
+    preparar_datos_registro(&mut datos, sesion, true)?;
+    let mut tx = pool.begin().await.map_err(error_datos)?;
+    bloquear(&mut tx, 730_005).await.map_err(error_datos)?;
+    let id_db = siguiente_id_bd(&mut tx).await.map_err(error_datos)?;
+    datos.insert("id_db".into(), json!(id_db));
+    let fila = insertar_dinamico(&mut tx, "\"BD_\"", REGISTRO_COLUMNAS, &datos).await?;
+    tx.commit().await.map_err(error_datos)?;
+    auditar(estado, sesion, "CREAR", "registro", id_db, json!({}));
+    Ok(fila)
+}
+
+async fn actualizar_registro(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id_db: i64,
+    cuerpo: Option<Value>,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:editar")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let mut datos = cuerpo_objeto(cuerpo)?;
+    preparar_datos_registro(&mut datos, sesion, false)?;
+    let mut tx = pool.begin().await.map_err(error_datos)?;
+    bloquear(&mut tx, 730_005).await.map_err(error_datos)?;
+    let fila = actualizar_registro_bd(&mut tx, id_db, &datos)
+        .await?
+        .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
+    tx.commit().await.map_err(error_datos)?;
+    auditar(estado, sesion, "ACTUALIZAR", "registro", id_db, json!({}));
+    Ok(fila)
+}
+
+async fn eliminar_registro(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id_db: i64,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:eliminar")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let fila: Option<String> = sqlx::query_scalar(
+        "DELETE FROM \"BD_\" AS t WHERE t.\"id_db\" = $1 RETURNING to_jsonb(t)::text",
+    )
+    .bind(id_db)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?;
+    let fila = fila
+        .map(parsear_json)
+        .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
+    auditar(estado, sesion, "ELIMINAR", "registro", id_db, json!({}));
+    Ok(fila)
+}
+
+// ---------------------------------------------------------------------------
 // Configuración de la base FUD (solo administrador), guardada en SQLCipher
 // ---------------------------------------------------------------------------
 
@@ -3782,6 +4427,8 @@ enum RutaFud {
     Asesor(i64),
     Designaciones(FiltroLista),
     Designacion(i64),
+    Registros(FiltroRegistros),
+    Registro(i64),
     Configuracion,
     ConfiguracionProbar,
     ConfiguracionS3Probar,
@@ -3978,6 +4625,83 @@ fn parsear_filtro(consulta: Option<&str>) -> Result<FiltroLista, FudError> {
     Ok(filtro)
 }
 
+fn parsear_filtro_registros(consulta: Option<&str>) -> Result<FiltroRegistros, FudError> {
+    let mut filtro = FiltroRegistros::default();
+    let Some(consulta) = consulta else {
+        return Ok(filtro);
+    };
+    for (clave, valor) in url::form_urlencoded::parse(consulta.as_bytes()) {
+        let valor = valor.trim();
+        match clave.as_ref() {
+            "buscar" => filtro.buscar = texto_filtro(valor),
+            "con_registro" => {
+                filtro.con_registro = if valor.is_empty() {
+                    None
+                } else {
+                    Some(parsear_booleano("con_registro", valor)?)
+                }
+            }
+            "year" => {
+                if valor.is_empty() {
+                    filtro.year = None;
+                } else {
+                    let year: i32 = parsear_numero("year", valor)?;
+                    if !(1900..=9999).contains(&year) {
+                        return Err(FudError::solicitud_invalida(
+                            "Parámetros inválidos: year",
+                        ));
+                    }
+                    filtro.year = Some(year);
+                }
+            }
+            "tipodevictima" => {
+                if valor.is_empty() {
+                    filtro.tipodevictima = None;
+                } else {
+                    let tipo: i32 = parsear_numero("tipodevictima", valor)?;
+                    if !(1..=3).contains(&tipo) {
+                        return Err(FudError::solicitud_invalida(
+                            "Parámetros inválidos: tipodevictima",
+                        ));
+                    }
+                    filtro.tipodevictima = Some(tipo);
+                }
+            }
+            "sexo" => {
+                if valor.is_empty() {
+                    filtro.sexo = None;
+                } else {
+                    filtro.sexo = Some(match valor.to_ascii_lowercase().as_str() {
+                        "hombre" => "Hombre".to_string(),
+                        "mujer" => "Mujer".to_string(),
+                        _ => {
+                            return Err(FudError::solicitud_invalida(
+                                "Parámetros inválidos: sexo",
+                            ))
+                        }
+                    });
+                }
+            }
+            "pagina" => {
+                filtro.pagina = if valor.is_empty() {
+                    None
+                } else {
+                    Some(parsear_numero("pagina", valor)?)
+                }
+            }
+            "tamano" => {
+                filtro.tamano = if valor.is_empty() {
+                    None
+                } else {
+                    Some(parsear_numero("tamano", valor)?)
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(filtro)
+}
+
 fn parsear_id(valor: &str) -> Result<i64, FudError> {
     parsear_numero("id", valor)
 }
@@ -4019,6 +4743,10 @@ fn interpretar_ruta(ruta: &str) -> Result<RutaFud, FudError> {
             Ok(RutaFud::Designaciones(parsear_filtro(consulta)?))
         }
         ["api", "v1", "designaciones", id] => Ok(RutaFud::Designacion(parsear_id(id)?)),
+        ["api", "v1", "registros"] => {
+            Ok(RutaFud::Registros(parsear_filtro_registros(consulta)?))
+        }
+        ["api", "v1", "registros", id] => Ok(RutaFud::Registro(parsear_id(id)?)),
         ["api", "v1", "fud", "configuracion"] => Ok(RutaFud::Configuracion),
         ["api", "v1", "fud", "configuracion", "probar"] => Ok(RutaFud::ConfiguracionProbar),
         ["api", "v1", "fud", "configuracion", "s3", "probar"] => {
@@ -4165,6 +4893,75 @@ fn guardar_cache(
         )
         .map_err(error_local)?;
     Ok(())
+}
+
+fn guardar_cache_registro(
+    conexion: &Connection,
+    id_db: i64,
+    objeto: &Map<String, Value>,
+) -> Result<(), FudError> {
+    let mut copia = objeto.clone();
+    copia.insert("id_db".into(), json!(id_db));
+    let datos = Value::Object(copia).to_string();
+    conexion
+        .execute(
+            "INSERT INTO fud_cache(entidad, id, padre_id, datos, actualizado_en)
+             VALUES ('registro', ?1, NULL, ?2, datetime('now'))
+             ON CONFLICT(entidad, id) DO UPDATE SET
+                padre_id = NULL,
+                datos = excluded.datos,
+                actualizado_en = excluded.actualizado_en",
+            params![id_db, datos],
+        )
+        .map_err(error_local)?;
+    Ok(())
+}
+
+fn leer_cache_registro(
+    conexion: &Connection,
+    id_db: i64,
+) -> Result<Option<Map<String, Value>>, FudError> {
+    let datos: Option<String> = conexion
+        .query_row(
+            "SELECT datos FROM fud_cache WHERE entidad = 'registro' AND id = ?1",
+            [id_db],
+            |fila| fila.get(0),
+        )
+        .optional()
+        .map_err(error_local)?;
+    let Some(datos) = datos else {
+        return Ok(None);
+    };
+    let mut objeto = match serde_json::from_str::<Value>(&datos) {
+        Ok(Value::Object(mapa)) => mapa,
+        _ => Map::new(),
+    };
+    objeto.insert("id_db".into(), json!(id_db));
+    Ok(Some(objeto))
+}
+
+fn leer_cache_registros(conexion: &Connection) -> Result<Vec<Map<String, Value>>, FudError> {
+    let mut sentencia = conexion
+        .prepare("SELECT id, datos FROM fud_cache WHERE entidad = 'registro' ORDER BY id DESC")
+        .map_err(error_local)?;
+    let filas = sentencia
+        .query_map([], |fila| {
+            let id: i64 = fila.get(0)?;
+            let datos: String = fila.get(1)?;
+            Ok((id, datos))
+        })
+        .map_err(error_local)?;
+    let mut salida = Vec::new();
+    for fila in filas {
+        let (id, datos) = fila.map_err(error_local)?;
+        let mut objeto = match serde_json::from_str::<Value>(&datos) {
+            Ok(Value::Object(mapa)) => mapa,
+            _ => Map::new(),
+        };
+        objeto.insert("id_db".into(), json!(id));
+        salida.push(objeto);
+    }
+    Ok(salida)
 }
 
 fn borrar_cache(conexion: &Connection, entidad: &str, id: i64) -> Result<(), FudError> {
@@ -4895,6 +5692,185 @@ fn detalle_designacion_offline(
     let objeto = leer_cache_entidad_id(conexion, "designacion", id)?
         .ok_or_else(|| FudError::no_encontrado("Designación no encontrada"))?;
     let objeto = enriquecer_designacion_offline(conexion, objeto)?;
+    Ok(Value::Object(objeto))
+}
+
+fn registro_coincide_busqueda(objeto: &Map<String, Value>, aguja: &str) -> bool {
+    REGISTRO_BUSQUEDA.iter().any(|campo| {
+        objeto_valor_texto(objeto, campo)
+            .map(|texto| contiene_parcial(&texto, aguja))
+            .unwrap_or(false)
+    })
+}
+
+fn listar_registros_offline(
+    conexion: &Connection,
+    sesion: &Sesion,
+    filtro: &FiltroRegistros,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:leer")?;
+    let (pagina, tamano, offset) = metadatos_registros(filtro);
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(|valor| valor.to_lowercase());
+    let sexo = filtro
+        .sexo
+        .as_deref()
+        .map(|valor| valor.trim().to_lowercase());
+    let mut elementos = Vec::new();
+    for objeto in leer_cache_registros(conexion)? {
+        if let Some(aguja) = &buscar {
+            if !registro_coincide_busqueda(&objeto, aguja) {
+                continue;
+            }
+        }
+        if let Some(con_registro) = filtro.con_registro {
+            let tiene = objeto_a_i64(&objeto, "REGISTRO")
+                .map(|valor| valor > 0)
+                .unwrap_or(false);
+            if tiene != con_registro {
+                continue;
+            }
+        }
+        if let Some(year) = filtro.year {
+            if objeto_a_i64(&objeto, "CONTROLR") != Some(year as i64) {
+                continue;
+            }
+        }
+        if let Some(tipo) = filtro.tipodevictima {
+            if objeto_a_i64(&objeto, "tipodevictima") != Some(tipo as i64) {
+                continue;
+            }
+        }
+        if let Some(aguja) = &sexo {
+            let actual = objeto_valor_texto(&objeto, "sexocol2")
+                .map(|texto| texto.trim().to_lowercase());
+            if actual.as_deref() != Some(aguja.as_str()) {
+                continue;
+            }
+        }
+        elementos.push(Value::Object(objeto));
+    }
+    elementos.sort_by(|a, b| {
+        let id_a = a.get("id_db").and_then(valor_a_i64).unwrap_or(0);
+        let id_b = b.get("id_db").and_then(valor_a_i64).unwrap_or(0);
+        id_b.cmp(&id_a)
+    });
+    let total = elementos.len() as i64;
+    let pagina_elementos = paginar(elementos, offset, tamano);
+    Ok(json!({
+        "total": total,
+        "pagina": pagina,
+        "tamano": tamano,
+        "elementos": pagina_elementos,
+    }))
+}
+
+fn detalle_registro_offline(
+    conexion: &Connection,
+    sesion: &Sesion,
+    id_db: i64,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:leer")?;
+    let mut objeto = leer_cache_registro(conexion, id_db)?
+        .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
+    if !objeto.contains_key("seguimientos") {
+        objeto.insert("seguimientos".into(), json!([]));
+    }
+    Ok(Value::Object(objeto))
+}
+
+fn crear_registro_offline(
+    conexion: &Connection,
+    sesion: &Sesion,
+    cuerpo: Option<Value>,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:crear")?;
+    let mut datos = cuerpo_objeto(cuerpo)?;
+    preparar_datos_registro(&mut datos, sesion, true)?;
+    let id_db = siguiente_id_temporal(conexion, "registro")?;
+    let mut local = datos.clone();
+    local.insert("id_db".into(), json!(id_db));
+    guardar_cache_registro(conexion, id_db, &local)?;
+    encolar_operacion(
+        conexion,
+        sesion,
+        "POST",
+        "/api/v1/registros",
+        Some(&datos),
+        "registro",
+        Some(id_db),
+    )?;
+    auditar_conn(
+        conexion,
+        sesion,
+        "CREAR",
+        "registro",
+        id_db,
+        json!({ "offline": true }),
+    );
+    Ok(Value::Object(local))
+}
+
+fn actualizar_registro_offline(
+    conexion: &Connection,
+    sesion: &Sesion,
+    id_db: i64,
+    cuerpo: Option<Value>,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:editar")?;
+    let mut datos = cuerpo_objeto(cuerpo)?;
+    preparar_datos_registro(&mut datos, sesion, false)?;
+    let mut objeto = leer_cache_registro(conexion, id_db)?
+        .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
+    for (campo, valor) in &datos {
+        objeto.insert(campo.clone(), valor.clone());
+    }
+    guardar_cache_registro(conexion, id_db, &objeto)?;
+    encolar_operacion(
+        conexion,
+        sesion,
+        "PUT",
+        &format!("/api/v1/registros/{id_db}"),
+        Some(&datos),
+        "registro",
+        if id_db < 0 { Some(id_db) } else { None },
+    )?;
+    auditar_conn(
+        conexion,
+        sesion,
+        "ACTUALIZAR",
+        "registro",
+        id_db,
+        json!({ "offline": true }),
+    );
+    Ok(Value::Object(objeto))
+}
+
+fn eliminar_registro_offline(
+    conexion: &Connection,
+    sesion: &Sesion,
+    id_db: i64,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:eliminar")?;
+    let objeto = leer_cache_registro(conexion, id_db)?
+        .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
+    borrar_cache(conexion, "registro", id_db)?;
+    encolar_operacion(
+        conexion,
+        sesion,
+        "DELETE",
+        &format!("/api/v1/registros/{id_db}"),
+        None,
+        "registro",
+        if id_db < 0 { Some(id_db) } else { None },
+    )?;
+    auditar_conn(
+        conexion,
+        sesion,
+        "ELIMINAR",
+        "registro",
+        id_db,
+        json!({ "offline": true }),
+    );
     Ok(Value::Object(objeto))
 }
 
@@ -5735,6 +6711,21 @@ fn atender_offline(
         ("DELETE", RutaFud::Designacion(id)) => con_transaccion(&mut conexion, |c| {
             eliminar_designacion_offline(c, sesion, *id)
         }),
+        ("GET", RutaFud::Registros(filtro)) => {
+            listar_registros_offline(&conexion, sesion, filtro)
+        }
+        ("POST", RutaFud::Registros(_)) => con_transaccion(&mut conexion, |c| {
+            crear_registro_offline(c, sesion, cuerpo)
+        }),
+        ("GET", RutaFud::Registro(id_db)) => {
+            detalle_registro_offline(&conexion, sesion, *id_db)
+        }
+        ("PUT", RutaFud::Registro(id_db)) => con_transaccion(&mut conexion, |c| {
+            actualizar_registro_offline(c, sesion, *id_db, cuerpo)
+        }),
+        ("DELETE", RutaFud::Registro(id_db)) => con_transaccion(&mut conexion, |c| {
+            eliminar_registro_offline(c, sesion, *id_db)
+        }),
         _ => Err(FudError::solicitud_invalida(
             "Método no permitido para esta ruta",
         )),
@@ -5782,6 +6773,13 @@ async fn ejecutar_online(
             actualizar_designacion(estado, sesion, id, cuerpo).await
         }
         ("DELETE", RutaFud::Designacion(id)) => eliminar_designacion(estado, sesion, id).await,
+        ("GET", RutaFud::Registros(filtro)) => listar_registros(estado, sesion, filtro).await,
+        ("POST", RutaFud::Registros(_)) => crear_registro(estado, sesion, cuerpo).await,
+        ("GET", RutaFud::Registro(id_db)) => detalle_registro(estado, sesion, id_db).await,
+        ("PUT", RutaFud::Registro(id_db)) => {
+            actualizar_registro(estado, sesion, id_db, cuerpo).await
+        }
+        ("DELETE", RutaFud::Registro(id_db)) => eliminar_registro(estado, sesion, id_db).await,
         ("GET", RutaFud::Configuracion) => obtener_configuracion_fud(estado, sesion).await,
         ("PUT", RutaFud::Configuracion) => {
             guardar_configuracion_fud(estado, sesion, cuerpo).await
@@ -5883,6 +6881,23 @@ fn cachear_documento_online(
     }
     guardar_cache(conexion, "documento", id, fud_id, &combinado)?;
     Ok(fud_id)
+}
+
+fn cachear_registro_online(
+    conexion: &Connection,
+    elemento: &Value,
+) -> Result<(), FudError> {
+    let Some(objeto) = elemento.as_object() else {
+        return Ok(());
+    };
+    let Some(id_db) = objeto_a_i64(objeto, "id_db") else {
+        return Ok(());
+    };
+    let mut combinado = leer_cache_registro(conexion, id_db)?.unwrap_or_default();
+    for (campo, valor) in objeto {
+        combinado.insert(campo.clone(), valor.clone());
+    }
+    guardar_cache_registro(conexion, id_db, &combinado)
 }
 
 fn cachear_respuesta_online(
@@ -5996,6 +7011,25 @@ fn intentar_cachear_respuesta_online(
         ("GET", RutaFud::Designacion(_)) => {
             cachear_designacion_online(&conexion, sesion, respuesta)?;
         }
+        ("GET", RutaFud::Registros(_)) => {
+            if let Some(elementos) = respuesta.get("elementos").and_then(Value::as_array) {
+                for elemento in elementos {
+                    cachear_registro_online(&conexion, elemento)?;
+                }
+            }
+        }
+        ("GET", RutaFud::Registro(_))
+        | ("POST", RutaFud::Registros(_))
+        | ("PUT", RutaFud::Registro(_)) => {
+            cachear_registro_online(&conexion, respuesta)?;
+        }
+        ("DELETE", RutaFud::Registro(id_db)) => {
+            let id_db = respuesta
+                .get("id_db")
+                .and_then(valor_a_i64)
+                .unwrap_or(*id_db);
+            borrar_cache(&conexion, "registro", id_db)?;
+        }
         _ => {}
     }
     Ok(())
@@ -6091,6 +7125,13 @@ fn reescribir_ruta(ruta: &str, mapas: &HashMap<String, HashMap<i64, MapaIds>>) -
                     }
                 }
             }
+            "registros" => {
+                if let Ok(id) = partes[4].parse::<i64>() {
+                    if let Some(mapa) = mapas.get("registro").and_then(|mapa| mapa.get(&id)) {
+                        partes[4] = mapa.real_id.to_string();
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -6182,6 +7223,16 @@ fn extraer_doc_id_ruta(ruta: &str) -> Option<i64> {
     }
 }
 
+fn extraer_registro_id_ruta(ruta: &str) -> Option<i64> {
+    let camino = ruta.split('?').next().unwrap_or(ruta);
+    let segmentos: Vec<&str> = camino.split('/').filter(|valor| !valor.is_empty()).collect();
+    if segmentos.len() >= 4 && segmentos[0] == "api" && segmentos[2] == "registros" {
+        segmentos[3].parse().ok()
+    } else {
+        None
+    }
+}
+
 fn insertar_respuesta_cache(
     conexion: &Connection,
     sesion: &Sesion,
@@ -6190,6 +7241,13 @@ fn insertar_respuesta_cache(
     padre_forzado: Option<i64>,
     objeto: &Map<String, Value>,
 ) -> Result<(), FudError> {
+    if entidad == "registro" {
+        let mut combinado = leer_cache_registro(conexion, id)?.unwrap_or_default();
+        for (campo, valor) in objeto {
+            combinado.insert(campo.clone(), valor.clone());
+        }
+        return guardar_cache_registro(conexion, id, &combinado);
+    }
     let mut combinado = leer_cache_entidad_id(conexion, entidad, id)?.unwrap_or_default();
     for (campo, valor) in objeto {
         combinado.insert(campo.clone(), valor.clone());
@@ -6318,7 +7376,8 @@ fn aplicar_exito_sync(
             let objeto_respuesta = respuesta.as_object().ok_or_else(|| {
                 FudError::interno("La respuesta del servidor no es un objeto JSON")
             })?;
-            let real_id = objeto_a_i64(objeto_respuesta, "id").ok_or_else(|| {
+            let campo_id = if entidad == "registro" { "id_db" } else { "id" };
+            let real_id = objeto_a_i64(objeto_respuesta, campo_id).ok_or_else(|| {
                 FudError::interno("La respuesta del servidor no incluye el identificador")
             })?;
             let real_ref = if entidad == "asesor" {
@@ -6451,8 +7510,21 @@ fn aplicar_exito_sync(
         return Ok(());
     }
 
+    if metodo == "DELETE" && entidad == "registro" {
+        let id_db = respuesta
+            .get("id_db")
+            .and_then(valor_a_i64)
+            .or_else(|| extraer_registro_id_ruta(&fila.ruta))
+            .or(fila.temp_id);
+        if let Some(id_db) = id_db {
+            borrar_cache(conexion, "registro", id_db)?;
+        }
+        return Ok(());
+    }
+
     if let Some(objeto) = respuesta.as_object() {
-        if let Some(id) = objeto_a_i64(objeto, "id") {
+        let campo_id = if entidad == "registro" { "id_db" } else { "id" };
+        if let Some(id) = objeto_a_i64(objeto, campo_id) {
             let padre_forzado = match entidad {
                 "documento" | "designacion" => objeto_a_i64(objeto, "fud_id"),
                 _ => None,
@@ -9563,6 +10635,26 @@ mod pruebas {
             interpretar_ruta("/api/v1/designaciones/3").unwrap(),
             RutaFud::Designacion(3)
         ));
+        let ruta = interpretar_ruta(
+            "/api/v1/registros?buscar=Ana&con_registro=true&year=2026&tipodevictima=2&sexo=mujer&pagina=3&tamano=10",
+        )
+        .unwrap();
+        match ruta {
+            RutaFud::Registros(filtro) => {
+                assert_eq!(filtro.buscar.as_deref(), Some("Ana"));
+                assert_eq!(filtro.con_registro, Some(true));
+                assert_eq!(filtro.year, Some(2026));
+                assert_eq!(filtro.tipodevictima, Some(2));
+                assert_eq!(filtro.sexo.as_deref(), Some("Mujer"));
+                assert_eq!(filtro.pagina, Some(3));
+                assert_eq!(filtro.tamano, Some(10));
+            }
+            otra => panic!("ruta inesperada: {otra:?}"),
+        }
+        assert!(matches!(
+            interpretar_ruta("/api/v1/registros/8").unwrap(),
+            RutaFud::Registro(8)
+        ));
         assert!(matches!(
             interpretar_ruta("/api/v1/fud/configuracion").unwrap(),
             RutaFud::Configuracion
@@ -9590,6 +10682,413 @@ mod pruebas {
         assert!(interpretar_ruta("/api/v1/fuds?pagina=abc").is_err());
         assert!(interpretar_ruta("/api/v1/fuds?status=quizas").is_err());
         assert!(interpretar_ruta("/api/v1/fuds?year=2026.5").is_err());
+        assert!(interpretar_ruta("/api/v1/registros/abc").is_err());
+        assert!(interpretar_ruta("/api/v1/registros/1/extra").is_err());
+        assert!(interpretar_ruta("/api/v1/registros?con_registro=quizas").is_err());
+        assert!(interpretar_ruta("/api/v1/registros?year=2026.5").is_err());
+        assert!(interpretar_ruta("/api/v1/registros?tipodevictima=4").is_err());
+        assert!(interpretar_ruta("/api/v1/registros?sexo=otro").is_err());
+    }
+
+    #[test]
+    fn registro_valida_campos_obligatorios_y_administrador() {
+        let sesion = sesion_prueba();
+        let mut datos = json!({
+            "fechamemo": "01 de enero de 2026",
+            "memoatencion": "Atención",
+            "ORDER": "Víctima",
+            "tt": "CURP123",
+            "EDAD": "30",
+            "sexocol2": "Mujer",
+            "tipodevictima": 2,
+            "delitovictima": "Robo",
+            "MUNICIPIO": "Centro",
+            "SEXOABODADO": "Hombre",
+            "id": 77,
+            "AnioExpediente": 2026,
+            "CONTROLR": 2026,
+            "REGISTRO": "12",
+            "HOJAS": "3"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        preparar_datos_registro(&mut datos, &sesion, true).unwrap();
+        assert!(!datos.contains_key("id"));
+        assert!(!datos.contains_key("AnioExpediente"));
+        assert!(!datos.contains_key("CONTROLR"));
+        assert_eq!(datos["EDAD"], 30);
+        assert_eq!(datos["REGISTRO"], 12);
+        assert_eq!(datos["HOJAS"], 3);
+        assert_eq!(datos["tipodevictima"], 2);
+        assert_eq!(datos["tipvictima"], "Víctima Indirecta");
+        assert_eq!(datos["GRUPOS"], "0");
+        assert_eq!(datos["discapa"], "0");
+
+        let admin = sesion_admin_prueba();
+        let mut datos_admin = json!({
+            "fechamemo": "x",
+            "memoatencion": "y",
+            "ORDER": "MP",
+            "tt": "C",
+            "EDAD": 1,
+            "sexocol2": "Hombre",
+            "tipvictima": "Víctima Directa",
+            "delitovictima": "d",
+            "MUNICIPIO": "m",
+            "SEXOABODADO": "Hombre",
+            "id": 77,
+            "AnioExpediente": 2026,
+            "CONTROLR": 2026
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        preparar_datos_registro(&mut datos_admin, &admin, true).unwrap();
+        assert_eq!(datos_admin["id"], 77);
+        assert_eq!(datos_admin["AnioExpediente"], 2026);
+        assert_eq!(datos_admin["CONTROLR"], 2026);
+        assert_eq!(datos_admin["tipodevictima"], 1);
+        assert_eq!(datos_admin["tipvictima"], "Víctima Directa");
+
+        let mut faltante = json!({"fechamemo": "x", "memoatencion": "y"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let error = preparar_datos_registro(&mut faltante, &sesion, true).unwrap_err();
+        assert!(error.mensaje.contains("ORDER"));
+        assert!(error.mensaje.contains("obligatorio"));
+
+        let mut tipo_invalido = json!({"tipodevictima": 9})
+            .as_object()
+            .unwrap()
+            .clone();
+        let error = preparar_datos_registro(&mut tipo_invalido, &sesion, true).unwrap_err();
+        assert!(error.mensaje.contains("1, 2 o 3"));
+
+        let mut entero_invalido = json!({"EDAD": "abc"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let error = preparar_datos_registro(&mut entero_invalido, &sesion, true).unwrap_err();
+        assert!(error.mensaje.contains("número entero"));
+
+        let mut edad_fuera_de_rango = json!({"EDAD": 151})
+            .as_object()
+            .unwrap()
+            .clone();
+        let error = preparar_datos_registro(&mut edad_fuera_de_rango, &sesion, false).unwrap_err();
+        assert!(error.mensaje.contains("0 y 150"));
+
+        let mut edad_negativa = json!({"EDAD": -1})
+            .as_object()
+            .unwrap()
+            .clone();
+        let error = preparar_datos_registro(&mut edad_negativa, &sesion, false).unwrap_err();
+        assert!(error.mensaje.contains("0 y 150"));
+
+        let mut tipo_texto_invalido = json!({"tipvictima": "Otra"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let error =
+            preparar_datos_registro(&mut tipo_texto_invalido, &sesion, false).unwrap_err();
+        assert!(error.mensaje.contains("1, 2 o 3"));
+
+        let mut actualizacion = json!({"EDAD": null})
+            .as_object()
+            .unwrap()
+            .clone();
+        let error = preparar_datos_registro(&mut actualizacion, &sesion, false).unwrap_err();
+        assert!(error.mensaje.contains("EDAD"));
+
+        let mut solo_admin = json!({"id": 99, "CONTROLR": 2025})
+            .as_object()
+            .unwrap()
+            .clone();
+        let error = preparar_datos_registro(&mut solo_admin, &sesion, false).unwrap_err();
+        assert_eq!(error.mensaje, "No hay campos para actualizar");
+    }
+
+    #[test]
+    fn registro_offline_crea_actualiza_lista_detalle_y_elimina() {
+        let conexion = conexion_prueba();
+        let sesion = sesion_prueba();
+        let admin = sesion_admin_prueba();
+        let cuerpo = json!({
+            "fechamemo": "01 de enero de 2026",
+            "memoatencion": "Atención",
+            "ORDER": "Víctima",
+            "tt": "CURP1",
+            "EDAD": "30",
+            "sexocol2": "Mujer",
+            "tipodevictima": "1",
+            "delitovictima": "Robo",
+            "MUNICIPIO": "Centro",
+            "SEXOABODADO": "Hombre",
+            "id": 77,
+            "AnioExpediente": 2026,
+            "CONTROLR": 2026,
+            "REGISTRO": 0,
+            "nombrevictima": "Ana",
+            "FolioFUD": "F-1"
+        });
+        let creado = crear_registro_offline(&conexion, &admin, Some(cuerpo)).unwrap();
+        let objeto = creado.as_object().unwrap();
+        let id_db = objeto["id_db"].as_i64().unwrap();
+        assert!(id_db < 0);
+        assert_eq!(objeto["id"], 77);
+        assert_eq!(objeto["CONTROLR"], 2026);
+        assert_eq!(objeto["tipodevictima"], 1);
+        assert_eq!(objeto["tipvictima"], "Víctima Directa");
+        assert_eq!(objeto["GRUPOS"], "0");
+        assert_eq!(objeto["discapa"], "0");
+        assert_eq!(objeto["HOJAS"], 0);
+
+        let cache = leer_cache_registro(&conexion, id_db).unwrap().unwrap();
+        assert_eq!(cache["id"], 77);
+        assert_eq!(cache["id_db"], id_db);
+
+        let (ruta, entidad, temp_id, cuerpo_outbox): (String, String, Option<i64>, String) =
+            conexion
+                .query_row(
+                    "SELECT ruta, entidad, temp_id, cuerpo FROM fud_outbox
+                     WHERE entidad = 'registro' AND metodo = 'POST'",
+                    [],
+                    |fila| Ok((fila.get(0)?, fila.get(1)?, fila.get(2)?, fila.get(3)?)),
+                )
+                .unwrap();
+        assert_eq!(ruta, "/api/v1/registros");
+        assert_eq!(entidad, "registro");
+        assert_eq!(temp_id, Some(id_db));
+        let payload: Value = serde_json::from_str(&cuerpo_outbox).unwrap();
+        assert!(payload.get("id_db").is_none());
+        assert_eq!(payload["id"], 77);
+        assert_eq!(payload["CONTROLR"], 2026);
+
+        let listado = listar_registros_offline(&conexion, &sesion, &FiltroRegistros::default())
+            .unwrap();
+        assert_eq!(listado["total"], 1);
+        assert_eq!(listado["elementos"][0]["id_db"], id_db);
+
+        let buscar = FiltroRegistros {
+            buscar: Some("ana".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &buscar).unwrap()["total"],
+            1
+        );
+        let sin_match = FiltroRegistros {
+            buscar: Some("inexistente".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &sin_match).unwrap()["total"],
+            0
+        );
+
+        let sin_registro = FiltroRegistros {
+            con_registro: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &sin_registro).unwrap()["total"],
+            1
+        );
+        let con_registro = FiltroRegistros {
+            con_registro: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &con_registro).unwrap()["total"],
+            0
+        );
+        let por_year = FiltroRegistros {
+            year: Some(2026),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &por_year).unwrap()["total"],
+            1
+        );
+        let otro_year = FiltroRegistros {
+            year: Some(2025),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &otro_year).unwrap()["total"],
+            0
+        );
+        let por_tipo = FiltroRegistros {
+            tipodevictima: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &por_tipo).unwrap()["total"],
+            1
+        );
+        let por_sexo = FiltroRegistros {
+            sexo: Some("Mujer".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &por_sexo).unwrap()["total"],
+            1
+        );
+        let otro_sexo = FiltroRegistros {
+            sexo: Some("Hombre".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &otro_sexo).unwrap()["total"],
+            0
+        );
+
+        let detalle = detalle_registro_offline(&conexion, &sesion, id_db).unwrap();
+        assert_eq!(detalle["id"], 77);
+        assert_eq!(detalle["id_db"], id_db);
+        assert_eq!(detalle["seguimientos"], json!([]));
+
+        let actualizado = actualizar_registro_offline(
+            &conexion,
+            &sesion,
+            id_db,
+            Some(json!({
+                "nombrevictima": "Ana Actualizada",
+                "REGISTRO": 5,
+                "tipodevictima": "2"
+            })),
+        )
+        .unwrap();
+        assert_eq!(actualizado["id"], 77);
+        assert_eq!(actualizado["CONTROLR"], 2026);
+        assert_eq!(actualizado["REGISTRO"], 5);
+        assert_eq!(actualizado["tipodevictima"], 2);
+        assert_eq!(actualizado["tipvictima"], "Víctima Indirecta");
+        let cache = leer_cache_registro(&conexion, id_db).unwrap().unwrap();
+        assert_eq!(cache["id"], 77);
+        assert_eq!(cache["CONTROLR"], 2026);
+        assert_eq!(cache["nombrevictima"], "Ana Actualizada");
+
+        let (ruta_put, cuerpo_put): (String, String) = conexion
+            .query_row(
+                "SELECT ruta, cuerpo FROM fud_outbox
+                 WHERE entidad = 'registro' AND metodo = 'PUT'",
+                [],
+                |fila| Ok((fila.get(0)?, fila.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(ruta_put, format!("/api/v1/registros/{id_db}"));
+        let payload_put: Value = serde_json::from_str(&cuerpo_put).unwrap();
+        assert!(payload_put.get("id_db").is_none());
+        assert!(payload_put.get("id").is_none());
+        assert!(payload_put.get("CONTROLR").is_none());
+
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &con_registro).unwrap()["total"],
+            1
+        );
+        let por_tipo2 = FiltroRegistros {
+            tipodevictima: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &por_tipo2).unwrap()["total"],
+            1
+        );
+
+        let eliminado = eliminar_registro_offline(&conexion, &sesion, id_db).unwrap();
+        assert_eq!(eliminado["id"], 77);
+        assert!(leer_cache_registro(&conexion, id_db).unwrap().is_none());
+        assert!(detalle_registro_offline(&conexion, &sesion, id_db).is_err());
+        let ruta_delete: String = conexion
+            .query_row(
+                "SELECT ruta FROM fud_outbox
+                 WHERE entidad = 'registro' AND metodo = 'DELETE'",
+                [],
+                |fila| fila.get(0),
+            )
+            .unwrap();
+        assert_eq!(ruta_delete, format!("/api/v1/registros/{id_db}"));
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &FiltroRegistros::default()).unwrap()
+                ["total"],
+            0
+        );
+    }
+
+    #[test]
+    fn aplicar_exito_sync_registro_conserva_id_de_negocio_y_mapea_id_db() {
+        let conexion = conexion_prueba();
+        let sesion = sesion_prueba();
+        let mut local = Map::new();
+        local.insert("id".into(), json!(77));
+        local.insert("id_db".into(), json!(-1));
+        local.insert("nombrevictima".into(), json!("Temporal"));
+        guardar_cache_registro(&conexion, -1, &local).unwrap();
+
+        let fila_post = FilaOutbox {
+            id: 1,
+            metodo: "POST".into(),
+            ruta: "/api/v1/registros".into(),
+            cuerpo: None,
+            entidad: "registro".into(),
+            temp_id: Some(-1),
+        };
+        let respuesta_post = json!({
+            "id_db": 500,
+            "id": 77,
+            "nombrevictima": "Oficial",
+            "REGISTRO": 9,
+            "CONTROLR": 2026
+        });
+        aplicar_exito_sync(&conexion, &sesion, &fila_post, &respuesta_post).unwrap();
+        assert!(leer_cache_registro(&conexion, -1).unwrap().is_none());
+        let guardado = leer_cache_registro(&conexion, 500).unwrap().unwrap();
+        assert_eq!(guardado["id"], 77);
+        assert_eq!(guardado["id_db"], 500);
+        assert_eq!(guardado["nombrevictima"], "Oficial");
+        assert_eq!(guardado["REGISTRO"], 9);
+        let real_id: i64 = conexion
+            .query_row(
+                "SELECT real_id FROM fud_id_map WHERE entidad = 'registro' AND temp_id = -1",
+                [],
+                |fila| fila.get(0),
+            )
+            .unwrap();
+        assert_eq!(real_id, 500);
+
+        let fila_put = FilaOutbox {
+            id: 2,
+            metodo: "PUT".into(),
+            ruta: "/api/v1/registros/500".into(),
+            cuerpo: None,
+            entidad: "registro".into(),
+            temp_id: None,
+        };
+        aplicar_exito_sync(
+            &conexion,
+            &sesion,
+            &fila_put,
+            &json!({"id_db": 500, "id": 77, "nombrevictima": "Actualizado"}),
+        )
+        .unwrap();
+        let guardado = leer_cache_registro(&conexion, 500).unwrap().unwrap();
+        assert_eq!(guardado["id"], 77);
+        assert_eq!(guardado["nombrevictima"], "Actualizado");
+        assert_eq!(guardado["REGISTRO"], 9);
+
+        let fila_delete = FilaOutbox {
+            id: 3,
+            metodo: "DELETE".into(),
+            ruta: "/api/v1/registros/500".into(),
+            cuerpo: None,
+            entidad: "registro".into(),
+            temp_id: Some(-1),
+        };
+        aplicar_exito_sync(&conexion, &sesion, &fila_delete, &json!({})).unwrap();
+        assert!(leer_cache_registro(&conexion, 500).unwrap().is_none());
     }
 
     #[test]
@@ -9639,6 +11138,10 @@ mod pruebas {
                 "designaciones:crear",
                 "designaciones:editar",
                 "designaciones:eliminar",
+                "registros:leer",
+                "registros:crear",
+                "registros:editar",
+                "registros:eliminar",
                 "fud:imprimir",
             ]
             .into_iter()
@@ -10412,7 +11915,8 @@ mod pruebas {
                  VALUES ('fud', -1, NULL, 100, NULL),
                         ('asesor', -1, -1, 8, 3),
                         ('designacion', -2, NULL, 200, NULL),
-                        ('documento', -3, NULL, 300, NULL);",
+                        ('documento', -3, NULL, 300, NULL),
+                        ('registro', -4, NULL, 500, NULL);",
             )
             .unwrap();
         let mapas = cargar_mapa_ids(&conexion).unwrap();
@@ -10431,6 +11935,10 @@ mod pruebas {
         assert_eq!(
             reescribir_ruta("/api/v1/designaciones/-2", &mapas),
             "/api/v1/designaciones/200"
+        );
+        assert_eq!(
+            reescribir_ruta("/api/v1/registros/-4", &mapas),
+            "/api/v1/registros/500"
         );
         assert_eq!(
             reescribir_ruta("/api/v1/fuds?pagina=1", &mapas),

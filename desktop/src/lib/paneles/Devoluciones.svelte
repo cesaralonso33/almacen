@@ -4,14 +4,23 @@
     import { app } from '../estado.svelte';
     import BotonIcono from '../BotonIcono.svelte';
     import Icono from '../Icono.svelte';
-    import Paginacion from '../Paginacion.svelte';
-    import { POR_PAGINA, recortar, totalPaginas } from '../paginacion';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
+    import { POR_PAGINA } from '../paginacion';
 
     let devoluciones = $state<any[]>([]);
-    let pagina = $state(1);
     let buscar = $state('');
     let cargando = $state(true);
     let confirmandoId = $state<string | null>(null);
+
+    const columnas: ColumnDef<DataTableFeatures, any>[] = [
+        { accessorKey: 'numero', header: 'Expediente' },
+        { accessorKey: 'custodio', header: 'Custodio' },
+        { accessorKey: 'solicitada_en', header: 'Solicitada' },
+        { accessorKey: 'observaciones', header: 'Observaciones' },
+        { id: 'acciones', header: '', enableSorting: false }
+    ];
 
     function normalizar(valor: unknown): string {
         return String(valor ?? '')
@@ -29,9 +38,6 @@
                 .some((valor) => valor.includes(termino))
         );
     });
-    const paginas = $derived(totalPaginas(devolucionesFiltradas.length, POR_PAGINA));
-    const visibles = $derived(recortar(devolucionesFiltradas, pagina, POR_PAGINA));
-
     onMount(cargar);
 
     async function cargar() {
@@ -39,7 +45,6 @@
         try {
             const respuesta = await api<{ devoluciones: any[] }>('GET', '/api/v1/devoluciones');
             devoluciones = respuesta.devoluciones;
-            pagina = 1;
         } catch (error) {
             app.avisar(String(error), 'error');
         } finally {
@@ -94,53 +99,50 @@
                     placeholder="Buscar por expediente, custodio u observaciones…"
                     aria-label="Buscar devoluciones"
                     bind:value={buscar}
-                    oninput={() => (pagina = 1)}
                 />
             </div>
         </div>
-        <div class="overflow-x-auto"><table class="tabla min-w-[640px]">
-            <thead>
-                <tr>
-                    <th>Expediente</th>
-                    <th>Custodio</th>
-                    <th>Solicitada</th>
-                    <th>Observaciones</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-                {#each visibles as devolucion}
-                    <tr>
-                        <td class="font-medium">{devolucion.numero}</td>
-                        <td class="text-slate-600">{devolucion.custodio}</td>
-                        <td class="text-slate-500">
-                            {new Date(devolucion.solicitada_en).toLocaleString('es-MX')}
-                        </td>
-                        <td class="text-slate-500">{devolucion.observaciones ?? '—'}</td>
-                        <td class="text-right">
+        <div class="p-4">
+            <DataTable
+                data={devolucionesFiltradas}
+                columns={columnas}
+                vacio={cargando
+                    ? 'Cargando devoluciones…'
+                    : devoluciones.length === 0
+                      ? 'No hay devoluciones pendientes'
+                      : 'Sin resultados para la búsqueda'}
+                tamanoPagina={POR_PAGINA}
+                mostrarColumnas
+                claseTabla="min-w-[640px]"
+            >
+                {#snippet celda(cell)}
+                    {#if cell.column.id === 'numero'}
+                        <span class="font-medium">{cell.getValue()}</span>
+                    {:else if cell.column.id === 'custodio'}
+                        <span class="text-slate-600">{cell.getValue()}</span>
+                    {:else if cell.column.id === 'solicitada_en'}
+                        <span class="text-slate-500">
+                            {new Date(cell.row.original.solicitada_en).toLocaleString('es-MX')}
+                        </span>
+                    {:else if cell.column.id === 'observaciones'}
+                        <span class="text-slate-500">
+                            {cell.row.original.observaciones ?? '—'}
+                        </span>
+                    {:else if cell.column.id === 'acciones'}
+                        <div class="text-right">
                             <button
                                 class="btn-primario px-2.5 py-1 text-xs"
                                 disabled={confirmandoId !== null}
-                                onclick={() => confirmar(devolucion.id)}
+                                onclick={() => confirmar(cell.row.original.id)}
                             >
-                                {confirmandoId === devolucion.id
+                                {confirmandoId === cell.row.original.id
                                     ? 'Confirmando…'
                                     : 'Acusar recepción'}
                             </button>
-                        </td>
-                    </tr>
-                {/each}
-                {#if devolucionesFiltradas.length === 0}
-                    <tr><td colspan="5" class="py-8 text-center text-slate-400">
-                        {cargando
-                            ? 'Cargando devoluciones…'
-                            : devoluciones.length === 0
-                              ? 'No hay devoluciones pendientes'
-                              : 'Sin resultados para la búsqueda'}
-                    </td></tr>
-                {/if}
-            </tbody>
-        </table></div>
-        <Paginacion {pagina} {paginas} total={devolucionesFiltradas.length} onCambiar={(valor) => (pagina = valor)} />
+                        </div>
+                    {/if}
+                {/snippet}
+            </DataTable>
+        </div>
     </div>
 </div>

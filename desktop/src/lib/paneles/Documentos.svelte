@@ -7,6 +7,9 @@
     import Icono from '../Icono.svelte';
     import Modal from '../Modal.svelte';
     import Paginacion from '../Paginacion.svelte';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
     import { totalPaginas } from '../paginacion';
 
     const TAMANO = 20;
@@ -42,6 +45,13 @@
     let modoOffline = $state(false);
 
     const paginas = $derived(totalPaginas(total, TAMANO));
+    const columnas: ColumnDef<DataTableFeatures, any>[] = [
+        { accessorKey: 'titulo', header: 'Documento' },
+        { accessorKey: 'archivo_nombre', header: 'Archivo' },
+        { accessorKey: 'sync_estado', header: 'Microsoft To Do' },
+        { accessorKey: 'actualizado_en', header: 'Actualizado' },
+        { id: 'acciones', header: '', enableSorting: false }
+    ];
     const filtrosActivos = $derived([filtros.buscar, filtros.sync_estado].filter(Boolean).length);
 
     onMount(cargar);
@@ -470,107 +480,102 @@
             </p>
         {/if}
         <div class="max-h-[62vh] overflow-auto">
-            <table class="tabla hidden min-w-[900px] md:table">
-                <thead>
-                    <tr>
-                        <th>Documento</th>
-                        <th>Archivo</th>
-                        <th>Microsoft To Do</th>
-                        <th>Actualizado</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {#each registros as registro (registro.id)}
-                        <tr>
-                            <td class="max-w-md">
-                                <p class="font-medium text-slate-800">{registro.titulo}</p>
-                                {#if registro.descripcion}
+            <div class="hidden p-4 md:block">
+                <DataTable
+                    data={registros}
+                    columns={columnas}
+                    vacio={cargando
+                        ? 'Cargando documentos…'
+                        : 'No hay documentos con esos filtros.'}
+                    paginar={false}
+                    ordenar={false}
+                    mostrarColumnas
+                    claseTabla="min-w-[900px]"
+                >
+                    {#snippet celda(cell)}
+                        {#if cell.column.id === 'titulo'}
+                            <div class="max-w-md">
+                                <p class="font-medium text-slate-800">
+                                    {cell.row.original.titulo}
+                                </p>
+                                {#if cell.row.original.descripcion}
                                     <p class="mt-0.5 line-clamp-2 text-xs text-slate-500">
-                                        {registro.descripcion}
+                                        {cell.row.original.descripcion}
                                     </p>
                                 {/if}
-                            </td>
-                            <td>
-                                {#if registro.tiene_archivo}
-                                    <div class="flex items-center gap-2">
-                                        <span class="max-w-44 truncate text-xs text-slate-600">
-                                            {registro.archivo_nombre}
-                                        </span>
-                                        <span class="text-[11px] text-slate-400">
-                                            {formatearTamano(registro.archivo_tamano)}
-                                        </span>
-                                    </div>
-                                {:else}
-                                    <span class="text-xs text-slate-400">Sin archivo</span>
-                                {/if}
-                            </td>
-                            <td>
-                                {#if registro.local_pendiente}
-                                    <span
-                                        class="insignia bg-amber-100 text-amber-800"
-                                        title="Guardado en este equipo; se enviará al servidor cuando haya conexión"
-                                    >
-                                        Pendiente de sincronizar
+                            </div>
+                        {:else if cell.column.id === 'archivo_nombre'}
+                            {#if cell.row.original.tiene_archivo}
+                                <div class="flex items-center gap-2">
+                                    <span class="max-w-44 truncate text-xs text-slate-600">
+                                        {cell.row.original.archivo_nombre}
                                     </span>
-                                {:else}
-                                    <span class="insignia {claseSync(registro.sync_estado)}">
-                                        {etiquetaSync(registro.sync_estado)}
+                                    <span class="text-[11px] text-slate-400">
+                                        {formatearTamano(cell.row.original.archivo_tamano)}
                                     </span>
-                                {/if}
-                                {#if registro.sync_error}
-                                    <p
-                                        class="mt-1 max-w-56 truncate text-[11px] text-rose-600"
-                                        title={registro.sync_error}
-                                    >
-                                        {registro.sync_error}
-                                    </p>
-                                {/if}
-                            </td>
-                            <td class="whitespace-nowrap text-xs text-slate-500">
-                                {formatearFecha(registro.actualizado_en)}
-                            </td>
-                            <td class="whitespace-nowrap text-right">
-                                <div class="flex justify-end gap-1">
-                                    {#if registro.tiene_archivo}
-                                        <BotonIcono
-                                            nombre="descargar"
-                                            etiqueta={`Descargar archivo de ${registro.titulo}`}
-                                            chico
-                                            onclick={() => descargar(registro)}
-                                        />
-                                    {/if}
-                                    {#if app.permiso('documentos:editar')}
-                                        <BotonIcono
-                                            nombre="editar"
-                                            etiqueta={`Editar ${registro.titulo}`}
-                                            chico
-                                            onclick={() => abrirEdicion(registro)}
-                                        />
-                                    {/if}
-                                    {#if app.permiso('documentos:eliminar')}
-                                        <BotonIcono
-                                            nombre="eliminar"
-                                            etiqueta={`Eliminar ${registro.titulo}`}
-                                            chico
-                                            peligro
-                                            onclick={() => eliminar(registro)}
-                                        />
-                                    {/if}
                                 </div>
-                            </td>
-                        </tr>
-                    {:else}
-                        <tr>
-                            <td colspan="5" class="py-10 text-center text-sm text-slate-500">
-                                {cargando
-                                    ? 'Cargando documentos…'
-                                    : 'No hay documentos con esos filtros.'}
-                            </td>
-                        </tr>
-                    {/each}
-                </tbody>
-            </table>
+                            {:else}
+                                <span class="text-xs text-slate-400">Sin archivo</span>
+                            {/if}
+                        {:else if cell.column.id === 'sync_estado'}
+                            {#if cell.row.original.local_pendiente}
+                                <span
+                                    class="insignia bg-amber-100 text-amber-800"
+                                    title="Guardado en este equipo; se enviará al servidor cuando haya conexión"
+                                >
+                                    Pendiente de sincronizar
+                                </span>
+                            {:else}
+                                <span
+                                    class="insignia {claseSync(cell.row.original.sync_estado)}"
+                                >
+                                    {etiquetaSync(cell.row.original.sync_estado)}
+                                </span>
+                            {/if}
+                            {#if cell.row.original.sync_error}
+                                <p
+                                    class="mt-1 max-w-56 truncate text-[11px] text-rose-600"
+                                    title={cell.row.original.sync_error}
+                                >
+                                    {cell.row.original.sync_error}
+                                </p>
+                            {/if}
+                        {:else if cell.column.id === 'actualizado_en'}
+                            <span class="whitespace-nowrap text-xs text-slate-500">
+                                {formatearFecha(cell.row.original.actualizado_en)}
+                            </span>
+                        {:else if cell.column.id === 'acciones'}
+                            <div class="flex justify-end gap-1">
+                                {#if cell.row.original.tiene_archivo}
+                                    <BotonIcono
+                                        nombre="descargar"
+                                        etiqueta={`Descargar archivo de ${cell.row.original.titulo}`}
+                                        chico
+                                        onclick={() => descargar(cell.row.original)}
+                                    />
+                                {/if}
+                                {#if app.permiso('documentos:editar')}
+                                    <BotonIcono
+                                        nombre="editar"
+                                        etiqueta={`Editar ${cell.row.original.titulo}`}
+                                        chico
+                                        onclick={() => abrirEdicion(cell.row.original)}
+                                    />
+                                {/if}
+                                {#if app.permiso('documentos:eliminar')}
+                                    <BotonIcono
+                                        nombre="eliminar"
+                                        etiqueta={`Eliminar ${cell.row.original.titulo}`}
+                                        chico
+                                        peligro
+                                        onclick={() => eliminar(cell.row.original)}
+                                    />
+                                {/if}
+                            </div>
+                        {/if}
+                    {/snippet}
+                </DataTable>
+            </div>
 
             <ul class="divide-y divide-slate-100 md:hidden">
                 {#each registros as registro (registro.id)}

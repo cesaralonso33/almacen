@@ -2,6 +2,10 @@
     import { api } from './api';
     import { app } from './estado.svelte';
     import Modal from './Modal.svelte';
+    import { Button } from '$lib/components/ui/button/index.js';
+    import { Input } from '$lib/components/ui/input/index.js';
+    import { Label } from '$lib/components/ui/label/index.js';
+    import Icono from './Icono.svelte';
 
     let { oncerrar }: { oncerrar: () => void } = $props();
 
@@ -42,32 +46,56 @@
 
 <Modal titulo="Cambiar contraseña" {oncerrar}>
     <form class="space-y-4" onsubmit={guardar}>
-        <label class="block text-sm">
-            <span class="mb-1 block font-medium text-slate-600">Contraseña actual</span>
-            <input class="campo" type="password" autocomplete="current-password" bind:value={actual} required />
-        </label>
+        <div class="space-y-2">
+            <Label for="password-actual">Contraseña actual</Label>
+            <Input
+                id="password-actual"
+                type="password"
+                autocomplete="current-password"
+                bind:value={actual}
+                required
+            />
+        </div>
 
-        <label class="block text-sm">
-            <span class="mb-1 block font-medium text-slate-600">Nueva contraseña</span>
-            <input class="campo" type="password" autocomplete="new-password" bind:value={nueva} required />
-            <span class="mt-1 block text-xs text-slate-500">Mínimo 12 caracteres.</span>
-        </label>
+        <div class="space-y-2">
+            <Label for="password-nueva">Nueva contraseña</Label>
+            <Input
+                id="password-nueva"
+                type="password"
+                autocomplete="new-password"
+                bind:value={nueva}
+                required
+            />
+            <p class="text-xs text-muted-foreground">Mínimo 12 caracteres.</p>
+        </div>
 
-        <label class="block text-sm">
-            <span class="mb-1 block font-medium text-slate-600">Confirmar nueva contraseña</span>
-            <input class="campo" type="password" autocomplete="new-password" bind:value={confirmar} required />
-        </label>
+        <div class="space-y-2">
+            <Label for="password-confirmar">Confirmar nueva contraseña</Label>
+            <Input
+                id="password-confirmar"
+                type="password"
+                autocomplete="new-password"
+                bind:value={confirmar}
+                required
+            />
+        </div>
 
         {#if error}
-            <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">{error}</p>
+            <p
+                class="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+                role="alert"
+            >
+                <Icono nombre="alerta" clase="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{error}</span>
+            </p>
         {/if}
 
-        <p class="text-xs text-slate-500">
+        <p class="text-xs text-muted-foreground">
             Al cambiar la contraseña se cierran todas tus sesiones, incluida esta.
         </p>
 
-        <button class="btn-primario" type="submit" disabled={ocupado}>
+        <Button type="submit" disabled={ocupado}>
             {ocupado ? 'Guardando…' : 'Cambiar contraseña'}
-        </button>
+        </Button>
     </form>
 </Modal>

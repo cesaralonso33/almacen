@@ -7,6 +7,9 @@
     import Icono from '../Icono.svelte';
     import Modal from '../Modal.svelte';
     import Paginacion from '../Paginacion.svelte';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
     import { totalPaginas } from '../paginacion';
     import { MUNICIPIOS_PUEBLA } from '../municipiosPuebla';
 
@@ -65,6 +68,16 @@
     });
 
     const paginas = $derived(totalPaginas(total, TAMANO));
+    const columnas: ColumnDef<DataTableFeatures, any>[] = [
+        { accessorKey: 'folio', header: 'Folio' },
+        { accessorKey: 'fecha', header: 'Fecha' },
+        { accessorKey: 'nombre', header: 'Nombre' },
+        { accessorKey: 'curp', header: 'CURP' },
+        { accessorKey: 'genero', header: 'Género' },
+        { accessorKey: 'municipio', header: 'Municipio' },
+        { accessorKey: 'edad', header: 'Edad' },
+        { id: 'acciones', header: '', enableSorting: false }
+    ];
 
     onMount(cargar);
 
@@ -345,69 +358,58 @@
             </div>
         {/if}
 
-        <div class="max-h-[62vh] overflow-auto">
-            <table class="tabla min-w-[900px]">
-                <thead>
-                    <tr>
-                        <th>Folio</th>
-                        <th>Fecha</th>
-                        <th>Nombre</th>
-                        <th>CURP</th>
-                        <th>Género</th>
-                        <th>Municipio</th>
-                        <th>Edad</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {#each registros as registro (registro.id)}
-                        <tr>
-                            <td class="font-mono text-xs font-medium text-institucional-600">{registro.folio}</td>
-                            <td>{fechaVisible(registro.fecha)}</td>
-                            <td>{registro.nombre}</td>
-                            <td class="font-mono text-xs">{registro.curp}</td>
-                            <td>{registro.genero}</td>
-                            <td>{registro.municipio}</td>
-                            <td>{registro.edad}</td>
-                            <td class="whitespace-nowrap text-right">
-                                <div class="flex justify-end gap-1">
-                                    <BotonIcono
-                                        nombre="pdf"
-                                        etiqueta={`Descargar constancia de ${registro.folio}`}
-                                        chico
-                                        onclick={() => descargar(registro)}
-                                    />
-                                    {#if app.permiso('pa:editar')}
-                                        <BotonIcono
-                                            nombre="editar"
-                                            etiqueta={`Editar registro ${registro.folio}`}
-                                            chico
-                                            onclick={() => abrirEdicion(registro)}
-                                        />
-                                    {/if}
-                                    {#if app.permiso('pa:eliminar')}
-                                        <BotonIcono
-                                            nombre="eliminar"
-                                            etiqueta={`Eliminar registro ${registro.folio}`}
-                                            chico
-                                            peligro
-                                            onclick={() => eliminar(registro)}
-                                        />
-                                    {/if}
-                                </div>
-                            </td>
-                        </tr>
+        <div class="p-4">
+            <DataTable
+                data={registros}
+                columns={columnas}
+                vacio={cargando
+                    ? 'Cargando registros…'
+                    : 'No hay registros P.A. con esos filtros.'}
+                paginar={false}
+                ordenar={false}
+                mostrarColumnas
+                claseTabla="min-w-[900px]"
+            >
+                {#snippet celda(cell)}
+                    {#if cell.column.id === 'folio'}
+                        <span class="font-mono text-xs font-medium text-institucional-600">
+                            {cell.getValue()}
+                        </span>
+                    {:else if cell.column.id === 'fecha'}
+                        {fechaVisible(cell.row.original.fecha)}
+                    {:else if cell.column.id === 'curp'}
+                        <span class="font-mono text-xs">{cell.getValue()}</span>
+                    {:else if cell.column.id === 'acciones'}
+                        <div class="flex justify-end gap-1">
+                            <BotonIcono
+                                nombre="pdf"
+                                etiqueta={`Descargar constancia de ${cell.row.original.folio}`}
+                                chico
+                                onclick={() => descargar(cell.row.original)}
+                            />
+                            {#if app.permiso('pa:editar')}
+                                <BotonIcono
+                                    nombre="editar"
+                                    etiqueta={`Editar registro ${cell.row.original.folio}`}
+                                    chico
+                                    onclick={() => abrirEdicion(cell.row.original)}
+                                />
+                            {/if}
+                            {#if app.permiso('pa:eliminar')}
+                                <BotonIcono
+                                    nombre="eliminar"
+                                    etiqueta={`Eliminar registro ${cell.row.original.folio}`}
+                                    chico
+                                    peligro
+                                    onclick={() => eliminar(cell.row.original)}
+                                />
+                            {/if}
+                        </div>
                     {:else}
-                        <tr>
-                            <td colspan="8" class="py-8 text-center text-sm text-slate-500">
-                                {cargando
-                                    ? 'Cargando registros…'
-                                    : 'No hay registros P.A. con esos filtros.'}
-                            </td>
-                        </tr>
-                    {/each}
-                </tbody>
-            </table>
+                        {cell.getValue()}
+                    {/if}
+                {/snippet}
+            </DataTable>
         </div>
         <Paginacion
             {pagina}

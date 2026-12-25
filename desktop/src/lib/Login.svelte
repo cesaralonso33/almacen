@@ -2,6 +2,18 @@
     import { invoke } from '@tauri-apps/api/core';
     import { onMount, tick } from 'svelte';
     import { app } from './estado.svelte';
+    import {
+        Card,
+        CardContent,
+        CardDescription,
+        CardHeader,
+        CardTitle
+    } from '$lib/components/ui/card/index.js';
+    import { Button } from '$lib/components/ui/button/index.js';
+    import { Input } from '$lib/components/ui/input/index.js';
+    import { Label } from '$lib/components/ui/label/index.js';
+    import { Badge } from '$lib/components/ui/badge/index.js';
+    import Icono from './Icono.svelte';
 
     let correo = $state('');
     let password = $state('');
@@ -42,78 +54,103 @@
     }
 </script>
 
-<main class="flex min-h-screen items-center justify-center bg-gradient-to-br from-institucional-900 via-institucional-700 to-slate-900 p-3 sm:p-6">
-    <div class="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl sm:p-8">
-        <div class="mb-6">
-            <p class="text-xs font-semibold uppercase tracking-widest text-institucional-500">
-                Institución
-            </p>
-            <h1 class="mt-1 text-base font-semibold text-slate-800">CONTROL CradSystem</h1>
-            <p class="mt-2 text-sm text-slate-500">
-                Expedientes jurídicos · acceso con credenciales institucionales
-            </p>
-        </div>
+<main
+    class="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 p-4 sm:p-6"
+>
+    <div
+        class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(30,64,175,0.45),transparent_45%),radial-gradient(circle_at_80%_80%,rgba(15,118,110,0.35),transparent_45%)]"
+        aria-hidden="true"
+    ></div>
 
-        <form class="space-y-4" onsubmit={entrar}>
-            {#if mostrarServidor}
-                <label class="block text-sm" for="campo-servidor">
-                    <span class="mb-1 block font-medium text-slate-600">Servidor</span>
-                    <input
-                        id="campo-servidor"
-                        class="campo"
-                        type="url"
-                        bind:value={servidor}
-                        placeholder="https://129-121-117-177.sslip.io"
+    <Card class="relative w-full max-w-md border-white/15 bg-white/95 shadow-2xl backdrop-blur">
+        <CardHeader class="space-y-3 pb-4">
+            <div class="flex items-center justify-between gap-3">
+                <span
+                    class="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-sm font-bold tracking-wide text-primary-foreground shadow-md"
+                    aria-hidden="true">CC</span
+                >
+                <Badge variant="secondary" class="uppercase tracking-widest">Institución</Badge>
+            </div>
+            <div class="space-y-1.5">
+                <CardTitle class="text-xl">CONTROL CradSystem</CardTitle>
+                <CardDescription>
+                    Expedientes jurídicos · acceso con credenciales institucionales
+                </CardDescription>
+            </div>
+        </CardHeader>
+
+        <CardContent>
+            <form class="space-y-4" onsubmit={entrar}>
+                {#if mostrarServidor}
+                    <div class="space-y-2">
+                        <Label for="campo-servidor">Servidor</Label>
+                        <Input
+                            id="campo-servidor"
+                            type="url"
+                            bind:value={servidor}
+                            placeholder="https://129-121-117-177.sslip.io"
+                            required
+                        />
+                        {#if servidor.startsWith('http://')}
+                            <p
+                                class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+                                role="alert"
+                            >
+                                Conexión sin cifrado: el tráfico viaja en claro. Use esta dirección
+                                solo en una red cerrada o VPN institucional.
+                            </p>
+                        {/if}
+                    </div>
+                {/if}
+
+                <div class="space-y-2">
+                    <Label for="campo-correo">Correo</Label>
+                    <Input
+                        id="campo-correo"
+                        type="email"
+                        autocomplete="username"
+                        bind:value={correo}
+                        placeholder="usuario@institucion.mx"
                         required
                     />
-                </label>
+                </div>
 
-                {#if servidor.startsWith('http://')}
-                    <p class="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert">
-                        Conexión sin cifrado: el tráfico viaja en claro. Use esta dirección solo en
-                        una red cerrada o VPN institucional.
+                <div class="space-y-2">
+                    <Label for="campo-password">Contraseña</Label>
+                    <Input
+                        id="campo-password"
+                        type="password"
+                        autocomplete="current-password"
+                        bind:value={password}
+                        required
+                    />
+                </div>
+
+                {#if error}
+                    <p
+                        class="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"
+                        role="alert"
+                    >
+                        <Icono nombre="alerta" clase="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>{error}</span>
                     </p>
                 {/if}
-            {/if}
 
-            <label class="block text-sm">
-                <span class="mb-1 block font-medium text-slate-600">Correo</span>
-                <input
-                    class="campo"
-                    type="email"
-                    autocomplete="username"
-                    bind:value={correo}
-                    placeholder="usuario@institucion.mx"
-                    required
-                />
-            </label>
+                <Button type="submit" class="h-10 w-full" disabled={app.ocupado}>
+                    {#if app.ocupado}
+                        <Icono nombre="sincronizar" clase="h-4 w-4 animate-spin" />
+                    {:else}
+                        <Icono nombre="candado" clase="h-4 w-4" />
+                    {/if}
+                    {app.ocupado ? 'Verificando…' : 'Iniciar sesión'}
+                </Button>
+            </form>
 
-            <label class="block text-sm">
-                <span class="mb-1 block font-medium text-slate-600">Contraseña</span>
-                <input
-                    class="campo"
-                    type="password"
-                    autocomplete="current-password"
-                    bind:value={password}
-                    required
-                />
-            </label>
-
-            {#if error}
-                <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">
-                    {error}
-                </p>
-            {/if}
-
-            <button class="btn-primario w-full" type="submit" disabled={app.ocupado}>
-                {app.ocupado ? 'Verificando…' : 'Iniciar sesión'}
-            </button>
-        </form>
-
-        <p class="mt-6 text-xs text-slate-400">
-            Equipo de demostración: solicitante@demo.mx · almacen@demo.mx · admin@demo.mx
-        </p>
-    </div>
+            <p class="mt-5 border-t border-slate-200 pt-4 text-xs text-slate-500">
+                Equipo de demostración: solicitante@demo.mx · almacen@demo.mx · admin@demo.mx
+            </p>
+        </CardContent>
+    </Card>
 
     <button
         class="fixed bottom-4 right-4 rounded-full border border-white/25 bg-white/10 p-2.5 text-white/80 shadow-lg backdrop-blur transition hover:bg-white/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
@@ -126,26 +163,6 @@
             : 'Mostrar configuración del servidor'}
         title={mostrarServidor ? 'Ocultar servidor' : 'Configurar servidor'}
     >
-        <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            class="h-5 w-5"
-            aria-hidden="true"
-        >
-            <line x1="4" y1="21" x2="4" y2="14" />
-            <line x1="4" y1="10" x2="4" y2="3" />
-            <line x1="12" y1="21" x2="12" y2="12" />
-            <line x1="12" y1="8" x2="12" y2="3" />
-            <line x1="20" y1="21" x2="20" y2="16" />
-            <line x1="20" y1="12" x2="20" y2="3" />
-            <line x1="1" y1="14" x2="7" y2="14" />
-            <line x1="9" y1="8" x2="15" y2="8" />
-            <line x1="17" y1="16" x2="23" y2="16" />
-        </svg>
+        <Icono nombre="ajustes" clase="h-5 w-5" />
     </button>
 </main>

@@ -6,8 +6,10 @@
     import Icono from '../Icono.svelte';
     import Insignia from '../Insignia.svelte';
     import Modal from '../Modal.svelte';
-    import Paginacion from '../Paginacion.svelte';
-    import { POR_PAGINA, recortar, totalPaginas } from '../paginacion';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
+    import { POR_PAGINA } from '../paginacion';
 
     let custodias = $state<any[]>([]);
     let pendientes = $state<any[]>([]);
@@ -15,7 +17,6 @@
     let directorio = $state<{ id: string; nombre: string }[]>([]);
     let destino = $state('');
     let observaciones = $state('');
-    let pagina = $state(1);
     let buscar = $state('');
     let cargando = $state(true);
     let aceptandoId = $state<string | null>(null);
@@ -47,8 +48,19 @@
                 .some((valor) => valor.includes(termino))
         );
     });
-    const paginas = $derived(totalPaginas(custodiasFiltradas.length, POR_PAGINA));
-    const visibles = $derived(recortar(custodiasFiltradas, pagina, POR_PAGINA));
+    const columnasPendientes: ColumnDef<DataTableFeatures, any>[] = [
+        { accessorKey: 'numero', header: 'Expediente' },
+        { accessorKey: 'origen', header: 'De' },
+        { accessorKey: 'solicitada_en', header: 'Solicitada' },
+        { id: 'acciones', header: 'Acciones', enableSorting: false }
+    ];
+    const columnasCustodias: ColumnDef<DataTableFeatures, any>[] = [
+        { accessorKey: 'numero', header: 'Expediente' },
+        { accessorKey: 'descripcion', header: 'Descripción' },
+        { accessorKey: 'estado', header: 'Estado' },
+        { accessorKey: 'desde', header: 'Desde' },
+        { id: 'acciones', header: 'Acciones', enableSorting: false }
+    ];
     const ocupado = $derived(
         aceptandoId !== null || rechazandoId !== null || devolviendoId !== null
     );
@@ -63,7 +75,6 @@
         try {
             const respuesta = await api<{ custodias: any[] }>('GET', '/api/v1/custodias');
             custodias = respuesta.custodias;
-            pagina = 1;
         } catch (error) {
             app.avisar(String(error), 'error');
         } finally {
@@ -221,45 +232,48 @@
                 <h2 class="text-sm font-semibold text-slate-700">Transferencias por aceptar</h2>
                 <span class="insignia bg-amber-100 text-amber-700">{pendientes.length}</span>
             </header>
-            <div class="overflow-x-auto"><table class="tabla min-w-[720px]">
-                <thead>
-                    <tr>
-                        <th>Expediente</th>
-                        <th>De</th>
-                        <th>Solicitada</th>
-                        <th class="text-right">Acciones</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {#each pendientes as pendiente}
-                        <tr>
-                            <td class="font-medium">{pendiente.numero}</td>
-                            <td class="text-slate-600">{pendiente.origen}</td>
-                            <td class="text-slate-500">
-                                {new Date(pendiente.solicitada_en).toLocaleString('es-MX')}
-                            </td>
-                            <td class="text-right">
-                                <div class="flex justify-end gap-1">
-                                    <button
-                                        class="btn-primario px-2.5 py-1 text-xs"
-                                        disabled={ocupado}
-                                        onclick={() => aceptar(pendiente.id)}
-                                    >
-                                        {aceptandoId === pendiente.id ? 'Aceptando…' : 'Aceptar'}
-                                    </button>
-                                    <button
-                                        class="btn-secundario px-2.5 py-1 text-xs"
-                                        disabled={ocupado}
-                                        onclick={() => rechazar(pendiente.id)}
-                                    >
-                                        {rechazandoId === pendiente.id ? 'Rechazando…' : 'Rechazar'}
-                                    </button>
-                                </div>
-                            </td>
-                        </tr>
-                    {/each}
-                </tbody>
-            </table></div>
+            <div class="p-4">
+                <DataTable
+                    data={pendientes}
+                    columns={columnasPendientes}
+                    tamanoPagina={POR_PAGINA}
+                    mostrarColumnas
+                    claseTabla="min-w-[720px]"
+                >
+                    {#snippet celda(cell)}
+                        {#if cell.column.id === 'numero'}
+                            <span class="font-medium">{cell.getValue()}</span>
+                        {:else if cell.column.id === 'origen'}
+                            <span class="text-slate-600">{cell.getValue()}</span>
+                        {:else if cell.column.id === 'solicitada_en'}
+                            <span class="text-slate-500">
+                                {new Date(cell.row.original.solicitada_en).toLocaleString('es-MX')}
+                            </span>
+                        {:else if cell.column.id === 'acciones'}
+                            <div class="flex justify-end gap-1">
+                                <button
+                                    class="btn-primario px-2.5 py-1 text-xs"
+                                    disabled={ocupado}
+                                    onclick={() => aceptar(cell.row.original.id)}
+                                >
+                                    {aceptandoId === cell.row.original.id
+                                        ? 'Aceptando…'
+                                        : 'Aceptar'}
+                                </button>
+                                <button
+                                    class="btn-secundario px-2.5 py-1 text-xs"
+                                    disabled={ocupado}
+                                    onclick={() => rechazar(cell.row.original.id)}
+                                >
+                                    {rechazandoId === cell.row.original.id
+                                        ? 'Rechazando…'
+                                        : 'Rechazar'}
+                                </button>
+                            </div>
+                        {/if}
+                    {/snippet}
+                </DataTable>
+            </div>
         </section>
     {/if}
 
@@ -276,61 +290,54 @@
                     placeholder="Buscar por número, descripción o estado…"
                     aria-label="Buscar en mis custodias"
                     bind:value={buscar}
-                    oninput={() => (pagina = 1)}
                 />
             </div>
         </div>
-        <div class="overflow-x-auto"><table class="tabla min-w-[720px]">
-            <thead>
-                <tr>
-                    <th>Expediente</th>
-                    <th>Descripción</th>
-                    <th>Estado</th>
-                    <th>Desde</th>
-                    <th class="text-right">Acciones</th>
-                </tr>
-            </thead>
-            <tbody>
-                {#each visibles as custodia}
-                    <tr>
-                        <td class="font-medium">{custodia.numero}</td>
-                        <td class="text-slate-600">{custodia.descripcion}</td>
-                        <td><Insignia estado={custodia.estado} /></td>
-                        <td class="text-slate-500">
-                            {new Date(custodia.desde).toLocaleString('es-MX')}
-                        </td>
-                            <td class="text-right">
-                                <div class="flex justify-end gap-1">
-                                    <BotonIcono
-                                        nombre="devolver"
-                                        etiqueta={`Devolver ${custodia.numero}`}
-                                        chico
-                                        disabled={ocupado}
-                                        onclick={() => devolver(custodia.expediente_id)}
-                                    />
-                                    <BotonIcono
-                                        nombre="transferir"
-                                        etiqueta={`Transferir ${custodia.numero}`}
-                                        chico
-                                        disabled={ocupado}
-                                        onclick={() => abrirTransferencia(custodia)}
-                                    />
-                                </div>
-                            </td>
-                    </tr>
-                {/each}
-                {#if custodiasFiltradas.length === 0}
-                    <tr><td colspan="5" class="py-8 text-center text-slate-400">
-                        {cargando
-                            ? 'Cargando custodias…'
-                            : custodias.length === 0
-                              ? 'No tienes expedientes en custodia'
-                              : 'No hay custodias que coincidan con la búsqueda'}
-                    </td></tr>
-                {/if}
-            </tbody>
-        </table></div>
-        <Paginacion {pagina} {paginas} total={custodiasFiltradas.length} onCambiar={(valor) => (pagina = valor)} />
+        <div class="p-4">
+            <DataTable
+                data={custodiasFiltradas}
+                columns={columnasCustodias}
+                vacio={cargando
+                    ? 'Cargando custodias…'
+                    : custodias.length === 0
+                      ? 'No tienes expedientes en custodia'
+                      : 'No hay custodias que coincidan con la búsqueda'}
+                tamanoPagina={POR_PAGINA}
+                mostrarColumnas
+                claseTabla="min-w-[720px]"
+            >
+                {#snippet celda(cell)}
+                    {#if cell.column.id === 'numero'}
+                        <span class="font-medium">{cell.getValue()}</span>
+                    {:else if cell.column.id === 'descripcion'}
+                        <span class="text-slate-600">{cell.getValue()}</span>
+                    {:else if cell.column.id === 'estado'}
+                        <Insignia estado={cell.row.original.estado} />
+                    {:else if cell.column.id === 'desde'}
+                        <span class="text-slate-500">
+                            {new Date(cell.row.original.desde).toLocaleString('es-MX')}
+                        </span>
+                    {:else if cell.column.id === 'acciones'}
+                        <div class="flex justify-end gap-1">
+                            <BotonIcono
+                                nombre="devolver"
+                                etiqueta={`Devolver ${cell.row.original.numero}`}
+                                chico
+                                disabled={ocupado}
+                                onclick={() => devolver(cell.row.original.expediente_id)}
+                            />
+                            <BotonIcono
+                                nombre="transferir"
+                                etiqueta={`Transferir ${cell.row.original.numero}`}
+                                chico
+                                disabled={ocupado}
+                                onclick={() => abrirTransferencia(cell.row.original)}
+                            />
+                        </div>
+                    {/if}
+                {/snippet}
+            </DataTable>
+        </div>
     </div>
 </div>
 

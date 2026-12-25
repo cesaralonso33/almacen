@@ -4,6 +4,9 @@
     import { app } from '../estado.svelte';
     import Insignia from '../Insignia.svelte';
     import Paginacion from '../Paginacion.svelte';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
     import { totalPaginas } from '../paginacion';
 
     const TAMANO = 25;
@@ -22,6 +25,13 @@
     let resultado = $state<any>(null);
 
     const paginas = $derived(totalPaginas(total, TAMANO));
+    const columnas: ColumnDef<DataTableFeatures, Expediente>[] = [
+        { id: 'seleccion', header: '', enableSorting: false },
+        { accessorKey: 'numero', header: 'Número' },
+        { accessorKey: 'descripcion', header: 'Descripción' },
+        { accessorKey: 'estado', header: 'Estado' },
+        { accessorKey: 'custodio', header: 'Custodio' }
+    ];
 
     onMount(async () => {
         await cargarUsuarios();
@@ -159,44 +169,38 @@
     </section>
 
     <section class="tarjeta overflow-hidden" aria-busy={buscando}>
-        <div class="overflow-x-auto">
-            <table class="tabla min-w-[800px]">
-                <thead>
-                    <tr>
-                        <th class="w-10"></th>
-                        <th>Número</th>
-                        <th>Descripción</th>
-                        <th>Estado</th>
-                        <th>Custodio</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {#each resultados as expediente (expediente.id)}
-                        <tr>
-                            <td>
-                                <input
-                                    type="checkbox"
-                                    aria-label={`Seleccionar ${expediente.numero}`}
-                                    checked={seleccion.includes(expediente.id)}
-                                    onchange={() => alternar(expediente.id)}
-                                />
-                            </td>
-                            <td class="font-mono text-xs">{expediente.numero}</td>
-                            <td>{expediente.descripcion || 'Sin descripción'}</td>
-                            <td><Insignia estado={expediente.estado} /></td>
-                            <td>{expediente.custodio || 'Almacén'}</td>
-                        </tr>
-                    {:else}
-                        <tr>
-                            <td colspan="5" class="py-8 text-center text-sm text-slate-500">
-                                {cargando
-                                    ? 'Buscando expedientes…'
-                                    : 'No hay expedientes para los filtros seleccionados.'}
-                            </td>
-                        </tr>
-                    {/each}
-                </tbody>
-            </table>
+        <div class="p-4">
+            <DataTable
+                data={resultados}
+                columns={columnas}
+                vacio={cargando
+                    ? 'Buscando expedientes…'
+                    : 'No hay expedientes para los filtros seleccionados.'}
+                paginar={false}
+                ordenar={false}
+                mostrarColumnas
+                claseTabla="min-w-[800px]"
+            >
+                {#snippet celda(cell)}
+                    {#if cell.column.id === 'seleccion'}
+                        <input
+                            class="accent-primary"
+                            type="checkbox"
+                            aria-label={`Seleccionar ${cell.row.original.numero}`}
+                            checked={seleccion.includes(cell.row.original.id)}
+                            onchange={() => alternar(cell.row.original.id)}
+                        />
+                    {:else if cell.column.id === 'numero'}
+                        <span class="font-mono text-xs">{cell.getValue()}</span>
+                    {:else if cell.column.id === 'descripcion'}
+                        {cell.row.original.descripcion || 'Sin descripción'}
+                    {:else if cell.column.id === 'estado'}
+                        <Insignia estado={cell.row.original.estado} />
+                    {:else if cell.column.id === 'custodio'}
+                        {cell.row.original.custodio || 'Almacén'}
+                    {/if}
+                {/snippet}
+            </DataTable>
         </div>
 
         <Paginacion

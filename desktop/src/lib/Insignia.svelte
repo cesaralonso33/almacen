@@ -1,4 +1,7 @@
 <script lang="ts">
+    import { Badge } from '$lib/components/ui/badge/index.js';
+    import { cn } from '$lib/utils.js';
+
     let { estado }: { estado: string } = $props();
 
     const clases: Record<string, string> = {
@@ -24,6 +27,12 @@
     };
 </script>
 
-<span class="insignia {clases[estado] ?? 'bg-slate-100 text-slate-600'}">
+<Badge
+    variant="outline"
+    class={cn(
+        'insignia rounded-full border-0 px-2 py-0.5',
+        clases[estado] ?? 'bg-slate-100 text-slate-600'
+    )}
+>
     {estado.replaceAll('_', ' ')}
-</span>
+</Badge>

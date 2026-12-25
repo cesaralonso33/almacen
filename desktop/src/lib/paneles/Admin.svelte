@@ -6,8 +6,10 @@
     import BotonIcono from '../BotonIcono.svelte';
     import Icono from '../Icono.svelte';
     import Modal from '../Modal.svelte';
-    import Paginacion from '../Paginacion.svelte';
-    import { POR_PAGINA, recortar, totalPaginas } from '../paginacion';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
+    import { POR_PAGINA } from '../paginacion';
 
     let usuarios = $state<any[]>([]);
     let roles = $state<any[]>([]);
@@ -16,13 +18,17 @@
     let correo = $state('');
     let password = $state('');
     let seleccionRoles = $state<string[]>([]);
-    let pagina = $state(1);
     let cargando = $state(true);
     let creandoEnviando = $state(false);
     let cambiandoEstadoId = $state<string | null>(null);
 
-    const paginas = $derived(totalPaginas(usuarios.length, POR_PAGINA));
-    const visibles = $derived(recortar(usuarios, pagina, POR_PAGINA));
+    const columnas: ColumnDef<DataTableFeatures, any>[] = [
+        { accessorKey: 'nombre', header: 'Nombre' },
+        { accessorKey: 'correo', header: 'Correo' },
+        { accessorKey: 'roles', header: 'Roles' },
+        { accessorKey: 'activo', header: 'Estado' },
+        { id: 'acciones', header: '', enableSorting: false }
+    ];
 
     let editando = $state<any>(null);
     let nombreEdicion = $state('');
@@ -238,7 +244,6 @@
             usuarios = lista.usuarios;
             const catalogo = await api<{ roles: any[] }>('GET', '/api/v1/admin/roles');
             roles = catalogo.roles;
-            pagina = 1;
         } catch (error) {
             app.avisar(String(error), 'error');
         } finally {
@@ -352,66 +357,51 @@
         </section>
     {/if}
 
-    <section class="tarjeta overflow-hidden" aria-busy={cargando}>
-        <div class="overflow-x-auto"><table class="tabla min-w-[640px]">
-            <thead>
-                <tr>
-                    <th>Nombre</th>
-                    <th>Correo</th>
-                    <th>Roles</th>
-                    <th>Estado</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-                {#each visibles as usuario}
-                    <tr>
-                        <td class="font-medium">{usuario.nombre}</td>
-                        <td class="text-slate-600">{usuario.correo}</td>
-                        <td class="text-slate-500">{usuario.roles.join(', ')}</td>
-                        <td>
-                            <span class="insignia {usuario.activo ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
-                                {usuario.activo ? 'Activo' : 'Inactivo'}
-                            </span>
-                        </td>
-                        <td class="text-right">
-                            <div class="flex justify-end gap-1">
-                                <BotonIcono
-                                    nombre="editar"
-                                    etiqueta={`Editar ${usuario.nombre}`}
-                                    chico
-                                    disabled={cambiandoEstadoId !== null}
-                                    onclick={() => abrirEdicion(usuario)}
-                                />
-                                <BotonIcono
-                                    nombre={usuario.activo ? 'rechazar' : 'aceptar'}
-                                    etiqueta={`${usuario.activo ? 'Desactivar' : 'Activar'} ${usuario.nombre}`}
-                                    chico
-                                    peligro={usuario.activo}
-                                    disabled={cambiandoEstadoId !== null}
-                                    onclick={() => cambiarEstado(usuario)}
-                                />
-                            </div>
-                        </td>
-                    </tr>
-                {:else}
-                    <tr>
-                        <td colspan="5" class="py-8 text-center text-sm text-slate-500">
-                            {cargando ? 'Cargando usuarios…' : 'Sin usuarios'}
-                        </td>
-                    </tr>
-                {/each}
-            </tbody>
-        </table></div>
-        <Paginacion
-            {pagina}
-            {paginas}
-            total={usuarios.length}
-            onCambiar={(valor) => {
-                if (cargando) return;
-                pagina = valor;
-            }}
-        />
+    <section class="tarjeta overflow-hidden p-4" aria-busy={cargando}>
+        <DataTable
+            data={usuarios}
+            columns={columnas}
+            vacio={cargando ? 'Cargando usuarios…' : 'Sin usuarios'}
+            tamanoPagina={POR_PAGINA}
+            mostrarColumnas
+            claseTabla="min-w-[640px]"
+        >
+            {#snippet celda(cell)}
+                {#if cell.column.id === 'nombre'}
+                    <span class="font-medium">{cell.getValue()}</span>
+                {:else if cell.column.id === 'correo'}
+                    <span class="text-slate-600">{cell.getValue()}</span>
+                {:else if cell.column.id === 'roles'}
+                    <span class="text-slate-500">{cell.row.original.roles.join(', ')}</span>
+                {:else if cell.column.id === 'activo'}
+                    <span
+                        class="insignia {cell.row.original.activo
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-rose-100 text-rose-700'}"
+                    >
+                        {cell.row.original.activo ? 'Activo' : 'Inactivo'}
+                    </span>
+                {:else if cell.column.id === 'acciones'}
+                    <div class="flex justify-end gap-1">
+                        <BotonIcono
+                            nombre="editar"
+                            etiqueta={`Editar ${cell.row.original.nombre}`}
+                            chico
+                            disabled={cambiandoEstadoId !== null}
+                            onclick={() => abrirEdicion(cell.row.original)}
+                        />
+                        <BotonIcono
+                            nombre={cell.row.original.activo ? 'rechazar' : 'aceptar'}
+                            etiqueta={`${cell.row.original.activo ? 'Desactivar' : 'Activar'} ${cell.row.original.nombre}`}
+                            chico
+                            peligro={cell.row.original.activo}
+                            disabled={cambiandoEstadoId !== null}
+                            onclick={() => cambiarEstado(cell.row.original)}
+                        />
+                    </div>
+                {/if}
+            {/snippet}
+        </DataTable>
     </section>
 
     <section class="tarjeta p-4">

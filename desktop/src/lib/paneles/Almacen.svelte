@@ -6,22 +6,27 @@
     import Icono from '../Icono.svelte';
     import Insignia from '../Insignia.svelte';
     import Modal from '../Modal.svelte';
-    import Paginacion from '../Paginacion.svelte';
-    import { POR_PAGINA, recortar, totalPaginas } from '../paginacion';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
+    import { POR_PAGINA } from '../paginacion';
 
     let pedidos = $state<PedidoResumen[]>([]);
     let detalle = $state<any>(null);
     let descartando = $state<string | null>(null);
     let motivo = $state('NO_LOCALIZADO');
     let detalleMotivo = $state('');
-    let pagina = $state(1);
     let cargando = $state(true);
     let procesandoId = $state<string | null>(null);
     let descartandoProcesando = $state(false);
     let despachando = $state(false);
 
-    const paginas = $derived(totalPaginas(pedidos.length, POR_PAGINA));
-    const visibles = $derived(recortar(pedidos, pagina, POR_PAGINA));
+    const columnas: ColumnDef<DataTableFeatures, PedidoResumen>[] = [
+        { accessorKey: 'solicitante_nombre', header: 'Solicitante' },
+        { accessorKey: 'estado', header: 'Estado' },
+        { accessorKey: 'total', header: 'Renglones' },
+        { accessorKey: 'creado_en', header: 'Creado' }
+    ];
     const preparados = $derived(
         detalle ? detalle.items.filter((item: any) => item.estado === 'PREPARADO') : []
     );
@@ -43,7 +48,6 @@
             pedidos = respuesta.pedidos.filter(
                 (pedido) => pedido.estado === 'PENDIENTE' || pedido.estado === 'EN_PROCESO' || pedido.estado === 'PARCIAL'
             );
-            pagina = 1;
         } catch (error) {
             app.avisar(String(error), 'error');
         } finally {
@@ -135,45 +139,30 @@
         />
     </div>
 
-    <div class="tarjeta overflow-hidden" aria-busy={cargando}>
-        <div class="overflow-x-auto"><table class="tabla min-w-[640px]">
-            <thead>
-                <tr>
-                    <th>Solicitante</th>
-                    <th>Estado</th>
-                    <th>Renglones</th>
-                    <th>Creado</th>
-                </tr>
-            </thead>
-            <tbody>
-                {#each visibles as pedido}
-                    <tr
-                        class="cursor-pointer transition focus-visible:bg-institucional-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-institucional-500"
-                        tabindex="0"
-                        onclick={() => abrir(pedido.id)}
-                        onkeydown={(evento) => {
-                            if (evento.key === 'Enter' || evento.key === ' ') {
-                                evento.preventDefault();
-                                abrir(pedido.id);
-                            }
-                        }}
-                    >
-                        <td>{pedido.solicitante_nombre}</td>
-                        <td><Insignia estado={pedido.estado} /></td>
-                        <td>{pedido.total}</td>
-                        <td class="text-slate-500">{new Date(pedido.creado_en).toLocaleString('es-MX')}</td>
-                    </tr>
-                {/each}
-                {#if pedidos.length === 0}
-                    <tr>
-                        <td colspan="4" class="py-8 text-center text-slate-400">
-                            {cargando ? 'Cargando pedidos…' : 'Sin pedidos por atender'}
-                        </td>
-                    </tr>
+    <div class="tarjeta overflow-hidden p-4" aria-busy={cargando}>
+        <DataTable
+            data={pedidos}
+            columns={columnas}
+            vacio={cargando ? 'Cargando pedidos…' : 'Sin pedidos por atender'}
+            tamanoPagina={POR_PAGINA}
+            mostrarColumnas
+            onRowClick={(pedido) => abrir(pedido.id)}
+            filaClase={() =>
+                'focus-visible:bg-institucional-50 focus-visible:ring-institucional-500'}
+            claseTabla="min-w-[640px]"
+        >
+            {#snippet celda(cell)}
+                {#if cell.column.id === 'estado'}
+                    <Insignia estado={cell.row.original.estado} />
+                {:else if cell.column.id === 'creado_en'}
+                    <span class="text-slate-500">
+                        {new Date(cell.row.original.creado_en).toLocaleString('es-MX')}
+                    </span>
+                {:else}
+                    {cell.getValue()}
                 {/if}
-            </tbody>
-        </table></div>
-        <Paginacion {pagina} {paginas} total={pedidos.length} onCambiar={(valor) => (pagina = valor)} />
+            {/snippet}
+        </DataTable>
     </div>
 </div>
 

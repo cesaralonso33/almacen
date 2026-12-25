@@ -2,9 +2,14 @@
     import { invoke } from '@tauri-apps/api/core';
     import { app } from './estado.svelte';
     import Modal from './Modal.svelte';
-    import BotonIcono from './BotonIcono.svelte';
     import Icono from './Icono.svelte';
+    import { Badge } from '$lib/components/ui/badge/index.js';
+    import { Button } from '$lib/components/ui/button/index.js';
+    import * as Sidebar from '$lib/components/ui/sidebar/index.js';
+    import { cn } from '$lib/utils.js';
     import CambiarPassword from './CambiarPassword.svelte';
+    import AppSidebar from './AppSidebar.svelte';
+    import { items } from './navegacion.js';
     import Inicio from './paneles/Inicio.svelte';
     import Expedientes from './paneles/Expedientes.svelte';
     import Pa from './paneles/Pa.svelte';
@@ -20,42 +25,22 @@
     import Admin from './paneles/Admin.svelte';
     import Configuracion from './paneles/Configuracion.svelte';
 
-    const items = [
-        { id: 'inicio', etiqueta: 'Inicio', permiso: null, grupo: 'General', icono: 'inicio' },
-        { id: 'expedientes', etiqueta: 'Expedientes', permiso: 'expedientes:leer', grupo: 'General', icono: 'carpeta' },
-        { id: 'pa', etiqueta: 'P.A.', permiso: 'pa:leer', grupo: 'General', icono: 'persona' },
-        { id: 'darfes', etiqueta: 'DARFES', permiso: 'darfes:leer', grupo: 'General', icono: 'documento' },
-        { id: 'fuds', etiqueta: 'FUDs', permiso: 'fud:leer', grupo: 'General', icono: 'documento' },
-        { id: 'pedidos', etiqueta: 'Mis pedidos', permiso: 'pedidos:leer', grupo: 'Operación', icono: 'lista' },
-        { id: 'asignaciones', etiqueta: 'Asignaciones', permiso: 'pedidos:asignar', grupo: 'Operación', icono: 'transferir' },
-        { id: 'almacen', etiqueta: 'Almacén', permiso: 'pedidos:preparar', grupo: 'Operación', icono: 'caja' },
-        { id: 'entregas', etiqueta: 'Entregas', permiso: 'entregas:confirmar', grupo: 'Operación', icono: 'entrega' },
-        { id: 'custodias', etiqueta: 'Mis custodias', permiso: 'expedientes:leer', grupo: 'Operación', icono: 'candado' },
-        { id: 'devoluciones', etiqueta: 'Devoluciones', permiso: 'devoluciones:confirmar', grupo: 'Operación', icono: 'devolver' },
-        { id: 'reportes', etiqueta: 'Reportes', permiso: 'reportes:leer', grupo: 'Análisis', icono: 'reportes' },
-        { id: 'admin', etiqueta: 'Administración', permiso: 'admin:usuarios', grupo: 'Sistema', icono: 'usuarios' },
-        { id: 'configuracion', etiqueta: 'Configuración', permiso: 'admin:integraciones', grupo: 'Sistema', icono: 'ajustes' }
-    ];
-    const grupos = ['General', 'Operación', 'Análisis', 'Sistema'];
-
     let conflictos = $state<any[]>([]);
     let verConflictos = $state(false);
     let verPassword = $state(false);
-    let menuAbierto = $state(false);
-    let menuContraido = $state(leerPreferenciaMenu());
+    let sidebarAbierto = $state(leerPreferenciaSidebar());
 
-    function leerPreferenciaMenu(): boolean {
+    function leerPreferenciaSidebar(): boolean {
         try {
-            return window.localStorage.getItem('custodia.menu.contraido') === '1';
+            return window.localStorage.getItem('custodia.menu.contraido') !== '1';
         } catch {
-            return false;
+            return true;
         }
     }
 
-    function alternarMenuPrincipal() {
-        menuContraido = !menuContraido;
+    function guardarPreferenciaSidebar(abierto: boolean) {
         try {
-            window.localStorage.setItem('custodia.menu.contraido', menuContraido ? '1' : '0');
+            window.localStorage.setItem('custodia.menu.contraido', abierto ? '0' : '1');
         } catch {
             // Sin almacenamiento local: la preferencia solo dura la sesión actual.
         }
@@ -70,6 +55,13 @@
               ? 'bg-rose-100 text-rose-700'
               : 'bg-slate-200 text-slate-600'
     );
+    const puntoSync = $derived(
+        estadoSync === 'EN_LINEA'
+            ? 'bg-emerald-500'
+            : estadoSync === 'ERROR'
+              ? 'bg-rose-500'
+              : 'bg-slate-400'
+    );
 
     async function abrirConflictos() {
         try {
@@ -81,191 +73,65 @@
     }
 </script>
 
-<svelte:window
-    onkeydown={(evento) => {
-        if (evento.key === 'Escape') menuAbierto = false;
-    }}
-/>
-
-<div class="flex h-screen overflow-hidden">
-    {#if menuAbierto}
-        <button
-            class="fixed inset-0 z-30 bg-slate-900/50 lg:hidden"
-            type="button"
-            aria-label="Cerrar menú"
-            onclick={() => (menuAbierto = false)}
-        ></button>
-    {/if}
-
-    <aside
-        id="menu-principal"
-        class="fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col bg-institucional-900 text-slate-200 transition-[width,transform] duration-200 ease-out lg:static lg:translate-x-0 {menuAbierto
-            ? 'translate-x-0'
-            : '-translate-x-full'} {menuContraido ? 'lg:w-[72px]' : 'lg:w-60'}"
-        aria-label="Menú lateral"
-    >
-        <div
-            class="flex items-center gap-3 px-5 py-5 {menuContraido
-                ? 'lg:justify-center lg:px-0'
-                : ''}"
-        >
-            <div class="min-w-0 {menuContraido ? 'lg:hidden' : ''}">
-                <p
-                    class="text-[10px] font-semibold uppercase tracking-[0.2em] text-institucional-100/70"
-                >
-                    Institución
-                </p>
-                <h1 class="mt-1 text-xs font-semibold tracking-wide text-white">CONTROL CradSystem</h1>
-            </div>
-            {#if menuContraido}
-                <span
-                    class="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/10 text-sm font-bold tracking-wide text-white lg:flex"
-                    aria-hidden="true">CC</span
-                >
-            {/if}
-        </div>
-
-        <nav
-            class="flex-1 space-y-0.5 overflow-y-auto px-3 pb-4 {menuContraido
-                ? 'lg:px-2'
-                : ''}"
-            aria-label="Navegación principal"
-        >
-            {#each grupos as grupo}
-                {@const visibles = items.filter(
-                    (item) =>
-                        item.grupo === grupo &&
-                        (!item.permiso || app.permiso(item.permiso)) &&
-                        (item.id !== 'configuracion' || app.esAdministrador())
-                )}
-                {#if visibles.length > 0}
-                    <p
-                        class="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500 {menuContraido
-                            ? 'lg:hidden'
-                            : ''}"
-                    >
-                        {grupo}
-                    </p>
-                    {#each visibles as item}
-                        <button
-                            class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition {menuContraido
-                                ? 'lg:justify-center lg:px-0'
-                                : ''} {app.panel === item.id
-                                ? 'bg-white/10 font-semibold text-white'
-                                : 'text-slate-300 hover:bg-white/5'}"
-                            type="button"
-                            title={item.etiqueta}
-                            aria-current={app.panel === item.id ? 'page' : undefined}
-                            onclick={() => {
-                                app.panel = item.id;
-                                menuAbierto = false;
-                            }}
-                        >
-                            <Icono
-                                nombre={item.icono}
-                                clase="h-4 w-4 shrink-0 {menuContraido
-                                    ? 'lg:h-5 lg:w-5'
-                                    : ''} {app.panel === item.id ? 'text-white' : 'text-slate-400'}"
-                            />
-                            <span
-                                class="truncate {menuContraido ? 'lg:sr-only' : ''}"
-                            >
-                                {item.etiqueta}
-                            </span>
-                        </button>
-                    {/each}
-                {/if}
-            {/each}
-        </nav>
-
-        <div class="border-t border-white/10 px-4 py-4 text-sm {menuContraido ? 'lg:px-2' : ''}">
-            <div class="{menuContraido ? 'lg:hidden' : ''}">
-                <p class="truncate font-medium text-white">{app.usuario?.nombre}</p>
-                <div class="mt-2 flex flex-wrap gap-3 text-xs text-slate-300">
-                    <button type="button" class="underline" onclick={() => (verPassword = true)}>
-                        Contraseña
-                    </button>
-                    <button type="button" class="underline" onclick={() => app.salir()}>
-                        Cerrar sesión
-                    </button>
-                </div>
-            </div>
-            {#if menuContraido}
-                <div class="hidden flex-col items-center gap-2 lg:flex">
-                    <BotonIcono
-                        nombre="candado"
-                        etiqueta="Cambiar contraseña"
-                        extra="text-slate-300 hover:bg-white/10 hover:text-white"
-                        onclick={() => (verPassword = true)}
-                    />
-                    <BotonIcono
-                        nombre="cerrar"
-                        etiqueta="Cerrar sesión"
-                        extra="text-slate-300 hover:bg-white/10 hover:text-white"
-                        onclick={() => app.salir()}
-                    />
-                </div>
-            {/if}
-        </div>
-    </aside>
+<Sidebar.Provider
+    bind:open={sidebarAbierto}
+    onOpenChange={guardarPreferenciaSidebar}
+    class="h-screen overflow-hidden"
+>
+    <AppSidebar
+        onCambiarPassword={() => (verPassword = true)}
+        onCerrarSesion={() => app.salir()}
+    />
 
     <div class="flex min-w-0 flex-1 flex-col">
         <header
-            class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 sm:px-6 sm:py-3"
+            class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-3 py-2.5 shadow-sm backdrop-blur sm:px-6"
         >
             <div class="flex min-w-0 items-center gap-2">
-                <BotonIcono
-                    nombre="menu"
-                    etiqueta="Abrir menú"
-                    extra="lg:hidden"
-                    onclick={() => (menuAbierto = true)}
-                />
-                <button
-                    class="boton-icono hidden lg:inline-flex"
-                    type="button"
-                    aria-label={menuContraido ? 'Expandir menú principal' : 'Contraer menú principal'}
-                    title={menuContraido ? 'Expandir menú principal' : 'Contraer menú principal'}
-                    aria-expanded={!menuContraido}
-                    aria-controls="menu-principal"
-                    onclick={alternarMenuPrincipal}
-                >
-                    <Icono nombre="menu" clase="h-4 w-4" />
-                </button>
+                <Sidebar.Trigger class="h-8 w-8" />
                 <h2 class="truncate text-base font-semibold text-slate-800 sm:text-lg">{titulo}</h2>
             </div>
 
             <div class="flex flex-wrap items-center gap-2 sm:gap-3">
                 {#if app.inseguro}
-                    <span
-                        class="insignia bg-amber-100 text-amber-800"
+                    <Badge
+                        variant="outline"
+                        class="border-0 bg-amber-100 text-amber-800"
                         title="La conexión no está cifrada. Use solo en red cerrada o VPN."
                     >
                         Sin cifrado
-                    </span>
+                    </Badge>
                 {/if}
-                <span class="insignia {claseSync}">
-                    {estadoSync === 'EN_LINEA' ? 'En línea' : estadoSync === 'ERROR' ? 'Error de sincronización' : 'Sin conexión'}
-                </span>
+                <Badge
+                    variant="outline"
+                    class={cn('insignia inline-flex items-center gap-1.5 border-0', claseSync)}
+                >
+                    <span class="h-1.5 w-1.5 rounded-full {puntoSync}" aria-hidden="true"></span>
+                    {estadoSync === 'EN_LINEA'
+                        ? 'En línea'
+                        : estadoSync === 'ERROR'
+                          ? 'Error de sincronización'
+                          : 'Sin conexión'}
+                </Badge>
 
                 {#if app.sync && app.sync.pendientes > 0}
                     <span class="text-xs text-slate-500">{app.sync.pendientes} pendientes</span>
                 {/if}
 
                 {#if app.sync && app.sync.conflictos > 0}
-                    <button class="btn-secundario px-2.5 py-1.5 text-xs" onclick={abrirConflictos}>
+                    <Button variant="outline" size="sm" onclick={abrirConflictos}>
                         <Icono nombre="alerta" clase="h-3.5 w-3.5" />
                         {app.sync.conflictos} conflictos
-                    </button>
+                    </Button>
                 {/if}
 
-                <button
-                    class="btn-primario px-3 py-1.5 text-xs"
-                    disabled={app.ocupado}
-                    onclick={() => app.sincronizar()}
-                >
-                    <Icono nombre="sincronizar" clase="h-3.5 w-3.5 {app.ocupado ? 'animate-spin' : ''}" />
+                <Button size="sm" disabled={app.ocupado} onclick={() => app.sincronizar()}>
+                    <Icono
+                        nombre="sincronizar"
+                        clase="h-3.5 w-3.5 {app.ocupado ? 'animate-spin' : ''}"
+                    />
                     {app.ocupado ? 'Sincronizando…' : 'Sincronizar'}
-                </button>
+                </Button>
             </div>
         </header>
 
@@ -286,7 +152,7 @@
             {#if app.panel === 'configuracion' && app.esAdministrador()}<Configuracion />{/if}
         </main>
     </div>
-</div>
+</Sidebar.Provider>
 
 {#if verPassword}
     <CambiarPassword oncerrar={() => (verPassword = false)} />

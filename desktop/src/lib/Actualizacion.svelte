@@ -2,6 +2,8 @@
     import { onMount } from 'svelte';
     import { check } from '@tauri-apps/plugin-updater';
     import { relaunch } from '@tauri-apps/plugin-process';
+    import { Button } from '$lib/components/ui/button/index.js';
+    import { Card } from '$lib/components/ui/card/index.js';
 
     let actualizacion = $state<any>(null);
     let instalando = $state(false);
@@ -42,8 +44,8 @@
 </script>
 
 {#if actualizacion}
-    <div
-        class="fixed bottom-5 left-5 z-50 max-w-md rounded-lg border border-indigo-200 bg-white px-4 py-3 text-sm shadow-xl"
+    <Card
+        class="fixed bottom-5 left-5 z-50 max-w-md border-indigo-200 p-4 text-sm shadow-xl"
         role="status"
         aria-live="polite"
     >
@@ -56,16 +58,22 @@
         {#if error}
             <p class="mt-2 text-rose-600">{error}</p>
         {/if}
-        <div class="mt-3 flex items-center gap-3">
-            <button class="btn-primario" type="button" onclick={instalar} disabled={instalando}>
+        <div class="mt-3 flex items-center gap-2">
+            <Button type="button" size="sm" onclick={instalar} disabled={instalando}>
                 {instalando ? `Descargando… ${Math.round(progreso / 1024)} KB` : 'Actualizar ahora'}
-            </button>
-            <button class="btn-secundario" type="button" onclick={() => (actualizacion = null)} disabled={instalando}>
+            </Button>
+            <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onclick={() => (actualizacion = null)}
+                disabled={instalando}
+            >
                 Después
-            </button>
+            </Button>
         </div>
         <p class="mt-2 text-xs text-slate-500">
             La aplicación se reiniciará. Guarde cualquier operación en curso antes de continuar.
         </p>
-    </div>
+    </Card>
 {/if}

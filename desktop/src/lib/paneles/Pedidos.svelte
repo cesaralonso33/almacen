@@ -7,8 +7,10 @@
     import Icono from '../Icono.svelte';
     import Insignia from '../Insignia.svelte';
     import Modal from '../Modal.svelte';
-    import Paginacion from '../Paginacion.svelte';
-    import { POR_PAGINA, recortar, totalPaginas } from '../paginacion';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
+    import { POR_PAGINA } from '../paginacion';
 
     let pedidos = $state<PedidoResumen[]>([]);
     let creando = $state(false);
@@ -17,19 +19,27 @@
     let seleccion = $state<string[]>([]);
     let detalle = $state<any>(null);
     let motivoCancelacion = $state('');
-    let pagina = $state(1);
-    let paginaBusqueda = $state(1);
     let cargando = $state(true);
     let buscando = $state(false);
     let creandoEnvio = $state(false);
     let cancelando = $state(false);
     let haBuscado = $state(false);
 
-    const paginas = $derived(totalPaginas(pedidos.length, POR_PAGINA));
-    const visibles = $derived(recortar(pedidos, pagina, POR_PAGINA));
     const POR_BUSQUEDA = 8;
-    const paginasBusqueda = $derived(totalPaginas(resultados.length, POR_BUSQUEDA));
-    const visiblesBusqueda = $derived(recortar(resultados, paginaBusqueda, POR_BUSQUEDA));
+    const columnasPedidos: ColumnDef<DataTableFeatures, PedidoResumen>[] = [
+        { accessorKey: 'solicitante_nombre', header: 'Solicitante' },
+        { accessorKey: 'estado', header: 'Estado' },
+        { accessorKey: 'total', header: 'Total' },
+        { accessorKey: 'entregados', header: 'Entregados' },
+        { accessorKey: 'descartados', header: 'Descartados' },
+        { accessorKey: 'creado_en', header: 'Creado' }
+    ];
+    const columnasBusqueda: ColumnDef<DataTableFeatures, Expediente>[] = [
+        { id: 'seleccion', header: '', enableSorting: false },
+        { accessorKey: 'numero', header: 'Número' },
+        { accessorKey: 'descripcion', header: 'Descripción' },
+        { accessorKey: 'estado', header: 'Estado' }
+    ];
 
     onMount(cargar);
 
@@ -38,7 +48,6 @@
         try {
             const respuesta = await api<{ pedidos: PedidoResumen[] }>('GET', '/api/v1/pedidos');
             pedidos = respuesta.pedidos;
-            pagina = 1;
         } catch (error) {
             app.avisar(String(error), 'error');
         } finally {
@@ -55,7 +64,6 @@
                 `/api/v1/expedientes?buscar=${encodeURIComponent(busqueda)}`
             );
             resultados = respuesta.expedientes;
-            paginaBusqueda = 1;
             haBuscado = true;
         } catch (error) {
             app.avisar(String(error), 'error');
@@ -68,7 +76,6 @@
         busqueda = '';
         resultados = [];
         seleccion = [];
-        paginaBusqueda = 1;
         haBuscado = false;
         creando = true;
     }
@@ -170,53 +177,30 @@
         </div>
     </div>
 
-    <div class="tarjeta overflow-hidden" aria-busy={cargando}>
-        <div class="max-h-[65vh] overflow-auto">
-            <table class="tabla min-w-[800px]">
-                <thead>
-                    <tr>
-                        <th>Solicitante</th>
-                        <th>Estado</th>
-                        <th>Total</th>
-                        <th>Entregados</th>
-                        <th>Descartados</th>
-                        <th>Creado</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {#each visibles as pedido}
-                        <tr
-                            class="cursor-pointer transition focus-visible:bg-institucional-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-institucional-500"
-                            tabindex="0"
-                            onclick={() => ver(pedido.id)}
-                            onkeydown={(evento) => {
-                                if (evento.key === 'Enter' || evento.key === ' ') {
-                                    evento.preventDefault();
-                                    ver(pedido.id);
-                                }
-                            }}
-                        >
-                            <td>{pedido.solicitante_nombre}</td>
-                            <td><Insignia estado={pedido.estado} /></td>
-                            <td>{pedido.total}</td>
-                            <td>{pedido.entregados}</td>
-                            <td>{pedido.descartados}</td>
-                            <td class="text-slate-500">
-                                {new Date(pedido.creado_en).toLocaleString('es-MX')}
-                            </td>
-                        </tr>
-                    {/each}
-                    {#if pedidos.length === 0}
-                        <tr>
-                            <td colspan="6" class="py-8 text-center text-slate-400">
-                                {cargando ? 'Cargando pedidos…' : 'Sin pedidos'}
-                            </td>
-                        </tr>
-                    {/if}
-                </tbody>
-            </table>
-        </div>
-        <Paginacion {pagina} {paginas} total={pedidos.length} onCambiar={(valor) => (pagina = valor)} />
+    <div class="tarjeta overflow-hidden p-4" aria-busy={cargando}>
+        <DataTable
+            data={pedidos}
+            columns={columnasPedidos}
+            vacio={cargando ? 'Cargando pedidos…' : 'Sin pedidos'}
+            tamanoPagina={POR_PAGINA}
+            mostrarColumnas
+            onRowClick={(pedido) => ver(pedido.id)}
+            filaClase={() =>
+                'focus-visible:bg-institucional-50 focus-visible:ring-institucional-500'}
+            claseTabla="min-w-[800px]"
+        >
+            {#snippet celda(cell)}
+                {#if cell.column.id === 'estado'}
+                    <Insignia estado={cell.row.original.estado} />
+                {:else if cell.column.id === 'creado_en'}
+                    <span class="text-slate-500">
+                        {new Date(cell.row.original.creado_en).toLocaleString('es-MX')}
+                    </span>
+                {:else}
+                    {cell.getValue()}
+                {/if}
+            {/snippet}
+        </DataTable>
     </div>
 </div>
 
@@ -245,51 +229,38 @@
                 </button>
             </div>
 
-            <div class="max-h-72 overflow-auto rounded-lg border border-slate-200">
-                <table class="tabla min-w-[800px]">
-                    <tbody>
-                        {#if buscando}
-                            <tr>
-                                <td colspan="4" class="py-6 text-center text-slate-400">
-                                    Buscando…
-                                </td>
-                            </tr>
-                        {:else}
-                            {#each visiblesBusqueda as expediente}
-                                <tr>
-                                    <td class="w-8">
-                                        <input
-                                            type="checkbox"
-                                            aria-label={`Seleccionar expediente ${expediente.numero}`}
-                                            checked={seleccion.includes(expediente.id)}
-                                            onchange={() => alternar(expediente.id)}
-                                        />
-                                    </td>
-                                    <td class="font-medium">{expediente.numero}</td>
-                                    <td class="text-slate-600">{expediente.descripcion}</td>
-                                    <td><Insignia estado={expediente.estado} /></td>
-                                </tr>
-                            {/each}
-                            {#if visiblesBusqueda.length === 0}
-                                <tr>
-                                    <td colspan="4" class="py-6 text-center text-slate-400">
-                                        {haBuscado
-                                            ? 'Sin resultados'
-                                            : 'Escribe para buscar expedientes'}
-                                    </td>
-                                </tr>
-                            {/if}
+            <div class="rounded-lg border border-slate-200 p-2">
+                <DataTable
+                    data={buscando ? [] : resultados}
+                    columns={columnasBusqueda}
+                    vacio={buscando
+                        ? 'Buscando…'
+                        : haBuscado
+                          ? 'Sin resultados'
+                          : 'Escribe para buscar expedientes'}
+                    tamanoPagina={POR_BUSQUEDA}
+                    ordenar={false}
+                    claseTabla="min-w-[720px]"
+                >
+                    {#snippet celda(cell)}
+                        {#if cell.column.id === 'seleccion'}
+                            <input
+                                class="accent-primary"
+                                type="checkbox"
+                                aria-label={`Seleccionar expediente ${cell.row.original.numero}`}
+                                checked={seleccion.includes(cell.row.original.id)}
+                                onchange={() => alternar(cell.row.original.id)}
+                            />
+                        {:else if cell.column.id === 'numero'}
+                            <span class="font-medium">{cell.getValue()}</span>
+                        {:else if cell.column.id === 'descripcion'}
+                            <span class="text-slate-600">{cell.getValue()}</span>
+                        {:else if cell.column.id === 'estado'}
+                            <Insignia estado={cell.row.original.estado} />
                         {/if}
-                    </tbody>
-                </table>
+                    {/snippet}
+                </DataTable>
             </div>
-
-            <Paginacion
-                pagina={paginaBusqueda}
-                paginas={paginasBusqueda}
-                total={resultados.length}
-                onCambiar={(valor) => (paginaBusqueda = valor)}
-            />
 
             <div class="flex items-center justify-between">
                 <p class="text-sm text-slate-500">{seleccion.length} seleccionados</p>

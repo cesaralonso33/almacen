@@ -4,17 +4,22 @@
     import { app } from '../estado.svelte';
     import BotonIcono from '../BotonIcono.svelte';
     import Insignia from '../Insignia.svelte';
-    import Paginacion from '../Paginacion.svelte';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
     import { allSettledConcurrent } from '../allSettledConcurrent.js';
-    import { POR_PAGINA, recortar, totalPaginas } from '../paginacion';
+    import { POR_PAGINA } from '../paginacion';
 
     let tablero = $state<Record<string, number> | null>(null);
     let pedidos = $state<any[]>([]);
-    let pagina = $state(1);
     let cargando = $state(true);
 
-    const paginas = $derived(totalPaginas(pedidos.length, POR_PAGINA));
-    const visibles = $derived(recortar(pedidos, pagina, POR_PAGINA));
+    const columnas: ColumnDef<DataTableFeatures, any>[] = [
+        { accessorKey: 'solicitante_nombre', header: 'Solicitante' },
+        { accessorKey: 'estado', header: 'Estado' },
+        { accessorKey: 'total', header: 'Renglones' },
+        { accessorKey: 'creado_en', header: 'Creado' }
+    ];
 
     onMount(cargar);
 
@@ -31,7 +36,6 @@
             }
             if (resultadoPedidos.status === 'fulfilled') {
                 pedidos = resultadoPedidos.value.pedidos;
-                pagina = 1;
             }
 
             const error = [resultadoTablero, resultadoPedidos].find(
@@ -82,37 +86,27 @@
         <header class="border-b border-slate-100 px-4 py-2.5">
             <h2 class="text-sm font-semibold text-slate-700">Pedidos recientes</h2>
         </header>
-        <div class="overflow-x-auto">
-            <table class="tabla min-w-[640px]">
-                <thead>
-                    <tr>
-                        <th>Solicitante</th>
-                        <th>Estado</th>
-                        <th>Renglones</th>
-                        <th>Creado</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {#each visibles as pedido}
-                        <tr>
-                            <td>{pedido.solicitante_nombre}</td>
-                            <td><Insignia estado={pedido.estado} /></td>
-                            <td>{pedido.total}</td>
-                            <td class="text-slate-500">
-                                {new Date(pedido.creado_en).toLocaleString('es-MX')}
-                            </td>
-                        </tr>
-                    {/each}
-                    {#if pedidos.length === 0}
-                        <tr>
-                            <td colspan="4" class="py-6 text-center text-slate-400">
-                                {cargando ? 'Cargando pedidos…' : 'Sin pedidos'}
-                            </td>
-                        </tr>
+        <div class="p-4">
+            <DataTable
+                data={pedidos}
+                columns={columnas}
+                vacio={cargando ? 'Cargando pedidos…' : 'Sin pedidos'}
+                tamanoPagina={POR_PAGINA}
+                mostrarColumnas
+                claseTabla="min-w-[640px]"
+            >
+                {#snippet celda(cell)}
+                    {#if cell.column.id === 'estado'}
+                        <Insignia estado={cell.row.original.estado} />
+                    {:else if cell.column.id === 'creado_en'}
+                        <span class="text-slate-500">
+                            {new Date(cell.row.original.creado_en).toLocaleString('es-MX')}
+                        </span>
+                    {:else}
+                        {cell.getValue()}
                     {/if}
-                </tbody>
-            </table>
+                {/snippet}
+            </DataTable>
         </div>
-        <Paginacion {pagina} {paginas} total={pedidos.length} onCambiar={(valor) => (pagina = valor)} />
     </section>
 </div>

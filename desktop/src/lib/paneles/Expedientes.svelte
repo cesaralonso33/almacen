@@ -8,6 +8,9 @@
     import Insignia from '../Insignia.svelte';
     import Modal from '../Modal.svelte';
     import Paginacion from '../Paginacion.svelte';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
     import { totalPaginas } from '../paginacion';
 
     const TAMANO = 25;
@@ -57,6 +60,13 @@
     let resultadoImportacion = $state<any>(null);
 
     const paginas = $derived(totalPaginas(total, TAMANO));
+    const columnas: ColumnDef<DataTableFeatures, Expediente>[] = [
+        { accessorKey: 'numero', header: 'Número' },
+        { accessorKey: 'descripcion', header: 'Descripción' },
+        { accessorKey: 'estado', header: 'Estado' },
+        { accessorKey: 'custodio', header: 'Custodio' },
+        { accessorKey: 'version', header: 'Versión' }
+    ];
     const filtrosActivos = $derived(
         [estadoFiltro, unidadFiltro, anioFiltro, custodioFiltro].filter(Boolean).length
     );
@@ -426,46 +436,33 @@
             </div>
         {/if}
 
-        <div class="min-h-0 flex-1 overflow-auto" aria-busy={cargando}>
-            <table class="tabla min-w-[900px]">
-                <thead>
-                    <tr>
-                        <th>Número</th>
-                        <th>Descripción</th>
-                        <th>Estado</th>
-                        <th>Custodio</th>
-                        <th>Versión</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {#each expedientes as expediente}
-                        <tr
-                            class="cursor-pointer transition focus-visible:bg-institucional-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-institucional-500"
-                            onclick={() => abrir(expediente)}
-                            onkeydown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault();
-                                    abrir(expediente);
-                                }
-                            }}
-                            tabindex="0"
-                        >
-                            <td class="font-medium text-institucional-600">{expediente.numero}</td>
-                            <td class="text-slate-600">{expediente.descripcion}</td>
-                            <td><Insignia estado={expediente.estado} /></td>
-                            <td class="text-slate-500">{expediente.custodio ?? '—'}</td>
-                            <td class="text-slate-400">{expediente.version}</td>
-                        </tr>
-                    {/each}
-                    {#if expedientes.length === 0}
-                        <tr>
-                            <td colspan="5" class="py-8 text-center text-slate-400">
-                                {cargando ? 'Cargando expedientes…' : 'Sin resultados'}
-                            </td>
-                        </tr>
+        <div class="min-h-0 flex-1 overflow-auto p-4" aria-busy={cargando}>
+            <DataTable
+                data={expedientes}
+                columns={columnas}
+                vacio={cargando ? 'Cargando expedientes…' : 'Sin resultados'}
+                paginar={false}
+                ordenar={false}
+                mostrarColumnas
+                onRowClick={(expediente) => abrir(expediente)}
+                filaClase={() =>
+                    'focus-visible:bg-institucional-50 focus-visible:ring-institucional-500'}
+                claseTabla="min-w-[900px]"
+            >
+                {#snippet celda(cell)}
+                    {#if cell.column.id === 'numero'}
+                        <span class="font-medium text-institucional-600">{cell.getValue()}</span>
+                    {:else if cell.column.id === 'descripcion'}
+                        <span class="text-slate-600">{cell.getValue()}</span>
+                    {:else if cell.column.id === 'estado'}
+                        <Insignia estado={cell.row.original.estado} />
+                    {:else if cell.column.id === 'custodio'}
+                        <span class="text-slate-500">{cell.row.original.custodio ?? '—'}</span>
+                    {:else if cell.column.id === 'version'}
+                        <span class="text-slate-400">{cell.getValue()}</span>
                     {/if}
-                </tbody>
-            </table>
+                {/snippet}
+            </DataTable>
         </div>
         <div class="shrink-0">
             <Paginacion

@@ -4,6 +4,7 @@
     import Login from './lib/Login.svelte';
     import Shell from './lib/Shell.svelte';
     import Actualizacion from './lib/Actualizacion.svelte';
+    import Icono from './lib/Icono.svelte';
     import { app } from './lib/estado.svelte';
 
     const INACTIVIDAD_MS = 18 * 60 * 60 * 1000;
@@ -72,13 +73,33 @@
 
 {#if app.mensaje}
     <div
-        class="fixed bottom-5 right-5 z-50 max-w-sm rounded-lg px-4 py-3 text-sm text-white shadow-xl {app.mensaje
+        class="fixed bottom-5 right-5 z-50 flex max-w-sm items-start gap-3 rounded-xl border bg-white px-4 py-3 text-sm shadow-xl {app.mensaje
             .tipo === 'ok'
-            ? 'bg-emerald-600'
-            : 'bg-rose-600'}"
-        role="status"
+            ? 'border-emerald-200'
+            : 'border-rose-200'}"
+        role={app.mensaje.tipo === 'error' ? 'alert' : 'status'}
         aria-live="polite"
     >
-        {app.mensaje.texto}
+        <span
+            class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full {app
+                .mensaje.tipo === 'ok'
+                ? 'bg-emerald-100 text-emerald-700'
+                : 'bg-rose-100 text-rose-700'}"
+            aria-hidden="true"
+        >
+            <Icono
+                nombre={app.mensaje.tipo === 'ok' ? 'aceptar' : 'alerta'}
+                clase="h-3.5 w-3.5"
+            />
+        </span>
+        <p class="flex-1 text-slate-700">{app.mensaje.texto}</p>
+        <button
+            class="boton-icono -mr-1 -mt-1 h-6 w-6"
+            type="button"
+            aria-label="Cerrar aviso"
+            onclick={() => (app.mensaje = null)}
+        >
+            <Icono nombre="cerrar" clase="h-3.5 w-3.5" />
+        </button>
     </div>
 {/if}

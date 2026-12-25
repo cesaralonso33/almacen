@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { buttonVariants } from '$lib/components/ui/button/index.js';
+    import { cn } from '$lib/utils.js';
     import Icono from './Icono.svelte';
 
     interface Props {
@@ -29,9 +31,14 @@
 </script>
 
 <button
-    class="boton-icono relative {chico ? 'h-7 w-7' : ''} {activo ? 'boton-icono-activo' : ''} {peligro
-        ? 'hover:bg-rose-50 hover:text-rose-600'
-        : ''} {extra}"
+    class={cn(
+        buttonVariants({ variant: activo ? 'secondary' : 'ghost', size: 'icon' }),
+        'relative',
+        chico ? 'h-7 w-7' : 'h-8 w-8',
+        activo && 'bg-slate-100 text-slate-800',
+        peligro && 'hover:bg-rose-50 hover:text-rose-600',
+        extra
+    )}
     type={tipo}
     {disabled}
     onclick={onclick}

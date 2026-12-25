@@ -3218,6 +3218,302 @@ async fn eliminar_registro(
     Ok(fila)
 }
 
+fn grupos_registro(edad: Option<i64>, sexo: Option<&str>) -> String {
+    let edad = match edad {
+        Some(valor) => valor,
+        None => return "-----".to_string(),
+    };
+    let sexo = sexo.unwrap_or("").trim();
+    if sexo.is_empty() {
+        return "-----".to_string();
+    }
+    let hombre = sexo == "Hombre";
+    let resultado = if edad < 12 {
+        if hombre {
+            "niño"
+        } else {
+            "niña"
+        }
+    } else if edad < 18 {
+        if hombre {
+            "adolescente H"
+        } else {
+            "adolescente M"
+        }
+    } else if edad < 60 {
+        if hombre {
+            "adulto H"
+        } else {
+            "adulto M"
+        }
+    } else if hombre {
+        "3a Edad H"
+    } else {
+        "3a Edad M"
+    };
+    resultado.to_string()
+}
+
+async fn resumen_registros(estado: &EstadoApp, sesion: &Sesion) -> Result<Value, FudError> {
+    sesion.exigir("registros:leer")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let ahora = Local::now();
+    let anio = ahora.year();
+    let mes = ahora.month() as i64;
+    let like_renavi = format!("%{anio}-%");
+    let registros: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM \"BD_\" b WHERE b.\"REGISTRO\" IS NOT NULL AND b.\"REGISTRO\" >= 0 AND b.\"CONTROLR\" = $1",
+    )
+    .bind(anio)
+    .fetch_one(&pool)
+    .await
+    .map_err(error_datos)?;
+    let renavi: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM \"BD_\" b WHERE b.\"RENAVI\" LIKE $1",
+    )
+    .bind(like_renavi.as_str())
+    .fetch_one(&pool)
+    .await
+    .map_err(error_datos)?;
+    let banavim: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM \"BD_\" b WHERE b.\"CEDAVIM\" LIKE $1",
+    )
+    .bind(like_renavi.as_str())
+    .fetch_one(&pool)
+    .await
+    .map_err(error_datos)?;
+    let solicitudes: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM \"BD_\" b WHERE b.\"AnioExpediente\" = $1",
+    )
+    .bind(anio)
+    .fetch_one(&pool)
+    .await
+    .map_err(error_datos)?;
+    let meta_registros = 125 * mes;
+    let meta_renavi = 115 * mes;
+    let meta_banavim = 90 * mes;
+    let meta_solicitudes = 130 * mes;
+    Ok(json!({
+        "anio": anio,
+        "mes": mes,
+        "elementos": [
+            {"clave": "registros", "titulo": anio.to_string(), "valor": registros, "meta": meta_registros},
+            {"clave": "renavi", "titulo": "RENAVI", "valor": renavi, "meta": meta_renavi},
+            {"clave": "banavim", "titulo": "BANAVIM", "valor": banavim, "meta": meta_banavim},
+            {"clave": "solicitudes", "titulo": "SOLICITUDES", "valor": solicitudes, "meta": meta_solicitudes}
+        ]
+    }))
+}
+
+async fn generar_registro(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id_db: i64,
+) -> Result<Value, FudError> {
+    sesion.exigir("registros:editar")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let mut tx = pool.begin().await.map_err(error_datos)?;
+    bloquear(&mut tx, 730_006).await.map_err(error_datos)?;
+    let fila: Option<String> = sqlx::query_scalar(
+        "SELECT to_jsonb(b)::text FROM \"BD_\" b WHERE b.\"id_db\" = $1 FOR UPDATE",
+    )
+    .bind(id_db)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+    let objeto = fila
+        .map(parsear_json)
+        .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
+    let texto = |clave: &str| -> String {
+        match objeto.get(clave) {
+            Some(Value::String(valor)) => valor.trim().to_string(),
+            Some(Value::Number(valor)) => valor.to_string(),
+            _ => String::new(),
+        }
+    };
+    let registro_actual = objeto.get("REGISTRO").and_then(Value::as_i64).unwrap_or(0);
+    if !texto("memodireccion").is_empty()
+        || !texto("oficio_reg").is_empty()
+        || registro_actual != 0
+    {
+        return Err(FudError::conflicto(
+            "El expediente ya tiene un Registro, Memo y Oficio generados. No se puede generar nuevamente.",
+        ));
+    }
+    let tt = texto("tt");
+    let nombrevictima = texto("nombrevictima");
+    let mut registro_final = objeto.get("REGISTRO").and_then(Value::as_i64);
+    let mut dregistro_final = objeto
+        .get("DREGISTRO")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    let mut copio = false;
+    if !tt.is_empty() {
+        if let Some(fila_copia) = sqlx::query(
+            "SELECT b.\"REGISTRO\", b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"tt\" = $1 AND b.\"REGISTRO\" IS NOT NULL LIMIT 1",
+        )
+        .bind(&tt)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error_datos)?
+        {
+            registro_final = fila_copia.try_get("REGISTRO").map_err(error_datos)?;
+            dregistro_final = fila_copia.try_get("DREGISTRO").map_err(error_datos)?;
+            copio = true;
+        }
+    }
+    let tt_mayus = tt.to_uppercase();
+    if !copio
+        && !nombrevictima.is_empty()
+        && (tt_mayus.contains("XEXX010101MNEXXX")
+            || tt_mayus.contains("XEXX010101HNEXXX"))
+    {
+        if let Some(fila_copia) = sqlx::query(
+            "SELECT b.\"REGISTRO\", b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"nombrevictima\" = $1 AND b.\"REGISTRO\" IS NOT NULL LIMIT 1",
+        )
+        .bind(&nombrevictima)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error_datos)?
+        {
+            registro_final = fila_copia.try_get("REGISTRO").map_err(error_datos)?;
+            dregistro_final = fila_copia.try_get("DREGISTRO").map_err(error_datos)?;
+        }
+    }
+    let destinatario_id: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM destinatarios WHERE area_departamento = 'DAIV' ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+    let destinatario_id = destinatario_id.ok_or_else(|| {
+        FudError::inprocesable("No existe un destinatario configurado para el área DAIV.")
+    })?;
+    let correo = sesion.correo.trim();
+    if correo.is_empty() {
+        return Err(FudError::inprocesable(
+            "La sesión no tiene correo registrado",
+        ));
+    }
+    let usuario = sqlx::query(
+        "SELECT id, name, adscripcion FROM users WHERE lower(email) = lower($1) ORDER BY id LIMIT 1",
+    )
+    .bind(correo)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+    let usuario = usuario.ok_or_else(|| {
+        FudError::inprocesable(format!(
+            "No existe un usuario en la base FUD con el correo {correo}"
+        ))
+    })?;
+    let usuario_id: i64 = usuario.try_get("id").map_err(error_datos)?;
+    let realizo: String = usuario.try_get("name").map_err(error_datos)?;
+    let adscrip: i32 = usuario.try_get("adscripcion").map_err(error_datos)?;
+    let ahora = Local::now();
+    let anio = ahora.year();
+    let anio_txt = anio.to_string();
+    let fecha_txt = ahora.format("%Y-%m-%d").to_string();
+    let fecha_reg = ahora.format("%d/%m/%Y").to_string();
+    let asunto = format!("Registro de víctima: {nombrevictima}");
+    let max_memo: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(CAST(numero_memo AS INTEGER)), 0)::bigint FROM memos WHERE year = $1 AND numero_memo IS NOT NULL",
+    )
+    .bind(&anio_txt)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+    let numero_memo = max_memo + 1;
+    let numero_memo_txt = numero_memo.to_string();
+    let memo_id: i64 = sqlx::query_scalar(
+        "INSERT INTO memos (numero_memo, year, asunto, realizo, comentario, fecha, status, pros, tamano_hoja, user_id, adscrip, ubicacion, nomenclatura_id, created_at, updated_at) VALUES ($1, $2, $3, $4, '', $5::date, true, 'Pendientes_de_Firma', 'Carta', $6, $7, 'Expediente de Registro', NULL, NOW(), NOW()) RETURNING id",
+    )
+    .bind(&numero_memo_txt)
+    .bind(&anio_txt)
+    .bind(&asunto)
+    .bind(&realizo)
+    .bind(&fecha_txt)
+    .bind(usuario_id)
+    .bind(adscrip)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+    sqlx::query(
+        "INSERT INTO destinatario_memo (memo_id, destinatario_id, created_at, updated_at) VALUES ($1, $2, NOW(), NOW())",
+    )
+    .bind(memo_id)
+    .bind(destinatario_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+    let max_oficio: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(CAST(numero_oficio AS INTEGER)), 0)::bigint FROM oficios WHERE year = $1 AND numero_oficio IS NOT NULL",
+    )
+    .bind(&anio_txt)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+    let numero_oficio = max_oficio + 1;
+    let numero_oficio_txt = numero_oficio.to_string();
+    let oficio_id: i64 = sqlx::query_scalar(
+        "INSERT INTO oficios (numero_oficio, year, asunto, realizo, comentario, fecha, status, destinatario_id, user_id, adscrip, nomenclatura_id, created_at, updated_at) VALUES ($1, $2, $3, $4, '', $5::date, true, $6, $7, $8, NULL, NOW(), NOW()) RETURNING id",
+    )
+    .bind(&numero_oficio_txt)
+    .bind(&anio_txt)
+    .bind(&asunto)
+    .bind(&realizo)
+    .bind(&fecha_txt)
+    .bind(destinatario_id)
+    .bind(usuario_id)
+    .bind(adscrip)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+    let memodireccion = format!("CEEAVI/DREV/{:05}/{}", numero_memo, anio);
+    let oficio_reg = format!("CEEAVIPUE/DREV/{:05}/{}", numero_oficio, anio);
+    let grupos_e = grupos_registro(
+        objeto.get("EDAD").and_then(Value::as_i64),
+        objeto.get("sexocol2").and_then(Value::as_str),
+    );
+    sqlx::query(
+        "UPDATE \"BD_\" SET \"REGISTRO\" = $1, \"DREGISTRO\" = $2, \"memodireccion\" = $3, \"oficio_reg\" = $4, \"FECHAREGISTRO\" = $5, \"grupos_e\" = $6, \"CONTROLR\" = $7 WHERE \"id_db\" = $8",
+    )
+    .bind(registro_final)
+    .bind(dregistro_final.as_deref())
+    .bind(&memodireccion)
+    .bind(&oficio_reg)
+    .bind(&fecha_reg)
+    .bind(&grupos_e)
+    .bind(anio)
+    .bind(id_db)
+    .execute(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+    tx.commit().await.map_err(error_datos)?;
+    auditar(
+        estado,
+        sesion,
+        "GENERAR_REGISTRO",
+        "registro",
+        id_db,
+        json!({"memo": numero_memo, "oficio": numero_oficio}),
+    );
+    Ok(json!({
+        "id_db": id_db,
+        "memo": {"id": memo_id, "numero": numero_memo_txt.clone(), "folio": memodireccion.clone()},
+        "oficio": {"id": oficio_id, "numero": numero_oficio_txt.clone(), "folio": oficio_reg.clone()},
+        "memodireccion": memodireccion,
+        "oficio_reg": oficio_reg,
+        "FECHAREGISTRO": fecha_reg,
+        "grupos_e": grupos_e,
+        "CONTROLR": anio,
+        "REGISTRO": registro_final,
+        "DREGISTRO": dregistro_final
+    }))
+}
+
 // ---------------------------------------------------------------------------
 // Configuración de la base FUD (solo administrador), guardada en SQLCipher
 // ---------------------------------------------------------------------------
@@ -4427,8 +4723,11 @@ enum RutaFud {
     Asesor(i64),
     Designaciones(FiltroLista),
     Designacion(i64),
+    DesignacionWord(i64),
     Registros(FiltroRegistros),
     Registro(i64),
+    RegistrosResumen,
+    GenerarRegistro(i64),
     Configuracion,
     ConfiguracionProbar,
     ConfiguracionS3Probar,
@@ -4743,8 +5042,15 @@ fn interpretar_ruta(ruta: &str) -> Result<RutaFud, FudError> {
             Ok(RutaFud::Designaciones(parsear_filtro(consulta)?))
         }
         ["api", "v1", "designaciones", id] => Ok(RutaFud::Designacion(parsear_id(id)?)),
+        ["api", "v1", "designaciones", id, "word"] => {
+            Ok(RutaFud::DesignacionWord(parsear_id(id)?))
+        }
         ["api", "v1", "registros"] => {
             Ok(RutaFud::Registros(parsear_filtro_registros(consulta)?))
+        }
+        ["api", "v1", "registros", "resumen"] => Ok(RutaFud::RegistrosResumen),
+        ["api", "v1", "registros", id, "generar"] => {
+            Ok(RutaFud::GenerarRegistro(parsear_id(id)?))
         }
         ["api", "v1", "registros", id] => Ok(RutaFud::Registro(parsear_id(id)?)),
         ["api", "v1", "fud", "configuracion"] => Ok(RutaFud::Configuracion),
@@ -6726,6 +7032,12 @@ fn atender_offline(
         ("DELETE", RutaFud::Registro(id_db)) => con_transaccion(&mut conexion, |c| {
             eliminar_registro_offline(c, sesion, *id_db)
         }),
+        ("GET", RutaFud::RegistrosResumen) => Err(FudError::inprocesable(
+            "El resumen de registros requiere conexión con la base FUD",
+        )),
+        ("POST", RutaFud::GenerarRegistro(_)) => Err(FudError::inprocesable(
+            "Generar registro requiere conexión con la base FUD",
+        )),
         _ => Err(FudError::solicitud_invalida(
             "Método no permitido para esta ruta",
         )),
@@ -6780,6 +7092,8 @@ async fn ejecutar_online(
             actualizar_registro(estado, sesion, id_db, cuerpo).await
         }
         ("DELETE", RutaFud::Registro(id_db)) => eliminar_registro(estado, sesion, id_db).await,
+        ("GET", RutaFud::RegistrosResumen) => resumen_registros(estado, sesion).await,
+        ("POST", RutaFud::GenerarRegistro(id_db)) => generar_registro(estado, sesion, id_db).await,
         ("GET", RutaFud::Configuracion) => obtener_configuracion_fud(estado, sesion).await,
         ("PUT", RutaFud::Configuracion) => {
             guardar_configuracion_fud(estado, sesion, cuerpo).await
@@ -7957,6 +8271,21 @@ async fn atender_con_app(
             ));
         };
         return generar_pdf_fud(estado, &sesion, *id, app).await;
+    }
+
+    if let RutaFud::DesignacionWord(id) = &ruta_fud {
+        if metodo != "POST" && metodo != "GET" {
+            return Err(FudError::solicitud_invalida(
+                "Método no permitido para esta ruta",
+            ));
+        }
+        sesion.exigir("designaciones:leer")?;
+        let Some(app) = app else {
+            return Err(FudError::interno(
+                "La generación del Word de la designación requiere el escritorio Tauri",
+            ));
+        };
+        return generar_word_designacion(estado, &sesion, *id, app).await;
     }
 
     // La vista previa consulta primero el BLOB local y, si falta, RustFS (S3);
@@ -9585,6 +9914,382 @@ async fn generar_pdf_fud(
     let nombre = format!("formulario_{id}.pdf");
     let ruta = crate::guardar_bytes_descarga(app, &nombre, &bytes)
         .map_err(FudError::interno)?;
+    Ok(json!({
+        "ok": true,
+        "nombre": nombre,
+        "ruta": ruta,
+    }))
+}
+
+fn escapar_xml_designacion(texto: &str) -> String {
+    texto
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn normalizar_marcadores_designacion(xml: &str) -> String {
+    let marcador = regex::Regex::new(r"\$\{[\s\S]*?\}").expect("regex de marcadores");
+    let etiquetas = regex::Regex::new(r"<[^>]*>").expect("regex de etiquetas");
+    marcador
+        .replace_all(xml, |capturas: &regex::Captures| {
+            let span = capturas.get(0).map(|m| m.as_str()).unwrap_or_default();
+            let texto = etiquetas.replace_all(span, "");
+            let limpio = texto
+                .trim()
+                .trim_start_matches("${")
+                .trim_end_matches('}')
+                .trim();
+            format!("${{{limpio}}}")
+        })
+        .to_string()
+}
+
+fn fecha_en_letra_designacion(valor: &str) -> String {
+    let limpio = valor.trim();
+    if limpio.is_empty() {
+        return String::new();
+    }
+    let fecha = limpio
+        .get(0..10)
+        .and_then(|parte| NaiveDate::parse_from_str(parte, "%Y-%m-%d").ok())
+        .or_else(|| NaiveDate::parse_from_str(limpio, "%d/%m/%Y").ok());
+    let Some(fecha) = fecha else {
+        return String::new();
+    };
+    const MESES: [&str; 12] = [
+        "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+        "octubre", "noviembre", "diciembre",
+    ];
+    format!(
+        "{} de {} de {}",
+        fecha.day(),
+        MESES[(fecha.month() - 1) as usize],
+        fecha.year()
+    )
+}
+
+fn partes_oficio_designacion(num_oficio: &str, fecha: &str) -> (String, String) {
+    let limpio = num_oficio.trim();
+    let anio_fecha = fecha
+        .trim()
+        .get(0..4)
+        .filter(|anio| anio.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or("")
+        .to_string();
+    let partes: Vec<&str> = limpio
+        .split('/')
+        .map(str::trim)
+        .filter(|parte| !parte.is_empty())
+        .collect();
+    if partes.len() >= 2 {
+        let ultima = partes[partes.len() - 1];
+        if ultima.len() == 4 && ultima.chars().all(|c| c.is_ascii_digit()) {
+            return (partes[..partes.len() - 1].join("/"), ultima.to_string());
+        }
+    }
+    (limpio.to_string(), anio_fecha)
+}
+
+fn texto_designacion(valor: Option<&Value>, clave: &str) -> String {
+    match valor.and_then(|objeto| objeto.get(clave)) {
+        Some(Value::String(texto)) => texto.clone(),
+        Some(Value::Number(numero)) => numero.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn generar_docx_designacion(
+    valores: &std::collections::HashMap<&'static str, String>,
+) -> Result<Vec<u8>, FudError> {
+    use std::io::{Cursor, Read, Write};
+    let plantilla: &[u8] = include_bytes!("../assets/plantillas/designacion.docx");
+    let mut archivo = zip::ZipArchive::new(Cursor::new(plantilla)).map_err(|error| {
+        FudError::interno(format!(
+            "No se pudo abrir la plantilla de designación: {error}"
+        ))
+    })?;
+    let mut salida = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opciones = || {
+        zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+    };
+    for indice in 0..archivo.len() {
+        let mut entrada = archivo.by_index(indice).map_err(|error| {
+            FudError::interno(format!(
+                "No se pudo leer la plantilla de designación: {error}"
+            ))
+        })?;
+        if entrada.is_dir() {
+            continue;
+        }
+        let nombre_archivo = entrada
+            .name()
+            .map_err(|error| {
+                FudError::interno(format!(
+                    "No se pudo leer la plantilla de designación: {error}"
+                ))
+            })?
+            .into_owned();
+        let mut contenido = Vec::new();
+        entrada.read_to_end(&mut contenido).map_err(|error| {
+            FudError::interno(format!(
+                "No se pudo leer la plantilla de designación: {error}"
+            ))
+        })?;
+        if nombre_archivo == "word/document.xml" {
+            let mut xml = String::from_utf8_lossy(&contenido).into_owned();
+            xml = normalizar_marcadores_designacion(&xml);
+            for (clave, valor) in valores {
+                xml = xml.replace(
+                    &format!("${{{clave}}}"),
+                    &escapar_xml_designacion(valor),
+                );
+            }
+            let espacios = regex::Regex::new(r" {2,}").expect("regex de espacios");
+            xml = espacios.replace_all(&xml, " ").to_string();
+            contenido = xml.into_bytes();
+        }
+        salida
+            .start_file(nombre_archivo, opciones())
+            .map_err(|error| {
+                FudError::interno(format!("No se pudo generar el documento Word: {error}"))
+            })?;
+        salida.write_all(&contenido).map_err(|error| {
+            FudError::interno(format!("No se pudo generar el documento Word: {error}"))
+        })?;
+    }
+    let cursor = salida.finish().map_err(|error| {
+        FudError::interno(format!("No se pudo cerrar el documento Word: {error}"))
+    })?;
+    Ok(cursor.into_inner())
+}
+
+async fn generar_word_designacion(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id: i64,
+    app: &tauri::AppHandle,
+) -> Result<Value, FudError> {
+    sesion.exigir("designaciones:leer")?;
+    let pool = pool_fud(estado).await?;
+    let fila: Option<String> = sqlx::query_scalar(
+        "SELECT (to_jsonb(d) || jsonb_build_object(\
+            'fud_existe', f.id IS NOT NULL, \
+            'asesor_existe', a.tempid IS NOT NULL, \
+            'fud_unico', f.unico, \
+            'victima_nombre', trim(concat_ws(' ', f.nombre_victima, f.apellido1_victima, f.apellido2_victima)), \
+            'carpeta_insti', f.carpeta_insti, \
+            'oficio_insti', f.oficio_insti, \
+            'asesor_nombre', a.nombre, \
+            'asesor_correo', a.correo, \
+            'asesor_telefono', a.telefono, \
+            'asesor_sexo', a.sexo\
+        ))::text \
+        FROM designaciones d \
+        LEFT JOIN fuds f ON f.id = d.fud_id \
+        LEFT JOIN asesores a ON a.tempid = d.asesor_id \
+        WHERE d.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?;
+    let objeto = fila
+        .map(parsear_json)
+        .ok_or_else(|| FudError::no_encontrado("Designación no encontrada"))?;
+
+    let fud_existe = objeto
+        .get("fud_existe")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let fud_id = objeto.get("fud_id").and_then(Value::as_i64).unwrap_or(0);
+    if !fud_existe || fud_id <= 0 {
+        return Err(FudError::inprocesable("La designación no tiene expediente."));
+    }
+    let asesor_existe = objeto
+        .get("asesor_existe")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !asesor_existe {
+        return Err(FudError::inprocesable("La designación no tiene asesor."));
+    }
+    let Some(sexo) = objeto.get("asesor_sexo").and_then(Value::as_bool) else {
+        return Err(FudError::inprocesable(
+            "El asesor no tiene sexo registrado.",
+        ));
+    };
+    let fecha_designacion = texto_designacion(Some(&objeto), "fecha");
+    if fecha_designacion.trim().is_empty() {
+        return Err(FudError::inprocesable("La designación no tiene fecha."));
+    }
+    let femenino = !sexo;
+
+    let institucion: Option<Value> = sqlx::query_scalar::<_, String>(
+        "SELECT to_jsonb(i)::text FROM instituciones i WHERE i.victima_id = $1 ORDER BY i.id DESC LIMIT 1",
+    )
+    .bind(fud_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?
+    .map(parsear_json);
+    let proceso: Option<Value> = sqlx::query_scalar::<_, String>(
+        "SELECT to_jsonb(p)::text FROM procesojs p WHERE p.victima_id = $1 ORDER BY p.id DESC LIMIT 1",
+    )
+    .bind(fud_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?
+    .map(parsear_json);
+
+    let usa_proceso = !texto_designacion(proceso.as_ref(), "juez").trim().is_empty();
+    let mp = if usa_proceso {
+        texto_designacion(proceso.as_ref(), "juez")
+    } else {
+        texto_designacion(institucion.as_ref(), "ministeriopublico")
+    };
+    let unidad = if usa_proceso {
+        texto_designacion(proceso.as_ref(), "adscripcion")
+    } else {
+        texto_designacion(institucion.as_ref(), "adscripcion")
+    };
+    let fecha_origen = if usa_proceso {
+        texto_designacion(proceso.as_ref(), "fecha")
+    } else {
+        texto_designacion(institucion.as_ref(), "fecha")
+    };
+    let fechadeloficio = fecha_en_letra_designacion(&fecha_origen);
+
+    let carpeta_institucion = texto_designacion(institucion.as_ref(), "carpeta");
+    let proceso_judicial = texto_designacion(proceso.as_ref(), "procesojudicial");
+    let carpeta_fud = texto_designacion(Some(&objeto), "carpeta_insti");
+    let carpeta = if !carpeta_institucion.trim().is_empty() {
+        format!("CARPETA DE INVESTIGACIÓN: {carpeta_institucion}")
+    } else if !proceso_judicial.trim().is_empty() {
+        format!("CAUSA PENAL: {proceso_judicial}")
+    } else if !carpeta_fud.trim().is_empty() {
+        format!("CARPETA DE INVESTIGACIÓN: {carpeta_fud}")
+    } else {
+        String::new()
+    };
+
+    let oficio_fud = texto_designacion(Some(&objeto), "oficio_insti");
+    let oficiom = if carpeta_institucion.trim().is_empty() {
+        let oficio_proceso = texto_designacion(proceso.as_ref(), "oficiocanalizacion");
+        if oficio_proceso.is_empty() {
+            oficio_fud
+        } else {
+            oficio_proceso
+        }
+    } else {
+        let oficio_institucion = texto_designacion(institucion.as_ref(), "oficio");
+        if oficio_institucion.is_empty() {
+            oficio_fud
+        } else {
+            oficio_institucion
+        }
+    };
+
+    let (oficio, anio_oficio) = partes_oficio_designacion(
+        &texto_designacion(Some(&objeto), "num_oficio_saj"),
+        &fecha_designacion,
+    );
+    let mut valores: std::collections::HashMap<&'static str, String> =
+        std::collections::HashMap::new();
+    valores.insert("FECHA", fecha_en_letra_designacion(&fecha_designacion));
+    valores.insert("carpeta", carpeta);
+    valores.insert("OFICIO", oficio);
+    valores.insert("nY", anio_oficio);
+    valores.insert("mp", mp);
+    valores.insert("unidad", unidad);
+    valores.insert("oficiom", oficiom);
+    valores.insert("fechadeloficio", fechadeloficio);
+    valores.insert(
+        "lalicenciada",
+        if femenino {
+            "a la licenciada"
+        } else {
+            "al licenciado"
+        }
+        .to_string(),
+    );
+    valores.insert(
+        "ASESOR",
+        texto_designacion(Some(&objeto), "asesor_nombre"),
+    );
+    valores.insert(
+        "AsesoraJurídica",
+        if femenino {
+            "Asesora Jurídica"
+        } else {
+            "Asesor Jurídico"
+        }
+        .to_string(),
+    );
+    valores.insert(
+        "NOMBREVICTIMA",
+        texto_designacion(Some(&objeto), "victima_nombre"),
+    );
+    valores.insert("asesorla", if femenino { "la" } else { "el" }.to_string());
+    valores.insert(
+        "femmas",
+        if femenino {
+            "Asesora Jurídica Asignada"
+        } else {
+            "Asesor Jurídico Asignado"
+        }
+        .to_string(),
+    );
+    valores.insert(
+        "MAIL",
+        texto_designacion(Some(&objeto), "asesor_correo"),
+    );
+    valores.insert(
+        "TELEFONO",
+        texto_designacion(Some(&objeto), "asesor_telefono"),
+    );
+    valores.insert(
+        "licla",
+        if femenino { "Licda" } else { "Lic" }.to_string(),
+    );
+    valores.insert(
+        "unico",
+        texto_designacion(Some(&objeto), "fud_unico"),
+    );
+
+    let bytes = generar_docx_designacion(&valores)?;
+    let crudo = format!(
+        "designacion_{}_{}.docx",
+        texto_designacion(Some(&objeto), "fud_unico"),
+        id
+    );
+    let nombre: String = crudo
+        .chars()
+        .map(|caracter| {
+            if caracter.is_ascii_alphanumeric() || matches!(caracter, '_' | '-' | '.') {
+                caracter
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let ruta = crate::guardar_bytes_descarga(app, &nombre, &bytes).map_err(FudError::interno)?;
+    sqlx::query("UPDATE designaciones SET \"NameFile\" = $1, updated_at = NOW() WHERE id = $2")
+        .bind(&nombre)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .map_err(error_datos)?;
+    auditar(
+        estado,
+        sesion,
+        "GENERAR_WORD",
+        "designacion",
+        id,
+        json!({"archivo": &nombre}),
+    );
     Ok(json!({
         "ok": true,
         "nombre": nombre,

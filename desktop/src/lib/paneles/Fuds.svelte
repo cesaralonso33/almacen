@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onDestroy, onMount, tick } from 'svelte';
+    import { onDestroy, onMount } from 'svelte';
     import { fudApi as api } from '../fudApi';
     import { app } from '../estado.svelte';
     import BotonIcono from '../BotonIcono.svelte';
@@ -1654,7 +1654,6 @@
     let editandoFudId = $state<number | null>(null);
     let formFud = $state<Record<CampoFud, string>>(vacioFormFud());
     let jsonForm = $state<Record<JsonCampo, string>>(vacioJsonForm());
-    let mostrarJson = $state(false);
     let guardandoFud = $state(false);
     let errorFormularioFud = $state('');
     let cargandoDetalleFud = $state(false);
@@ -1713,6 +1712,7 @@
     let desIniciado = false;
     let desSolicitud = 0;
     let desAccionandoId = $state<number | null>(null);
+    let generandoWordDesId = $state<number | null>(null);
     let temporizadorDes: ReturnType<typeof setTimeout> | null = null;
 
     // Select de asesores para designaciones
@@ -1755,6 +1755,22 @@
     let errorCargaReg = $state('');
     let detalleRegSolicitud = 0;
     let seguimientosReg = $state<SeguimientoReg[]>([]);
+    let resumenReg = $state<{
+        anio: number;
+        mes: number;
+        elementos: { clave: string; titulo: string; valor: number; meta: number }[];
+    } | null>(null);
+    let resumenRegCargando = $state(false);
+    let resumenRegError = $state('');
+    let resumenRegSolicitud = 0;
+    let generandoReg = $state(false);
+    const registroYaGenerado = $derived(
+        Boolean(
+            formReg.memodireccion.trim() ||
+                formReg.oficio_reg.trim() ||
+                formReg.REGISTRO.trim()
+        )
+    );
 
     // ------------------------------------------------------------------
     // Derivados
@@ -1927,10 +1943,6 @@
             }
             return lista;
         }
-    );
-
-    const jsonConDatos = $derived(
-        CAMPOS_JSON.filter((campo) => jsonForm[campo.clave].trim() !== '').length
     );
 
     const estadoFudVista: VistaEstadoFud | null = $derived.by(() => {
@@ -2238,12 +2250,6 @@
         if (!elemento) return;
         const reducir = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         elemento.scrollIntoView({ behavior: reducir ? 'auto' : 'smooth', block: 'start' });
-    }
-
-    async function irAJson() {
-        mostrarJson = true;
-        await tick();
-        irASeccion('fud-seccion-json');
     }
 
     // ------------------------------------------------------------------
@@ -3029,7 +3035,6 @@
         errorFormularioFud = '';
         errorCargaFud = '';
         cargandoDetalleFud = false;
-        mostrarJson = false;
         const base = vacioFormFud();
         base.fecha = fechaHoy();
         formFud = base;
@@ -3041,7 +3046,6 @@
         editandoFudId = fila.id;
         errorFormularioFud = '';
         errorCargaFud = '';
-        mostrarJson = false;
         formFud = vacioFormFud();
         jsonForm = vacioJsonForm();
         modalFud = true;
@@ -3480,7 +3484,6 @@
         if ('error' in resultado) {
             errorFormularioFud = resultado.error;
             app.avisar(resultado.error, 'error');
-            if (jsonInvalidos.length > 0) void irAJson();
             return;
         }
 
@@ -4170,6 +4173,29 @@
         }
     }
 
+    async function generarWordDesignacion(id: number) {
+        if (generandoWordDesId !== null) return;
+        generandoWordDesId = id;
+        try {
+            const respuesta = await api<{ ok: boolean; nombre: string; ruta: string }>(
+                'POST',
+                `/api/v1/designaciones/${id}/word`,
+                {}
+            );
+            app.avisar(
+                respuesta.ruta
+                    ? `Formato Word guardado en ${respuesta.ruta}`
+                    : 'Formato Word de la designación generado'
+            );
+            await cargarEstadoFud();
+            await cargarDesignaciones(false);
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            generandoWordDesId = null;
+        }
+    }
+
     // ------------------------------------------------------------------
     // Pestaña Designaciones: modal de alta y edición
     // ------------------------------------------------------------------
@@ -4385,10 +4411,32 @@
         return texto || '—';
     }
 
+    async function cargarResumenRegistros() {
+        const solicitud = ++resumenRegSolicitud;
+        resumenRegCargando = true;
+        resumenRegError = '';
+        try {
+            const respuesta = await api<{
+                anio: number;
+                mes: number;
+                elementos: { clave: string; titulo: string; valor: number; meta: number }[];
+            }>('GET', '/api/v1/registros/resumen');
+            if (solicitud !== resumenRegSolicitud) return;
+            resumenReg = respuesta;
+        } catch (error) {
+            if (solicitud !== resumenRegSolicitud) return;
+            resumenReg = null;
+            resumenRegError = String(error);
+        } finally {
+            if (solicitud === resumenRegSolicitud) resumenRegCargando = false;
+        }
+    }
+
     async function cargarRegistros(recargarEstado = true) {
         const solicitud = ++regSolicitud;
         regCargando = true;
         regError = '';
+        void cargarResumenRegistros();
         const parametros = construirParametrosRegistros();
         try {
             const respuesta = await api<{
@@ -4569,7 +4617,7 @@
     }
 
     function cerrarModalReg() {
-        if (guardandoReg) return;
+        if (guardandoReg || generandoReg) return;
         invalidarDetalleRegistro();
         modalReg = false;
     }
@@ -4661,6 +4709,28 @@
             app.avisar(errorFormularioReg, 'error');
         } finally {
             guardandoReg = false;
+        }
+    }
+
+    async function generarRegistro() {
+        if (!editandoRegId || generandoReg || guardandoReg) return;
+        errorFormularioReg = '';
+        generandoReg = true;
+        try {
+            const respuesta = await api<{
+                memo?: { numero?: string | number };
+                oficio?: { numero?: string | number };
+            }>('POST', `/api/v1/registros/${editandoRegId}/generar`, {});
+            const memo = respuesta.memo?.numero ?? '';
+            const oficio = respuesta.oficio?.numero ?? '';
+            app.avisar(`Memo ${memo} y oficio ${oficio} generados`);
+            await cargarDetalleRegistro(editandoRegId);
+            await cargarRegistros(false);
+        } catch (error) {
+            errorFormularioReg = String(error);
+            app.avisar(errorFormularioReg, 'error');
+        } finally {
+            generandoReg = false;
         }
     }
 </script>
@@ -6000,6 +6070,15 @@
                                     {/if}
                                     <td class="whitespace-nowrap text-right">
                                         <div class="flex justify-end gap-1">
+                                            {#if app.permiso('designaciones:leer')}
+                                                <BotonIcono
+                                                    nombre="descargar"
+                                                    etiqueta={`Generar Word de la designación del FUD ${fila.unico ?? ''}`}
+                                                    chico
+                                                    disabled={generandoWordDesId !== null || desAccionandoId === fila.id}
+                                                    onclick={() => generarWordDesignacion(fila.id)}
+                                                />
+                                            {/if}
                                             {#if app.permiso('designaciones:editar')}
                                                 <BotonIcono
                                                     nombre="editar"
@@ -6077,6 +6156,15 @@
                                 </div>
                             </dl>
                             <div class="flex justify-end gap-1">
+                                {#if app.permiso('designaciones:leer')}
+                                    <BotonIcono
+                                        nombre="descargar"
+                                        etiqueta={`Generar Word de la designación del FUD ${fila.unico ?? ''}`}
+                                        chico
+                                        disabled={generandoWordDesId !== null || desAccionandoId === fila.id}
+                                        onclick={() => generarWordDesignacion(fila.id)}
+                                    />
+                                {/if}
                                 {#if app.permiso('designaciones:editar')}
                                     <BotonIcono
                                         nombre="editar"
@@ -6119,6 +6207,80 @@
             {#if regCargando}
                 <div class="h-0.5 w-full overflow-hidden bg-slate-100" aria-hidden="true">
                     <div class="h-full w-1/3 animate-pulse rounded-full bg-institucional-500"></div>
+                </div>
+            {/if}
+            {#if resumenReg || resumenRegCargando || resumenRegError}
+                <div class="border-b border-slate-100 bg-slate-50/40 p-3 sm:p-4">
+                    {#if resumenRegError && !resumenReg}
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500"
+                        >
+                            <span class="min-w-0 break-words">
+                                No se pudo cargar el resumen de registros:
+                                <span class="font-medium text-slate-600">{resumenRegError}</span>
+                            </span>
+                            <button
+                                class="btn-secundario px-2.5 py-1 text-xs"
+                                type="button"
+                                onclick={cargarResumenRegistros}
+                            >
+                                Reintentar
+                            </button>
+                        </div>
+                    {:else}
+                        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                            {#if resumenRegCargando && !resumenReg}
+                                {#each [1, 2, 3, 4] as _}
+                                    <div
+                                        class="h-[92px] animate-pulse rounded-xl border border-slate-200 bg-white"
+                                    ></div>
+                                {/each}
+                            {:else if resumenReg}
+                                {#each resumenReg.elementos as item (item.clave)}
+                                    {@const faltan = item.meta - item.valor}
+                                    {@const porcentaje = Math.min(
+                                        100,
+                                        Math.max(
+                                            0,
+                                            Math.round((item.valor / Math.max(item.meta, 1)) * 100)
+                                        )
+                                    )}
+                                    <div
+                                        class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
+                                    >
+                                        <div class="flex items-center justify-between gap-2">
+                                            <p class="text-xs font-medium text-slate-500">
+                                                {item.titulo}
+                                            </p>
+                                            <span
+                                                class="insignia {faltan > 0
+                                                    ? 'bg-rose-50 text-rose-700'
+                                                    : 'bg-emerald-50 text-emerald-700'}"
+                                            >
+                                                {faltan > 0 ? `Faltan ${faltan}` : 'Meta cumplida'}
+                                            </span>
+                                        </div>
+                                        <p
+                                            class="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-institucional-700"
+                                        >
+                                            {item.valor}
+                                        </p>
+                                        <div
+                                            class="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"
+                                        >
+                                            <div
+                                                class="h-full rounded-full bg-institucional-500 transition-all"
+                                                style:width={porcentaje + '%'}
+                                            ></div>
+                                        </div>
+                                        <p class="mt-1 text-[11px] text-slate-500">
+                                            Meta: {item.meta} · {porcentaje}%
+                                        </p>
+                                    </div>
+                                {/each}
+                            {/if}
+                        </div>
+                    {/if}
                 </div>
             {/if}
             <div class="barra-herramientas">
@@ -7230,18 +7392,6 @@
                             {extra.corto}
                         </button>
                     {/each}
-                    <button
-                        class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium transition {mostrarJson
-                            ? 'bg-institucional-50 text-institucional-700'
-                            : 'text-slate-600 hover:bg-institucional-50 hover:text-institucional-700'}"
-                        type="button"
-                        onclick={irAJson}
-                    >
-                        JSON
-                        {#if jsonInvalidos.length > 0}
-                            <span class="ml-0.5 text-rose-600">({jsonInvalidos.length})</span>
-                        {/if}
-                    </button>
                 </nav>
 
                 {#if editandoFudId !== null}
@@ -7251,7 +7401,7 @@
                     </p>
                 {:else}
                     <p class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                        Los campos vacíos no se envían al servidor. Los campos JSON vacíos se guardan
+                        Los campos vacíos no se envían al servidor. Los campos vacíos se guardan
                         como nulos.
                     </p>
                 {/if}
@@ -7364,8 +7514,7 @@
                             class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
                             role="alert"
                         >
-                            El valor de Daño médico no es un objeto JSON válido. Corrígelo en la
-                            sección Campos JSON.
+                            El valor de Daño médico no es un objeto JSON válido.
                         </p>
                     {:else}
                         <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -7400,8 +7549,7 @@
                                 class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
                                 role="alert"
                             >
-                                El valor de {dano.titulo} no es un objeto JSON válido. Corrígelo en
-                                la sección Campos JSON.
+                                El valor de {dano.titulo} no es un objeto JSON válido.
                             </p>
                         {:else}
                             <div class="space-y-4">
@@ -7486,8 +7634,7 @@
                             class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
                             role="alert"
                         >
-                            El valor de Agresor no es un objeto JSON válido. Corrígelo en la sección
-                            Campos JSON.
+                            El valor de Agresor no es un objeto JSON válido.
                         </p>
                     {:else}
                         {#each SECCIONES_AGRESOR as sub (sub.titulo)}
@@ -7518,8 +7665,7 @@
                             class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
                             role="alert"
                         >
-                            El valor de Grupos no es un objeto JSON válido. Corrígelo en la sección
-                            Campos JSON.
+                            El valor de Grupos no es un objeto JSON válido.
                         </p>
                     {:else}
                         {#each SECCIONES_GRUPOS as sub (sub.titulo)}
@@ -7550,8 +7696,7 @@
                             class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
                             role="alert"
                         >
-                            El valor de Familia no es un objeto JSON válido. Corrígelo en la sección
-                            Campos JSON.
+                            El valor de Familia no es un objeto JSON válido.
                         </p>
                     {:else}
                         <div class="space-y-3">
@@ -7636,8 +7781,7 @@
                             class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
                             role="alert"
                         >
-                            El valor de Redes de contexto no es un objeto JSON válido. Corrígelo en la
-                            sección Campos JSON.
+                            El valor de Redes de contexto no es un objeto JSON válido.
                         </p>
                     {:else}
                         <div class="space-y-3">
@@ -7713,8 +7857,7 @@
                             class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
                             role="alert"
                         >
-                            El valor de Contexto no es un objeto JSON válido. Corrígelo en la sección
-                            Campos JSON.
+                            El valor de Contexto no es un objeto JSON válido.
                         </p>
                     {:else}
                         {#each SECCIONES_CONTEXTO as sub (sub.titulo)}
@@ -7890,8 +8033,7 @@
                             class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
                             role="alert"
                         >
-                            El valor de Plan individual no es un arreglo JSON válido. Corrígelo en la
-                            sección Campos JSON.
+                            El valor de Plan individual no es un arreglo JSON válido.
                         </p>
                     {:else if leerPlanIndividual().filas.length === 0}
                         <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-200 bg-slate-50/40 p-4">
@@ -7931,95 +8073,6 @@
                                         {/each}
                                     </div>
                                 </div>
-                            {/each}
-                        </div>
-                    {/if}
-                </section>
-
-                <section
-                    id="fud-seccion-json"
-                    class="scroll-mt-14 rounded-xl border border-slate-200 bg-slate-50/60"
-                >
-                    <button
-                        class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left sm:px-5"
-                        type="button"
-                        aria-expanded={mostrarJson}
-                        aria-controls="fud-campos-json"
-                        onclick={() => (mostrarJson = !mostrarJson)}
-                    >
-                        <span>
-                            <span class="block text-sm font-semibold text-slate-800">
-                                Campos JSON (avanzado)
-                            </span>
-                            <span class="mt-0.5 block text-xs text-slate-500">
-                                Arreglos u objetos JSON; si están vacíos se envían como nulos.
-                            </span>
-                        </span>
-                        <span class="flex shrink-0 items-center gap-2">
-                            {#if jsonConDatos > 0}
-                                <span class="insignia bg-institucional-50 text-institucional-700">
-                                    {jsonConDatos} con datos
-                                </span>
-                            {/if}
-                            {#if jsonInvalidos.length > 0}
-                                <span class="insignia bg-rose-100 text-rose-700">
-                                    {jsonInvalidos.length} con error
-                                </span>
-                            {/if}
-                            <svg
-                                class="h-4 w-4 text-slate-500 transition-transform {mostrarJson
-                                    ? 'rotate-180'
-                                    : ''}"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                aria-hidden="true"
-                            >
-                                <path d="m6 9 6 6 6-6" />
-                            </svg>
-                        </span>
-                    </button>
-                    {#if mostrarJson}
-                        <div
-                            id="fud-campos-json"
-                            class="grid gap-4 border-t border-slate-200 p-4 sm:grid-cols-2 sm:p-5"
-                        >
-                            {#each CAMPOS_JSON as campo (campo.clave)}
-                                {@const errorJson = errorJsonCampo(jsonForm[campo.clave])}
-                                <label class="block text-sm">
-                                    <span class="mb-1 flex items-center justify-between gap-2">
-                                        <span class="text-xs font-medium text-slate-700">
-                                            {campo.etiqueta}
-                                        </span>
-                                        {#if errorJson}
-                                            <span class="text-[11px] font-medium text-rose-600">
-                                                {errorJson}
-                                            </span>
-                                        {:else if jsonForm[campo.clave].trim()}
-                                            <span class="text-[11px] font-medium text-emerald-600">
-                                                JSON válido
-                                            </span>
-                                        {:else}
-                                            <span class="text-[11px] text-slate-400">Vacío = null</span>
-                                        {/if}
-                                    </span>
-                                    <textarea
-                                        class="campo h-28 resize-y font-mono text-xs {errorJson
-                                            ? 'border-rose-400 bg-rose-50/40'
-                                            : ''}"
-                                        spellcheck="false"
-                                        placeholder={'[] o { }'}
-                                        aria-label={`${campo.etiqueta} (${campo.clave}) en formato JSON`}
-                                        aria-invalid={errorJson ? 'true' : undefined}
-                                        bind:value={jsonForm[campo.clave]}
-                                    ></textarea>
-                                    <span class="mt-1 block font-mono text-[10px] text-slate-400">
-                                        {campo.clave}
-                                    </span>
-                                </label>
                             {/each}
                         </div>
                     {/if}
@@ -8597,7 +8650,7 @@
 {#if vistaPrevia}
     <Modal
         titulo={`Vista previa · ${vistaPrevia.nombre}`}
-        ancho={80}
+        ancho={95}
         oncerrar={cerrarVistaPrevia}
     >
         <div class="space-y-3">
@@ -8623,13 +8676,13 @@
                 <iframe
                     src={vistaPrevia.url}
                     title={`Vista previa de ${vistaPrevia.nombre}`}
-                    class="h-[70vh] w-full rounded-lg border border-slate-200 bg-white"
+                    class="h-[min(70vh,calc(100dvh-15rem))] min-h-[180px] w-full rounded-lg border border-slate-200 bg-white"
                 ></iframe>
             {:else}
                 <img
                     src={vistaPrevia.url}
                     alt={`Vista previa de ${vistaPrevia.nombre}`}
-                    class="mx-auto max-h-[70vh] max-w-full rounded-lg border border-slate-200"
+                    class="mx-auto block max-h-[min(70vh,calc(100dvh-15rem))] max-w-full rounded-lg border border-slate-200 object-contain"
                 />
             {/if}
             <div class="flex justify-end">
@@ -8904,12 +8957,71 @@
                                 Formatos oficiales vinculados al registro.
                             </p>
                         </header>
-                        <p
-                            class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
-                        >
-                            La generación de formatos Word y el envío RENAVI no están disponibles en
-                            esta versión.
-                        </p>
+                        {#if editandoRegId === null}
+                            <p
+                                class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
+                            >
+                                Guarda el registro antes de generar documentos.
+                            </p>
+                        {:else}
+                            {#if registroYaGenerado}
+                                <p
+                                    class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
+                                >
+                                    El expediente ya tiene un Registro, Memo y Oficio generados. No se
+                                    puede generar nuevamente.
+                                </p>
+                            {:else}
+                                <p
+                                    class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
+                                >
+                                    Genera el Memo y Oficio oficiales para este registro. Esta operación
+                                    requiere conexión con la base FUD.
+                                </p>
+                            {/if}
+                            {#if app.permiso('registros:editar')}
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <button
+                                        class="btn-primario px-3 py-1.5 text-xs"
+                                        type="button"
+                                        onclick={generarRegistro}
+                                        disabled={registroYaGenerado || generandoReg || guardandoReg}
+                                    >
+                                        {generandoReg ? 'Generando…' : 'Generar Registro'}
+                                    </button>
+                                </div>
+                            {/if}
+                            {#if registroYaGenerado}
+                                <dl
+                                    class="grid gap-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs sm:grid-cols-2"
+                                >
+                                    <div>
+                                        <dt class="font-medium text-slate-500">Memo</dt>
+                                        <dd class="mt-0.5 font-mono text-slate-700">
+                                            {formReg.memodireccion || '—'}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt class="font-medium text-slate-500">Oficio</dt>
+                                        <dd class="mt-0.5 font-mono text-slate-700">
+                                            {formReg.oficio_reg || '—'}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt class="font-medium text-slate-500">Fecha de registro</dt>
+                                        <dd class="mt-0.5 text-slate-700">
+                                            {formReg.FECHAREGISTRO || '—'}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt class="font-medium text-slate-500">Grupo</dt>
+                                        <dd class="mt-0.5 text-slate-700">
+                                            {formReg.grupos_e || '—'}
+                                        </dd>
+                                    </div>
+                                </dl>
+                            {/if}
+                        {/if}
                         {#if idFudRegistro() === null}
                             <p class="text-xs text-slate-500">
                                 El registro no tiene un ID de FUD vinculado.
@@ -9385,6 +9497,16 @@
                 {/if}
 
                 <div class="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
+                    {#if editandoDesId !== null && app.permiso('designaciones:leer')}
+                        <button
+                            class="btn-secundario"
+                            type="button"
+                            onclick={() => editandoDesId !== null && generarWordDesignacion(editandoDesId)}
+                            disabled={guardandoDes || generandoWordDesId !== null}
+                        >
+                            {generandoWordDesId === editandoDesId ? 'Generando…' : 'Generar Word'}
+                        </button>
+                    {/if}
                     <button
                         class="btn-secundario"
                         type="button"

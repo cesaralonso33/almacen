@@ -4,16 +4,16 @@
     import { app } from '../estado.svelte';
     import BotonIcono from '../BotonIcono.svelte';
     import Insignia from '../Insignia.svelte';
-    import Paginacion from '../Paginacion.svelte';
+    import DataTable from '../components/ui/data-table/data-table.svelte';
+    import type { ColumnDef } from '@tanstack/svelte-table';
+    import type { DataTableFeatures } from '../components/ui/data-table/features.js';
     import { allSettledConcurrent } from '../allSettledConcurrent.js';
-    import { POR_PAGINA, recortar, totalPaginas } from '../paginacion';
+    import { POR_PAGINA } from '../paginacion';
 
     let tablero = $state<Record<string, number> | null>(null);
     let pedidos = $state<PedidoResumen[]>([]);
     let altas = $state<any>(null);
     let agrupacion = $state<'por_dia' | 'por_mes' | 'por_anio'>('por_mes');
-    let paginaAltas = $state(1);
-    let pagina = $state(1);
     let cargando = $state(true);
 
     const etiquetasTablero: Record<string, string> = {
@@ -38,16 +38,23 @@
         { clave: 'por_anio', etiqueta: 'Año' }
     ];
 
-    const paginas = $derived(totalPaginas(pedidos.length, POR_PAGINA));
-    const visibles = $derived(recortar(pedidos, pagina, POR_PAGINA));
-
     const filasAltasTodas = $derived<any[]>(altas ? (altas[agrupacion] ?? []) : []);
-    const paginasAltas = $derived(totalPaginas(filasAltasTodas.length, POR_PAGINA));
-    const filasAltas = $derived(recortar(filasAltasTodas, paginaAltas, POR_PAGINA));
+    const columnasAltas: ColumnDef<DataTableFeatures, any>[] = [
+        { accessorKey: 'periodo', header: 'Periodo' },
+        { accessorKey: 'usuario', header: 'Usuario' },
+        { accessorKey: 'total', header: 'Expedientes' }
+    ];
+    const columnasPedidos: ColumnDef<DataTableFeatures, PedidoResumen>[] = [
+        { accessorKey: 'id', header: 'Pedido' },
+        { accessorKey: 'solicitante_nombre', header: 'Solicitante' },
+        { accessorKey: 'estado', header: 'Estado' },
+        { accessorKey: 'total', header: 'Total' },
+        { accessorKey: 'entregados', header: 'Entregados' },
+        { accessorKey: 'descartados', header: 'Descartados' }
+    ];
 
     function cambiarAgrupacion(clave: 'por_dia' | 'por_mes' | 'por_anio') {
         agrupacion = clave;
-        paginaAltas = 1;
     }
 
     onMount(cargar);
@@ -66,9 +73,7 @@
             }
             if (resultadoPedidos.status === 'fulfilled') {
                 pedidos = resultadoPedidos.value.pedidos;
-                pagina = 1;
             }
-            paginaAltas = 1;
 
             if (resultadoAltas.status === 'fulfilled') {
                 altas = resultadoAltas.value;
@@ -164,76 +169,51 @@
             </div>
         </div>
 
-        <div class="overflow-x-auto"><table class="tabla min-w-[560px]">
-            <thead>
-                <tr>
-                    <th>Periodo</th>
-                    <th>Usuario</th>
-                    <th class="text-right">Expedientes</th>
-                </tr>
-            </thead>
-            <tbody>
-                {#each filasAltas as fila}
-                    <tr>
-                        <td class="font-mono text-xs text-slate-600">{fila.periodo}</td>
-                        <td>{fila.usuario}</td>
-                        <td class="text-right font-semibold">{fila.total}</td>
-                    </tr>
-                {/each}
-                {#if filasAltasTodas.length === 0}
-                    <tr>
-                        <td colspan="3" class="py-6 text-center text-slate-400">
-                            {cargando ? 'Cargando altas…' : 'Sin altas registradas'}
-                        </td>
-                    </tr>
+        <DataTable
+            data={filasAltasTodas}
+            columns={columnasAltas}
+            vacio={cargando ? 'Cargando altas…' : 'Sin altas registradas'}
+            tamanoPagina={POR_PAGINA}
+            mostrarColumnas
+            claseTabla="min-w-[560px]"
+        >
+            {#snippet celda(cell)}
+                {#if cell.column.id === 'periodo'}
+                    <span class="font-mono text-xs text-slate-600">{cell.getValue()}</span>
+                {:else if cell.column.id === 'total'}
+                    <span class="block text-right font-semibold">{cell.getValue()}</span>
+                {:else}
+                    {cell.getValue()}
                 {/if}
-            </tbody>
-        </table></div>
-        <Paginacion
-            pagina={paginaAltas}
-            paginas={paginasAltas}
-            total={filasAltasTodas.length}
-            onCambiar={(valor) => (paginaAltas = valor)}
-        />
+            {/snippet}
+        </DataTable>
     </section>
 
     <section class="tarjeta overflow-hidden" aria-busy={cargando}>
         <header class="border-b border-slate-100 px-4 py-3">
             <h2 class="text-sm font-semibold text-slate-800">Detalle de pedidos</h2>
         </header>
-        <div class="max-h-[50vh] overflow-auto">
-            <table class="tabla">
-                <thead>
-                    <tr>
-                        <th>Pedido</th>
-                        <th>Solicitante</th>
-                        <th>Estado</th>
-                        <th>Total</th>
-                        <th>Entregados</th>
-                        <th>Descartados</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {#each visibles as pedido}
-                        <tr>
-                            <td class="font-mono text-xs text-slate-500">{pedido.id.slice(0, 8)}</td>
-                            <td>{pedido.solicitante_nombre}</td>
-                            <td><Insignia estado={pedido.estado} /></td>
-                            <td>{pedido.total}</td>
-                            <td>{pedido.entregados}</td>
-                            <td>{pedido.descartados}</td>
-                        </tr>
-                    {/each}
-                    {#if visibles.length === 0}
-                        <tr>
-                            <td colspan="6" class="py-6 text-center text-slate-400">
-                                {cargando ? 'Cargando pedidos…' : 'Sin pedidos'}
-                            </td>
-                        </tr>
+        <div class="p-4">
+            <DataTable
+                data={pedidos}
+                columns={columnasPedidos}
+                vacio={cargando ? 'Cargando pedidos…' : 'Sin pedidos'}
+                tamanoPagina={POR_PAGINA}
+                mostrarColumnas
+                claseTabla="min-w-[720px]"
+            >
+                {#snippet celda(cell)}
+                    {#if cell.column.id === 'id'}
+                        <span class="font-mono text-xs text-slate-500">
+                            {cell.row.original.id.slice(0, 8)}
+                        </span>
+                    {:else if cell.column.id === 'estado'}
+                        <Insignia estado={cell.row.original.estado} />
+                    {:else}
+                        {cell.getValue()}
                     {/if}
-                </tbody>
-            </table>
+                {/snippet}
+            </DataTable>
         </div>
-        <Paginacion {pagina} {paginas} total={pedidos.length} onCambiar={(valor) => (pagina = valor)} />
     </section>
 </div>

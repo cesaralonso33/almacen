@@ -3,6 +3,63 @@
 @tailwind utilities;
 
 @layer base {
+    :root {
+        --background: 0 0% 100%;
+        --foreground: 222.2 84% 4.9%;
+        --muted: 210 40% 96.1%;
+        --muted-foreground: 215.4 16.3% 46.9%;
+        --popover: 0 0% 100%;
+        --popover-foreground: 222.2 84% 4.9%;
+        --card: 0 0% 100%;
+        --card-foreground: 222.2 84% 4.9%;
+        --border: 214.3 31.8% 91.4%;
+        --input: 214.3 31.8% 91.4%;
+        --primary: 210 63% 29%;
+        --primary-foreground: 0 0% 100%;
+        --secondary: 210 40% 96.1%;
+        --secondary-foreground: 222.2 47.4% 11.2%;
+        --accent: 210 40% 96.1%;
+        --accent-foreground: 222.2 47.4% 11.2%;
+        --destructive: 0 72.2% 50.6%;
+        --destructive-foreground: 210 40% 98%;
+        --ring: 210 63% 29%;
+        --radius: 0.5rem;
+        --sidebar: 211 69% 10%;
+        --sidebar-foreground: 213 30% 85%;
+        --sidebar-primary: 210 63% 29%;
+        --sidebar-primary-foreground: 0 0% 100%;
+        --sidebar-accent: 213 40% 18%;
+        --sidebar-accent-foreground: 0 0% 100%;
+        --sidebar-border: 213 35% 17%;
+        --sidebar-ring: 210 63% 29%;
+    }
+
+    .dark {
+        --background: 222.2 84% 4.9%;
+        --foreground: 210 40% 98%;
+        --muted: 217.2 32.6% 17.5%;
+        --muted-foreground: 215 20.2% 65.1%;
+        --popover: 222.2 84% 4.9%;
+        --popover-foreground: 210 40% 98%;
+        --card: 222.2 84% 4.9%;
+        --card-foreground: 210 40% 98%;
+        --border: 217.2 32.6% 17.5%;
+        --input: 217.2 32.6% 17.5%;
+        --primary: 210 40% 98%;
+        --primary-foreground: 222.2 47.4% 11.2%;
+        --secondary: 217.2 32.6% 17.5%;
+        --secondary-foreground: 210 40% 98%;
+        --accent: 217.2 32.6% 17.5%;
+        --accent-foreground: 210 40% 98%;
+        --destructive: 0 62.8% 30.6%;
+        --destructive-foreground: 210 40% 98%;
+        --ring: 212.7 26.8% 83.9%;
+    }
+
+    * {
+        @apply border-border;
+    }
+
     html,
     body {
         @apply h-full bg-slate-100 text-slate-800 antialiased;
@@ -19,31 +76,31 @@
 
 @layer components {
     .btn {
-        @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+        @apply focus-visible:ring-ring inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 disabled:pointer-events-none disabled:opacity-50;
     }
 
     .btn-primario {
-        @apply btn bg-institucional-500 text-white hover:bg-institucional-600;
+        @apply btn bg-primary text-primary-foreground hover:bg-primary/90;
     }
 
     .btn-secundario {
-        @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50;
+        @apply btn border border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground;
     }
 
     .btn-peligro {
-        @apply btn bg-rose-600 text-white hover:bg-rose-700;
+        @apply btn bg-destructive text-destructive-foreground hover:bg-destructive/90;
     }
 
     .campo {
-        @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500;
+        @apply border-input bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring flex min-h-9 w-full rounded-md border px-3 py-1.5 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-70;
     }
 
     .campo-invalido {
-        @apply border-rose-500 bg-rose-50/40;
+        @apply border-destructive bg-rose-50/40;
     }
 
     .tarjeta {
-        @apply rounded-xl border border-slate-200 bg-white shadow-sm;
+        @apply border-border bg-card text-card-foreground rounded-xl border shadow-sm;
     }
 
     .tabla {
@@ -63,38 +120,31 @@
     }
 
     .boton-icono {
-        @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-40;
+        @apply hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-500 transition-colors focus-visible:outline-none focus-visible:ring-1 disabled:pointer-events-none disabled:opacity-40;
     }
 
     .boton-icono-activo {
-        @apply bg-slate-100 text-slate-800;
+        @apply bg-accent text-accent-foreground;
     }
 
     .barra-herramientas {
-        @apply flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2;
+        @apply border-border flex flex-wrap items-center gap-2 border-b px-3 py-2;
     }
 
     .segmentado {
-        @apply inline-flex items-center rounded-lg bg-slate-100 p-0.5;
+        @apply bg-muted inline-flex items-center rounded-lg p-0.5;
     }
 
     .segmentado > button {
-        @apply rounded-md px-3 py-1.5 text-xs font-medium text-slate-500 transition hover:text-slate-700;
+        @apply text-muted-foreground hover:text-foreground rounded-md px-3 py-1.5 text-xs font-medium transition-colors;
     }
 
     .segmentado > button.segmentado-activo {
-        @apply bg-white text-slate-800 shadow-sm;
+        @apply bg-background text-foreground shadow-sm;
     }
 
     .insignia {
         @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold;
-    }
-}
-
-/* En pantallas angostas el modal amplio aprovecha casi todo el ancho. */
-@media (max-width: 640px) {
-    .modal-amplio {
-        width: 96% !important;
     }
 }
 

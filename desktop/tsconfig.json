@@ -11,6 +11,11 @@
     "isolatedModules": true,
     "noEmit": true,
     "strict": true,
+    "baseUrl": ".",
+    "paths": {
+      "$lib": ["./src/lib"],
+      "$lib/*": ["./src/lib/*"]
+    },
     "noUnusedLocals": false,
     "noUnusedParameters": false
   },

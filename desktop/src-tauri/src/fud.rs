@@ -1370,6 +1370,130 @@ async fn crear_fud(
     Ok(fila)
 }
 
+fn siguiente_expediente_disponible(mut usados: Vec<i64>) -> i64 {
+    if usados.is_empty() {
+        return 1;
+    }
+    usados.sort_unstable();
+    usados.dedup();
+    let mut candidato = usados[0];
+    for valor in usados {
+        if valor == candidato {
+            candidato += 1;
+        } else if valor > candidato {
+            break;
+        }
+    }
+    candidato
+}
+
+async fn duplicar_fud(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id: i64,
+) -> Result<Value, FudError> {
+    sesion.exigir("fud:crear")?;
+    let pool = pool_fud(estado).await?;
+    let fila_original: Option<String> =
+        sqlx::query_scalar("SELECT to_jsonb(f)::text FROM fuds f WHERE f.id = $1")
+            .bind(id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(error_datos)?;
+    let original = fila_original
+        .map(parsear_json)
+        .ok_or_else(|| FudError::no_encontrado("FUD no encontrado"))?;
+    let mapa = original
+        .as_object()
+        .ok_or_else(|| FudError::interno("El FUD original no tiene datos válidos"))?;
+    let user_id = usuario_fud(&pool, sesion).await?;
+    let ahora = Local::now();
+    let year_actual = ahora.year();
+    let original_year = objeto_a_i64(mapa, "year");
+    let original_expediente = objeto_a_i64(mapa, "expediente");
+
+    let mut tx = pool.begin().await.map_err(error_datos)?;
+    bloquear(&mut tx, 730_001).await.map_err(error_datos)?;
+    let (nuevo_year, nuevo_expediente, nuevo_unico, nueva_fecha) =
+        if original_year.map(|year| year >= year_actual as i64).unwrap_or(false)
+            && original_expediente.is_some()
+        {
+            let year = original_year.unwrap_or(year_actual as i64) as i32;
+            let expediente = original_expediente.unwrap_or_default() as i32;
+            let activos: i64 = sqlx::query_scalar(
+                "SELECT count(*)::bigint FROM fuds WHERE year = $1 AND expediente = $2 AND status = true",
+            )
+            .bind(year)
+            .bind(expediente)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(error_datos)?;
+            let unico = format!("{expediente:08}/{year}/{activos}");
+            let fecha = objeto_valor_texto(mapa, "fecha").unwrap_or_default();
+            (year, expediente, unico, fecha)
+        } else {
+            let year = year_actual;
+            let usados: Vec<i64> = sqlx::query_scalar(
+                "SELECT expediente::bigint FROM fuds WHERE year = $1 AND status = true AND expediente IS NOT NULL ORDER BY expediente",
+            )
+            .bind(year)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(error_datos)?;
+            let expediente = siguiente_expediente_disponible(usados) as i32;
+            let unico = format!("{expediente:08}/{year}");
+            let fecha = ahora.format("%Y-%m-%d").to_string();
+            (year, expediente, unico, fecha)
+        };
+    let duplicado: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM fuds WHERE unico = $1)")
+            .bind(&nuevo_unico)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(error_datos)?;
+    if duplicado {
+        return Err(FudError::conflicto(format!(
+            "Ya existe un FUD con el número único {nuevo_unico}"
+        )));
+    }
+    let nuevo_id = siguiente_id(&mut tx, "fuds").await.map_err(error_datos)?;
+    let mut datos = mapa.clone();
+    datos.insert("id".into(), json!(nuevo_id));
+    datos.insert("user_id".into(), json!(user_id));
+    datos.insert("expediente".into(), json!(nuevo_expediente));
+    datos.insert("year".into(), json!(nuevo_year));
+    datos.insert("unico".into(), json!(nuevo_unico));
+    datos.insert(
+        "fecha".into(),
+        if nueva_fecha.trim().is_empty() {
+            Value::Null
+        } else {
+            json!(nueva_fecha)
+        },
+    );
+    if datos.get("status").map(Value::is_null).unwrap_or(true) {
+        datos.insert("status".into(), json!(true));
+    }
+    if datos
+        .get("flujo_state_id")
+        .map(Value::is_null)
+        .unwrap_or(true)
+    {
+        datos.insert("flujo_state_id".into(), json!(0));
+    }
+    let fila = insertar_dinamico(&mut tx, "fuds", FUD_CREATE, &datos).await?;
+    tx.commit().await.map_err(error_datos)?;
+    auditar(
+        estado,
+        sesion,
+        "DUPLICAR",
+        "fud",
+        nuevo_id,
+        json!({"origen": id, "unico": fila.get("unico")}),
+    );
+    Ok(fila)
+}
+
 async fn actualizar_fud(
     estado: &EstadoApp,
     sesion: &Sesion,
@@ -2721,6 +2845,258 @@ async fn eliminar_asesor(estado: &EstadoApp, sesion: &Sesion, id: i64) -> Result
 }
 
 // ---------------------------------------------------------------------------
+// Historial de ayudas
+// ---------------------------------------------------------------------------
+
+const HISTO_AYUDA_CREATE: &[&str] = &[
+    "id",
+    "fud_id",
+    "fecha",
+    "tipo_ayuda",
+    "delegacion",
+    "ambito",
+    "del_otorga",
+    "user_id",
+    "estatus",
+    "costo",
+    "nombre",
+    "parentesco",
+    "comentario",
+    "observaciones",
+    "folio",
+    "no_expediente_ts",
+    "nombre_iniciales",
+    "nombre_victima",
+    "sexo",
+    "edad",
+    "delito",
+    "municipio",
+    "tipo_victima",
+    "modalidad",
+    "psicologa",
+    "year",
+    "created_at",
+    "updated_at",
+];
+
+const HISTO_AYUDA_UPDATE: &[&str] = &[
+    "fud_id",
+    "fecha",
+    "tipo_ayuda",
+    "delegacion",
+    "ambito",
+    "del_otorga",
+    "costo",
+    "nombre",
+    "parentesco",
+    "comentario",
+    "observaciones",
+    "folio",
+    "no_expediente_ts",
+    "nombre_iniciales",
+    "nombre_victima",
+    "sexo",
+    "edad",
+    "delito",
+    "municipio",
+    "tipo_victima",
+    "modalidad",
+    "psicologa",
+    "updated_at",
+];
+
+async fn listar_histo_ayudas(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    filtro: FiltroLista,
+) -> Result<Value, FudError> {
+    sesion.exigir("fud:leer")?;
+    let pool = pool_fud(estado).await?;
+    let (pagina, tamano, offset) = metadatos_lista(&filtro);
+    let patron = mensaje_buscar(filtro.buscar.as_deref()).map(|texto| format!("%{texto}%"));
+    let filtro_sql = "($1::text IS NULL OR COALESCE(f.unico, '') ILIKE $1 OR COALESCE(f.\"folioFUD\", '') ILIKE $1 OR COALESCE(f.nombre_victima, '') ILIKE $1 OR COALESCE(f.apellido1_victima, '') ILIKE $1 OR COALESCE(f.apellido2_victima, '') ILIKE $1 OR COALESCE(h.tipo_ayuda, '') ILIKE $1 OR COALESCE(h.ambito, '') ILIKE $1 OR COALESCE(h.observaciones, '') ILIKE $1 OR COALESCE(u.name, '') ILIKE $1)";
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*)::bigint FROM histo_ayudas h LEFT JOIN fuds f ON f.id = h.fud_id LEFT JOIN users u ON u.id = h.user_id WHERE h.estatus = 'Activo' AND {filtro_sql}"
+    ))
+    .bind(patron.as_deref())
+    .fetch_one(&pool)
+    .await
+    .map_err(error_datos)?;
+    let filas: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT (to_jsonb(h) || jsonb_build_object('fud_unico', f.unico, 'fud_folio', f.\"folioFUD\", 'victima_nombre', trim(concat_ws(' ', f.nombre_victima, f.apellido1_victima, f.apellido2_victima)), 'usuario_nombre', u.name))::text FROM histo_ayudas h LEFT JOIN fuds f ON f.id = h.fud_id LEFT JOIN users u ON u.id = h.user_id WHERE h.estatus = 'Activo' AND {filtro_sql} ORDER BY h.created_at DESC, h.id DESC LIMIT $2 OFFSET $3"
+    ))
+    .bind(patron.as_deref())
+    .bind(tamano)
+    .bind(offset)
+    .fetch_all(&pool)
+    .await
+    .map_err(error_datos)?;
+    Ok(json!({
+        "total": total,
+        "pagina": pagina,
+        "tamano": tamano,
+        "elementos": filas.into_iter().map(parsear_json).collect::<Vec<_>>(),
+    }))
+}
+
+async fn detalle_histo_ayuda(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id: i64,
+) -> Result<Value, FudError> {
+    sesion.exigir("fud:leer")?;
+    let pool = pool_fud(estado).await?;
+    let fila: Option<String> = sqlx::query_scalar(
+        "SELECT (to_jsonb(h) || jsonb_build_object('fud_unico', f.unico, 'fud_folio', f.\"folioFUD\", 'victima_nombre', trim(concat_ws(' ', f.nombre_victima, f.apellido1_victima, f.apellido2_victima)), 'usuario_nombre', u.name))::text FROM histo_ayudas h LEFT JOIN fuds f ON f.id = h.fud_id LEFT JOIN users u ON u.id = h.user_id WHERE h.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?;
+    fila.map(parsear_json)
+        .ok_or_else(|| FudError::no_encontrado("Ayuda no encontrada"))
+}
+
+async fn opciones_histo_ayudas(estado: &EstadoApp, sesion: &Sesion) -> Result<Value, FudError> {
+    sesion.exigir("fud:leer")?;
+    let pool = pool_fud(estado).await?;
+    let filas = sqlx::query(
+        "SELECT COALESCE(tipo, '') AS tipo, COALESCE(nombre, '') AS nombre FROM ayudas ORDER BY tipo, nombre",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(error_datos)?;
+    let ayudas: Vec<Value> = filas
+        .into_iter()
+        .map(|fila| {
+            json!({
+                "tipo": fila.get::<String, _>("tipo"),
+                "nombre": fila.get::<String, _>("nombre"),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "delegaciones": ["CA PUE", "CA TEZ", "CA HUA", "CA IZM"],
+        "ayudas": ayudas,
+    }))
+}
+
+async fn buscar_fuds_histo_ayudas(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    filtro: FiltroLista,
+) -> Result<Value, FudError> {
+    sesion.exigir("fud:leer")?;
+    let pool = pool_fud(estado).await?;
+    let patron = mensaje_buscar(filtro.buscar.as_deref()).map(|texto| format!("%{texto}%"));
+    let filas: Vec<String> = sqlx::query_scalar(
+        "SELECT (to_jsonb(f) || jsonb_build_object('nombre_completo', trim(concat_ws(' ', f.nombre_victima, f.apellido1_victima, f.apellido2_victima))))::text FROM fuds f WHERE f.status = true AND ($1::text IS NULL OR COALESCE(f.unico, '') ILIKE $1 OR COALESCE(f.nombre_victima, '') ILIKE $1 OR COALESCE(f.apellido1_victima, '') ILIKE $1 OR COALESCE(f.apellido2_victima, '') ILIKE $1) ORDER BY f.id DESC LIMIT 10",
+    )
+    .bind(patron.as_deref())
+    .fetch_all(&pool)
+    .await
+    .map_err(error_datos)?;
+    Ok(json!({
+        "elementos": filas.into_iter().map(parsear_json).collect::<Vec<_>>(),
+    }))
+}
+
+async fn crear_histo_ayuda(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    cuerpo: Option<Value>,
+) -> Result<Value, FudError> {
+    sesion.exigir("fud:crear")?;
+    let pool = pool_fud(estado).await?;
+    let mut datos = cuerpo_objeto(cuerpo)?;
+    normalizar_entrada(&mut datos, &[]);
+    let user_id = usuario_fud(&pool, sesion).await?;
+    let faltantes: Vec<&str> = ["fud_id", "fecha", "delegacion", "tipo_ayuda", "ambito"]
+        .into_iter()
+        .filter(|campo| {
+            datos
+                .get(*campo)
+                .map(|valor| valor.is_null() || valor.as_str().is_some_and(|texto| texto.trim().is_empty()))
+                .unwrap_or(true)
+        })
+        .collect();
+    if !faltantes.is_empty() {
+        return Err(FudError::inprocesable(format!(
+            "Faltan campos obligatorios: {}",
+            faltantes.join(", ")
+        )));
+    }
+    let ahora = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let mut tx = pool.begin().await.map_err(error_datos)?;
+    bloquear(&mut tx, 730_007).await.map_err(error_datos)?;
+    let id = siguiente_id(&mut tx, "histo_ayudas").await.map_err(error_datos)?;
+    datos.insert("id".to_string(), json!(id));
+    datos.insert("user_id".to_string(), json!(user_id));
+    datos.insert(
+        "del_otorga".to_string(),
+        datos
+            .get("del_otorga")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default()
+            .into(),
+    );
+    datos.insert("estatus".to_string(), json!("Activo"));
+    datos.insert("year".to_string(), json!(Utc::now().year()));
+    datos.insert("created_at".to_string(), json!(ahora));
+    datos.insert("updated_at".to_string(), json!(ahora));
+    let fila = insertar_dinamico(&mut tx, "histo_ayudas", HISTO_AYUDA_CREATE, &datos).await?;
+    tx.commit().await.map_err(error_datos)?;
+    auditar(estado, sesion, "CREAR", "histo_ayuda", id, json!({}));
+    Ok(fila)
+}
+
+async fn actualizar_histo_ayuda(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id: i64,
+    cuerpo: Option<Value>,
+) -> Result<Value, FudError> {
+    sesion.exigir("fud:editar")?;
+    let pool = pool_fud(estado).await?;
+    let mut datos = cuerpo_objeto(cuerpo)?;
+    normalizar_entrada(&mut datos, &[]);
+    let ahora = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    datos.insert("updated_at".to_string(), json!(ahora));
+    if !datos.contains_key("del_otorga") {
+        datos.insert("del_otorga".to_string(), json!(""));
+    }
+    let mut tx = pool.begin().await.map_err(error_datos)?;
+    let fila = actualizar_dinamico(&mut tx, "histo_ayudas", HISTO_AYUDA_UPDATE, id, &datos)
+        .await?
+        .ok_or_else(|| FudError::no_encontrado("Ayuda no encontrada"))?;
+    tx.commit().await.map_err(error_datos)?;
+    auditar(estado, sesion, "ACTUALIZAR", "histo_ayuda", id, json!({}));
+    Ok(fila)
+}
+
+async fn eliminar_histo_ayuda(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id: i64,
+) -> Result<Value, FudError> {
+    sesion.exigir("fud:eliminar")?;
+    let pool = pool_fud(estado).await?;
+    let fila: Option<String> = sqlx::query_scalar(
+        "UPDATE histo_ayudas SET estatus = 'Inactivo', updated_at = now() WHERE id = $1 RETURNING to_jsonb(histo_ayudas)::text",
+    )
+    .bind(id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?;
+    let fila = fila
+        .map(parsear_json)
+        .ok_or_else(|| FudError::no_encontrado("Ayuda no encontrada"))?;
+    auditar(estado, sesion, "ELIMINAR", "histo_ayuda", id, json!({}));
+    Ok(fila)
+}
+
+// ---------------------------------------------------------------------------
 // Designaciones
 // ---------------------------------------------------------------------------
 
@@ -2888,6 +3264,129 @@ async fn detalle_designacion(
         .ok_or_else(|| FudError::no_encontrado("Designación no encontrada"))
 }
 
+async fn buscar_fud_duplicado_designacion(
+    conn: &mut PgConnection,
+    nombre: &str,
+    cdi: &str,
+) -> Result<Option<String>, FudError> {
+    let sql = "SELECT COALESCE(NULLIF(trim(f.unico), ''), 'FUD #' || f.id) \
+        FROM fuds f \
+        WHERE lower(btrim(regexp_replace(concat_ws(' ', COALESCE(f.nombre_victima, ''), \
+                COALESCE(f.apellido1_victima, ''), COALESCE(f.apellido2_victima, '')), \
+                '\\s+', ' ', 'g'))) \
+            = lower(btrim(regexp_replace($1, '\\s+', ' ', 'g'))) \
+          AND (lower(btrim(regexp_replace(COALESCE(f.carpeta_insti, ''), '\\s+', ' ', 'g'))) \
+                = lower(btrim(regexp_replace($2, '\\s+', ' ', 'g'))) \
+            OR lower(btrim(regexp_replace(COALESCE(f.proceso_pj, ''), '\\s+', ' ', 'g'))) \
+                = lower(btrim(regexp_replace($2, '\\s+', ' ', 'g')))) \
+        ORDER BY f.id DESC LIMIT 1";
+    let existente: Option<String> = sqlx::query_scalar(sql)
+        .bind(nombre)
+        .bind(cdi)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(error_datos)?;
+    Ok(existente)
+}
+
+async fn crear_fud_desde_designacion(
+    conn: &mut PgConnection,
+    user_id: i64,
+    datos: &Map<String, Value>,
+) -> Result<(i64, String), FudError> {
+    let victima = datos
+        .get("victima")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let cdi = datos
+        .get("cdi_nuat_cja_toca")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if victima.is_empty() {
+        return Err(FudError::inprocesable(
+            "El nombre de la víctima es obligatorio para crear el expediente",
+        ));
+    }
+    if cdi.is_empty() {
+        return Err(FudError::inprocesable(
+            "Capture CDI / NUAT / CJA / TOCA para validar el expediente",
+        ));
+    }
+    if let Some(unico) = buscar_fud_duplicado_designacion(conn, victima, cdi).await? {
+        return Err(FudError::conflicto(format!(
+            "Ya existe un expediente en FUDs con el mismo nombre y carpeta de investigación/proceso judicial ({unico})"
+        )));
+    }
+    let ahora = Local::now();
+    let year = ahora.year();
+    let id = siguiente_id(&mut *conn, "fuds")
+        .await
+        .map_err(error_datos)?;
+    let expediente: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(expediente), 0)::int + 1 FROM fuds WHERE year = $1",
+    )
+    .bind(year)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(error_datos)?;
+    let unico = format!("{expediente:08}/{year}");
+    let duplicado: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM fuds WHERE unico = $1)")
+            .bind(&unico)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(error_datos)?;
+    if duplicado {
+        return Err(FudError::conflicto(format!(
+            "Ya existe un FUD con el número único {unico}"
+        )));
+    }
+    let fecha = datos
+        .get("fecha")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| ahora.format("%Y-%m-%d").to_string());
+    let texto = |campo: &str| -> Option<String> {
+        datos
+            .get(campo)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|valor| !valor.is_empty())
+            .map(str::to_string)
+    };
+    let mut fud = Map::new();
+    fud.insert("id".into(), json!(id));
+    fud.insert("user_id".into(), json!(user_id));
+    fud.insert("expediente".into(), json!(expediente));
+    fud.insert("year".into(), json!(year));
+    fud.insert("unico".into(), json!(unico));
+    fud.insert("fecha".into(), json!(fecha));
+    fud.insert("status".into(), json!(true));
+    fud.insert("flujo_state_id".into(), json!(0));
+    fud.insert("nombre_victima".into(), json!(victima));
+    fud.insert("carpeta_insti".into(), json!(cdi));
+    if let Some(municipio) = texto("municipio") {
+        fud.insert("municipio_hechos".into(), json!(municipio));
+    }
+    if let Some(instancia) = texto("inst_dirige") {
+        fud.insert("adscripcion_insti".into(), json!(instancia));
+    }
+    if let Some(oficio) = texto("num_oficio_autoridad") {
+        fud.insert("oficio_insti".into(), json!(oficio));
+    }
+    let fila = insertar_dinamico(&mut *conn, "fuds", FUD_CREATE, &fud).await?;
+    let unico_creado = fila
+        .get("unico")
+        .and_then(Value::as_str)
+        .unwrap_or(&unico)
+        .to_string();
+    Ok((id, unico_creado))
+}
+
 async fn crear_designacion(
     estado: &EstadoApp,
     sesion: &Sesion,
@@ -2898,11 +3397,10 @@ async fn crear_designacion(
     let mut datos = cuerpo_objeto(cuerpo)?;
     normalizar_entrada(&mut datos, &[]);
     let user_id = usuario_fud(&pool, sesion).await?;
-    let fud_id = datos
+    let fud_id_existente = datos
         .get("fud_id")
         .and_then(Value::as_i64)
-        .filter(|valor| *valor > 0)
-        .ok_or_else(|| FudError::inprocesable("El FUD es obligatorio"))?;
+        .filter(|valor| *valor > 0);
     let asesor_candidato = datos
         .get("asesor_id")
         .and_then(Value::as_i64)
@@ -2910,15 +3408,26 @@ async fn crear_designacion(
         .ok_or_else(|| FudError::inprocesable("El asesor es obligatorio"))?;
 
     let mut tx = pool.begin().await.map_err(error_datos)?;
+    bloquear(&mut tx, 730_001).await.map_err(error_datos)?;
     bloquear(&mut tx, 730_003).await.map_err(error_datos)?;
-    let existe_fud: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM fuds WHERE id = $1)")
-        .bind(fud_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(error_datos)?;
-    if !existe_fud {
-        return Err(FudError::inprocesable("El FUD seleccionado no existe"));
-    }
+    let (fud_id, fud_creado) = match fud_id_existente {
+        Some(fud_id) => {
+            let existe_fud: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM fuds WHERE id = $1)")
+                    .bind(fud_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(error_datos)?;
+            if !existe_fud {
+                return Err(FudError::inprocesable("El FUD seleccionado no existe"));
+            }
+            (fud_id, None)
+        }
+        None => {
+            let (fud_id, unico) = crear_fud_desde_designacion(&mut tx, user_id, &datos).await?;
+            (fud_id, Some(unico))
+        }
+    };
     let (asesor_id, asesor_nombre) = resolver_asesor(&mut tx, asesor_candidato).await?;
     let id = siguiente_id(&mut tx, "designaciones")
         .await
@@ -2948,6 +3457,16 @@ async fn crear_designacion(
     }
     let fila = insertar_dinamico(&mut tx, "designaciones", DESIGNACION_CREATE, &datos).await?;
     tx.commit().await.map_err(error_datos)?;
+    if let Some(unico) = fud_creado {
+        auditar(
+            estado,
+            sesion,
+            "CREAR",
+            "fud",
+            fud_id,
+            json!({ "origen": "designacion", "unico": unico }),
+        );
+    }
     auditar(
         estado,
         sesion,
@@ -3047,7 +3566,7 @@ async fn listar_registros(
     sesion: &Sesion,
     filtro: FiltroRegistros,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:leer")?;
+    sesion.exigir_modulo_registro("registros:leer")?;
     let pool = pool_fud(estado).await?;
     asegurar_tabla_registros(&pool).await?;
     let (pagina, tamano, offset) = metadatos_registros(&filtro);
@@ -3103,7 +3622,7 @@ async fn detalle_registro(
     sesion: &Sesion,
     id_db: i64,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:leer")?;
+    sesion.exigir_modulo_registro("registros:leer")?;
     let pool = pool_fud(estado).await?;
     asegurar_tabla_registros(&pool).await?;
     let fila: Option<String> = sqlx::query_scalar(
@@ -3160,7 +3679,7 @@ async fn crear_registro(
     sesion: &Sesion,
     cuerpo: Option<Value>,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:crear")?;
+    sesion.exigir_modulo_registro("registros:crear")?;
     let pool = pool_fud(estado).await?;
     asegurar_tabla_registros(&pool).await?;
     let mut datos = cuerpo_objeto(cuerpo)?;
@@ -3175,13 +3694,179 @@ async fn crear_registro(
     Ok(fila)
 }
 
+async fn agregar_fud_a_registro(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    fud_id: i64,
+) -> Result<Value, FudError> {
+    sesion.exigir("fud:leer")?;
+    sesion.exigir_modulo_registro("registros:crear")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let fila: Option<String> = sqlx::query_scalar(
+        "SELECT to_jsonb(f)::text FROM fuds f WHERE f.id = $1",
+    )
+    .bind(fud_id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?;
+    let fud = fila
+        .map(parsear_json)
+        .ok_or_else(|| FudError::no_encontrado("FUD no encontrado"))?;
+    let mapa = fud
+        .as_object()
+        .ok_or_else(|| FudError::interno("El FUD consultado no tiene datos válidos"))?;
+    let texto = |clave: &str| {
+        objeto_valor_texto(mapa, clave)
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let curp = texto("curp_victima");
+    let folio = texto("unico");
+    let nombre_victima = normalizar_espacios_curp(&format!(
+        "{} {} {}",
+        texto("nombre_victima"),
+        texto("apellido1_victima"),
+        texto("apellido2_victima")
+    ));
+    let nombre_solicitante = normalizar_espacios_curp(&format!(
+        "{} {} {}",
+        texto("nombre_solicitante"),
+        texto("apellido1_solicitante"),
+        texto("apellido2_solicitante")
+    ));
+    let tipodevictima = objeto_a_i64(mapa, "tipovictima");
+    let edad = objeto_a_i64(mapa, "edad_victima");
+    let ahora = Local::now();
+    let year = ahora.year();
+    let meses = [
+        "ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC",
+    ];
+    let info_gob = meses[(ahora.month() - 1) as usize];
+
+    let mut tx = pool.begin().await.map_err(error_datos)?;
+    bloquear(&mut tx, 730_005).await.map_err(error_datos)?;
+    let duplicado: bool = if folio.is_empty() {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM \"BD_\" WHERE \"id\" = $1)")
+            .bind(fud_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(error_datos)?
+    } else {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM \"BD_\" WHERE \"FolioFUD\" = $1)",
+        )
+        .bind(&folio)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error_datos)?
+    };
+    if duplicado {
+        return Err(FudError::conflicto(
+            "El expediente ya está en el registro",
+        ));
+    }
+    let id_db = siguiente_id_bd(&mut tx).await.map_err(error_datos)?;
+    let numeroexpediente: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(\"numeroexpediente\"), 0)::bigint + 1 FROM \"BD_\" WHERE \"AnioExpediente\" = $1",
+    )
+    .bind(year)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error_datos)?;
+
+    let mut datos = Map::new();
+    datos.insert("id_db".into(), json!(id_db));
+    datos.insert("id".into(), json!(fud_id));
+    datos.insert("tt".into(), json!(curp));
+    datos.insert("FolioFUD".into(), json!(folio));
+    datos.insert("nombrevictima".into(), json!(nombre_victima));
+    datos.insert("sexocol2".into(), json!(texto("sexo_victima")));
+    if let Some(tipo) = tipodevictima {
+        datos.insert("tipodevictima".into(), json!(tipo));
+    }
+    datos.insert(
+        "tipvictima".into(),
+        json!(if tipodevictima == Some(1) {
+            "Víctima Directa"
+        } else {
+            "Víctima Indirecta"
+        }),
+    );
+    if let Some(edad) = edad {
+        datos.insert("EDAD".into(), json!(edad));
+    }
+    datos.insert("info_gob".into(), json!(info_gob));
+    datos.insert("CONTROLR".into(), json!(year));
+    datos.insert("AnioExpediente".into(), json!(year));
+    datos.insert("numeroexpediente".into(), json!(numeroexpediente));
+    datos.insert("DEPENDENCIA".into(), json!("Puebla"));
+    datos.insert("nombredelfamiliar".into(), json!(nombre_solicitante));
+
+    let proceso_pj = texto("proceso_pj");
+    if !proceso_pj.is_empty() {
+        datos.insert("carpetadb".into(), json!(proceso_pj));
+        datos.insert("MinisterioPublico".into(), json!(texto("juez_pj")));
+        datos.insert("delitovictima".into(), json!(texto("delito_proceso_pj")));
+        datos.insert("oficiomp".into(), json!(texto("oficio_pj")));
+        datos.insert("fechaoficiomp".into(), json!(texto("fecha_oficio_pj")));
+        datos.insert(
+            "unidadespecializada".into(),
+            json!(texto("adscripcion_proceso_pj")),
+        );
+    }
+    let carpeta_insti = texto("carpeta_insti");
+    if !carpeta_insti.is_empty() {
+        datos.insert("carpetadb".into(), json!(carpeta_insti));
+        datos.insert(
+            "MinisterioPublico".into(),
+            json!(texto("ministeriopublico_insti")),
+        );
+        datos.insert("delitovictima".into(), json!(texto("delito_insti")));
+        datos.insert("oficiomp".into(), json!(texto("oficio_insti")));
+        datos.insert("fechaoficiomp".into(), json!(texto("fecha_insti")));
+        datos.insert(
+            "unidadespecializada".into(),
+            json!(texto("adscripcion_insti")),
+        );
+    }
+    let expediente_dh = texto("expediente_dh");
+    if !expediente_dh.is_empty() {
+        datos.insert("carpetadb".into(), json!(expediente_dh));
+        datos.insert("MinisterioPublico".into(), json!(texto("solicitante_dh")));
+        datos.insert("delitovictima".into(), Value::Null);
+        datos.insert("oficiomp".into(), json!(texto("oficio_dh")));
+        datos.insert(
+            "fechaoficiomp".into(),
+            json!(texto("fecha_competencia_dh")),
+        );
+        datos.insert(
+            "unidadespecializada".into(),
+            json!(texto("organismo_solicitante_dh")),
+        );
+    }
+
+    let fila = insertar_dinamico(&mut tx, "\"BD_\"", REGISTRO_COLUMNAS, &datos).await?;
+    tx.commit().await.map_err(error_datos)?;
+    auditar(
+        estado,
+        sesion,
+        "CREAR",
+        "registro",
+        id_db,
+        json!({"fud_id": fud_id, "unico": folio}),
+    );
+    Ok(fila)
+}
+
 async fn actualizar_registro(
     estado: &EstadoApp,
     sesion: &Sesion,
     id_db: i64,
     cuerpo: Option<Value>,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:editar")?;
+    sesion.exigir_modulo_registro("registros:editar")?;
     let pool = pool_fud(estado).await?;
     asegurar_tabla_registros(&pool).await?;
     let mut datos = cuerpo_objeto(cuerpo)?;
@@ -3196,12 +3881,22 @@ async fn actualizar_registro(
     Ok(fila)
 }
 
+fn exigir_admin_eliminar_registro(sesion: &Sesion) -> Result<(), FudError> {
+    if !sesion.es_administrador() {
+        return Err(FudError::prohibido(
+            "Solo el administrador puede eliminar registros",
+        ));
+    }
+    Ok(())
+}
+
 async fn eliminar_registro(
     estado: &EstadoApp,
     sesion: &Sesion,
     id_db: i64,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:eliminar")?;
+    exigir_admin_eliminar_registro(sesion)?;
+    sesion.exigir_modulo_registro("registros:eliminar")?;
     let pool = pool_fud(estado).await?;
     asegurar_tabla_registros(&pool).await?;
     let fila: Option<String> = sqlx::query_scalar(
@@ -3255,7 +3950,7 @@ fn grupos_registro(edad: Option<i64>, sexo: Option<&str>) -> String {
 }
 
 async fn resumen_registros(estado: &EstadoApp, sesion: &Sesion) -> Result<Value, FudError> {
-    sesion.exigir("registros:leer")?;
+    sesion.exigir_modulo_registro("registros:leer")?;
     let pool = pool_fud(estado).await?;
     asegurar_tabla_registros(&pool).await?;
     let ahora = Local::now();
@@ -3311,7 +4006,7 @@ async fn generar_registro(
     sesion: &Sesion,
     id_db: i64,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:editar")?;
+    sesion.exigir_modulo_registro("registros:editar")?;
     let pool = pool_fud(estado).await?;
     asegurar_tabla_registros(&pool).await?;
     let mut tx = pool.begin().await.map_err(error_datos)?;
@@ -4716,11 +5411,18 @@ enum RutaFud {
     Fuds(FiltroLista),
     Fud(i64),
     FudPdf(i64),
+    FudRegistro(i64),
+    FudDuplicar(i64),
     FudDocumentos(i64),
     FudDocumento(i64, i64),
     FudDocumentoArchivo(i64, i64),
     Asesores(FiltroLista),
     Asesor(i64),
+    HistoAyudas(FiltroLista),
+    HistoAyuda(i64),
+    HistoAyudaRecibo(i64),
+    HistoAyudasOpciones,
+    HistoAyudasFuds(FiltroLista),
     Designaciones(FiltroLista),
     Designacion(i64),
     DesignacionWord(i64),
@@ -4728,6 +5430,7 @@ enum RutaFud {
     Registro(i64),
     RegistrosResumen,
     GenerarRegistro(i64),
+    RegistroFormato(i64, FormatoRegistro),
     Configuracion,
     ConfiguracionProbar,
     ConfiguracionS3Probar,
@@ -5024,6 +5727,8 @@ fn interpretar_ruta(ruta: &str) -> Result<RutaFud, FudError> {
         ["api", "v1", "fuds"] => Ok(RutaFud::Fuds(parsear_filtro(consulta)?)),
         ["api", "v1", "fuds", id] => Ok(RutaFud::Fud(parsear_id(id)?)),
         ["api", "v1", "fuds", id, "pdf"] => Ok(RutaFud::FudPdf(parsear_id(id)?)),
+        ["api", "v1", "fuds", id, "registro"] => Ok(RutaFud::FudRegistro(parsear_id(id)?)),
+        ["api", "v1", "fuds", id, "duplicar"] => Ok(RutaFud::FudDuplicar(parsear_id(id)?)),
         ["api", "v1", "fuds", id, "documentos"] => {
             Ok(RutaFud::FudDocumentos(parsear_id(id)?))
         }
@@ -5052,7 +5757,20 @@ fn interpretar_ruta(ruta: &str) -> Result<RutaFud, FudError> {
         ["api", "v1", "registros", id, "generar"] => {
             Ok(RutaFud::GenerarRegistro(parsear_id(id)?))
         }
+        ["api", "v1", "registros", id, "formato", tipo] => Ok(RutaFud::RegistroFormato(
+            parsear_id(id)?,
+            parsear_formato_registro(tipo)?,
+        )),
         ["api", "v1", "registros", id] => Ok(RutaFud::Registro(parsear_id(id)?)),
+        ["api", "v1", "histo-ayudas"] => Ok(RutaFud::HistoAyudas(parsear_filtro(consulta)?)),
+        ["api", "v1", "histo-ayudas", "opciones"] => Ok(RutaFud::HistoAyudasOpciones),
+        ["api", "v1", "histo-ayudas", "fuds"] => {
+            Ok(RutaFud::HistoAyudasFuds(parsear_filtro(consulta)?))
+        }
+        ["api", "v1", "histo-ayudas", id, "recibo"] => {
+            Ok(RutaFud::HistoAyudaRecibo(parsear_id(id)?))
+        }
+        ["api", "v1", "histo-ayudas", id] => Ok(RutaFud::HistoAyuda(parsear_id(id)?)),
         ["api", "v1", "fud", "configuracion"] => Ok(RutaFud::Configuracion),
         ["api", "v1", "fud", "configuracion", "probar"] => Ok(RutaFud::ConfiguracionProbar),
         ["api", "v1", "fud", "configuracion", "s3", "probar"] => {
@@ -6014,7 +6732,7 @@ fn listar_registros_offline(
     sesion: &Sesion,
     filtro: &FiltroRegistros,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:leer")?;
+    sesion.exigir_modulo_registro("registros:leer")?;
     let (pagina, tamano, offset) = metadatos_registros(filtro);
     let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(|valor| valor.to_lowercase());
     let sexo = filtro
@@ -6075,7 +6793,7 @@ fn detalle_registro_offline(
     sesion: &Sesion,
     id_db: i64,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:leer")?;
+    sesion.exigir_modulo_registro("registros:leer")?;
     let mut objeto = leer_cache_registro(conexion, id_db)?
         .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
     if !objeto.contains_key("seguimientos") {
@@ -6089,7 +6807,7 @@ fn crear_registro_offline(
     sesion: &Sesion,
     cuerpo: Option<Value>,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:crear")?;
+    sesion.exigir_modulo_registro("registros:crear")?;
     let mut datos = cuerpo_objeto(cuerpo)?;
     preparar_datos_registro(&mut datos, sesion, true)?;
     let id_db = siguiente_id_temporal(conexion, "registro")?;
@@ -6122,7 +6840,7 @@ fn actualizar_registro_offline(
     id_db: i64,
     cuerpo: Option<Value>,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:editar")?;
+    sesion.exigir_modulo_registro("registros:editar")?;
     let mut datos = cuerpo_objeto(cuerpo)?;
     preparar_datos_registro(&mut datos, sesion, false)?;
     let mut objeto = leer_cache_registro(conexion, id_db)?
@@ -6156,7 +6874,8 @@ fn eliminar_registro_offline(
     sesion: &Sesion,
     id_db: i64,
 ) -> Result<Value, FudError> {
-    sesion.exigir("registros:eliminar")?;
+    exigir_admin_eliminar_registro(sesion)?;
+    sesion.exigir_modulo_registro("registros:eliminar")?;
     let objeto = leer_cache_registro(conexion, id_db)?
         .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
     borrar_cache(conexion, "registro", id_db)?;
@@ -6602,6 +7321,115 @@ fn eliminar_asesor_offline(
     Ok(Value::Object(objeto))
 }
 
+fn normalizar_comparacion(texto: &str) -> String {
+    normalizar_espacios_curp(texto).to_lowercase()
+}
+
+fn buscar_fud_duplicado_designacion_offline(
+    conexion: &Connection,
+    nombre: &str,
+    cdi: &str,
+) -> Result<Option<String>, FudError> {
+    let nombre_buscado = normalizar_comparacion(nombre);
+    let cdi_buscado = normalizar_comparacion(cdi);
+    for (_, _, fud) in leer_cache_entidad(conexion, "fud")? {
+        let nombre_fud = normalizar_comparacion(&format!(
+            "{} {} {}",
+            objeto_valor_texto(&fud, "nombre_victima").unwrap_or_default(),
+            objeto_valor_texto(&fud, "apellido1_victima").unwrap_or_default(),
+            objeto_valor_texto(&fud, "apellido2_victima").unwrap_or_default()
+        ));
+        let carpeta =
+            normalizar_comparacion(&objeto_valor_texto(&fud, "carpeta_insti").unwrap_or_default());
+        let proceso =
+            normalizar_comparacion(&objeto_valor_texto(&fud, "proceso_pj").unwrap_or_default());
+        if nombre_fud == nombre_buscado && (carpeta == cdi_buscado || proceso == cdi_buscado) {
+            let unico = objeto_valor_texto(&fud, "unico").unwrap_or_default();
+            return Ok(Some(if unico.trim().is_empty() {
+                format!("FUD #{}", objeto_a_i64(&fud, "id").unwrap_or_default())
+            } else {
+                unico
+            }));
+        }
+    }
+    Ok(None)
+}
+
+fn crear_fud_offline_desde_designacion(
+    conexion: &Connection,
+    sesion: &Sesion,
+    datos: &Map<String, Value>,
+) -> Result<(i64, String), FudError> {
+    let victima = datos
+        .get("victima")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let cdi = datos
+        .get("cdi_nuat_cja_toca")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if victima.is_empty() {
+        return Err(FudError::inprocesable(
+            "El nombre de la víctima es obligatorio para crear el expediente",
+        ));
+    }
+    if cdi.is_empty() {
+        return Err(FudError::inprocesable(
+            "Capture CDI / NUAT / CJA / TOCA para validar el expediente",
+        ));
+    }
+    if let Some(unico) = buscar_fud_duplicado_designacion_offline(conexion, victima, cdi)? {
+        return Err(FudError::conflicto(format!(
+            "Ya existe un expediente en FUDs con el mismo nombre y carpeta de investigación/proceso judicial ({unico})"
+        )));
+    }
+    let mut cuerpo = Map::new();
+    cuerpo.insert("nombre_victima".into(), json!(victima));
+    cuerpo.insert("carpeta_insti".into(), json!(cdi));
+    if let Some(fecha) = datos
+        .get("fecha")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+    {
+        cuerpo.insert("fecha".into(), json!(fecha));
+    }
+    if let Some(municipio) = datos
+        .get("municipio")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+    {
+        cuerpo.insert("municipio_hechos".into(), json!(municipio));
+    }
+    if let Some(instancia) = datos
+        .get("inst_dirige")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+    {
+        cuerpo.insert("adscripcion_insti".into(), json!(instancia));
+    }
+    if let Some(oficio) = datos
+        .get("num_oficio_autoridad")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+    {
+        cuerpo.insert("oficio_insti".into(), json!(oficio));
+    }
+    let creado = crear_fud_offline(conexion, sesion, Some(Value::Object(cuerpo)))?;
+    let mapa = creado
+        .as_object()
+        .ok_or_else(|| FudError::interno("El expediente local no tiene datos válidos"))?;
+    let id = objeto_a_i64(mapa, "id")
+        .ok_or_else(|| FudError::interno("El expediente local no tiene identificador"))?;
+    let unico = objeto_valor_texto(mapa, "unico").unwrap_or_default();
+    Ok((id, unico))
+}
+
 fn crear_designacion_offline(
     conexion: &Connection,
     sesion: &Sesion,
@@ -6612,10 +7440,20 @@ fn crear_designacion_offline(
     normalizar_entrada(&mut datos, &[]);
     let original = datos.clone();
 
-    let fud_id = original
+    let fud_id = match original
         .get("fud_id")
         .and_then(valor_a_i64)
-        .ok_or_else(|| FudError::inprocesable("El FUD es obligatorio"))?;
+        .filter(|valor| *valor != 0)
+    {
+        Some(fud_id) => {
+            let existe = leer_cache_entidad_id(conexion, "fud", fud_id)?.is_some();
+            if !existe {
+                return Err(FudError::inprocesable("El FUD seleccionado no existe"));
+            }
+            fud_id
+        }
+        None => crear_fud_offline_desde_designacion(conexion, sesion, &datos)?.0,
+    };
     let fud = leer_cache_entidad_id(conexion, "fud", fud_id)?
         .ok_or_else(|| FudError::inprocesable("El FUD seleccionado no existe"))?;
     let asesor_candidato = original
@@ -6981,6 +7819,12 @@ fn atender_offline(
         ("DELETE", RutaFud::Fud(id)) => con_transaccion(&mut conexion, |c| {
             eliminar_fud_offline(c, sesion, *id)
         }),
+        (_, RutaFud::FudRegistro(_)) => Err(FudError::inprocesable(
+            "Agregar al registro requiere conexión con la base FUD",
+        )),
+        (_, RutaFud::FudDuplicar(_)) => Err(FudError::inprocesable(
+            "Duplicar expediente requiere conexión con la base FUD",
+        )),
         ("GET", RutaFud::FudDocumentos(fud_id)) => {
             listar_documentos_fud_offline(&conexion, sesion, *fud_id)
         }
@@ -7038,6 +7882,16 @@ fn atender_offline(
         ("POST", RutaFud::GenerarRegistro(_)) => Err(FudError::inprocesable(
             "Generar registro requiere conexión con la base FUD",
         )),
+        (_, RutaFud::RegistroFormato(_, _)) => Err(FudError::inprocesable(
+            "Los formatos del registro requieren conexión con la base FUD",
+        )),
+        (_, RutaFud::HistoAyudas(_))
+        | (_, RutaFud::HistoAyuda(_))
+        | (_, RutaFud::HistoAyudaRecibo(_))
+        | (_, RutaFud::HistoAyudasOpciones)
+        | (_, RutaFud::HistoAyudasFuds(_)) => Err(FudError::inprocesable(
+            "El historial de ayudas requiere conexión con la base FUD",
+        )),
         _ => Err(FudError::solicitud_invalida(
             "Método no permitido para esta ruta",
         )),
@@ -7059,6 +7913,8 @@ async fn ejecutar_online(
         ("GET", RutaFud::Fud(id)) => detalle_fud(estado, sesion, id).await,
         ("PUT", RutaFud::Fud(id)) => actualizar_fud(estado, sesion, id, cuerpo).await,
         ("DELETE", RutaFud::Fud(id)) => eliminar_fud(estado, sesion, id).await,
+        ("POST", RutaFud::FudRegistro(id)) => agregar_fud_a_registro(estado, sesion, id).await,
+        ("POST", RutaFud::FudDuplicar(id)) => duplicar_fud(estado, sesion, id).await,
         ("GET", RutaFud::FudDocumentos(fud_id)) => {
             listar_documentos_fud(estado, sesion, fud_id).await
         }
@@ -7094,6 +7950,19 @@ async fn ejecutar_online(
         ("DELETE", RutaFud::Registro(id_db)) => eliminar_registro(estado, sesion, id_db).await,
         ("GET", RutaFud::RegistrosResumen) => resumen_registros(estado, sesion).await,
         ("POST", RutaFud::GenerarRegistro(id_db)) => generar_registro(estado, sesion, id_db).await,
+        ("GET", RutaFud::HistoAyudas(filtro)) => {
+            listar_histo_ayudas(estado, sesion, filtro).await
+        }
+        ("POST", RutaFud::HistoAyudas(_)) => crear_histo_ayuda(estado, sesion, cuerpo).await,
+        ("GET", RutaFud::HistoAyudasOpciones) => opciones_histo_ayudas(estado, sesion).await,
+        ("GET", RutaFud::HistoAyudasFuds(filtro)) => {
+            buscar_fuds_histo_ayudas(estado, sesion, filtro).await
+        }
+        ("GET", RutaFud::HistoAyuda(id)) => detalle_histo_ayuda(estado, sesion, id).await,
+        ("PUT", RutaFud::HistoAyuda(id)) => {
+            actualizar_histo_ayuda(estado, sesion, id, cuerpo).await
+        }
+        ("DELETE", RutaFud::HistoAyuda(id)) => eliminar_histo_ayuda(estado, sesion, id).await,
         ("GET", RutaFud::Configuracion) => obtener_configuracion_fud(estado, sesion).await,
         ("PUT", RutaFud::Configuracion) => {
             guardar_configuracion_fud(estado, sesion, cuerpo).await
@@ -8288,6 +9157,36 @@ async fn atender_con_app(
         return generar_word_designacion(estado, &sesion, *id, app).await;
     }
 
+    if let RutaFud::HistoAyudaRecibo(id) = &ruta_fud {
+        if metodo != "POST" && metodo != "GET" {
+            return Err(FudError::solicitud_invalida(
+                "Método no permitido para esta ruta",
+            ));
+        }
+        sesion.exigir("fud:leer")?;
+        let Some(app) = app else {
+            return Err(FudError::interno(
+                "La generación del recibo requiere el escritorio Tauri",
+            ));
+        };
+        return generar_recibo_histo_ayuda(estado, &sesion, *id, app).await;
+    }
+
+    if let RutaFud::RegistroFormato(id, formato) = &ruta_fud {
+        if metodo != "POST" && metodo != "GET" {
+            return Err(FudError::solicitud_invalida(
+                "Método no permitido para esta ruta",
+            ));
+        }
+        sesion.exigir_modulo_registro("registros:leer")?;
+        let Some(app) = app else {
+            return Err(FudError::interno(
+                "La generación del formato del registro requiere el escritorio Tauri",
+            ));
+        };
+        return generar_formato_registro(estado, &sesion, *id, *formato, app).await;
+    }
+
     // La vista previa consulta primero el BLOB local y, si falta, RustFS (S3);
     // debe funcionar también cuando el escritorio está en modo offline.
     if metodo == "GET" {
@@ -8336,6 +9235,110 @@ pub async fn fud_peticion(
     atender_con_app(estado.inner(), Some(&app), &metodo, &ruta, cuerpo)
         .await
         .map_err(|error| error.mensaje)
+}
+
+/// Sube un documento FUD recibiendo el archivo por IPC binario y codificándolo en Rust.
+#[tauri::command]
+pub async fn fud_subir_documento(
+    request: tauri::ipc::Request<'_>,
+    app: tauri::AppHandle,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let (meta, bytes) = crate::desempaquetar_binario(&request)?;
+    let fud_id = meta
+        .get("fud_id")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| "Identificador de FUD inválido".to_string())?;
+    if bytes.is_empty() {
+        return Err("El archivo está vacío".to_string());
+    }
+    let nombre = meta
+        .get("nombre")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .unwrap_or("documento");
+    let mime = meta
+        .get("mime")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .unwrap_or("application/octet-stream");
+    let comentario = meta
+        .get("comentario")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let mut cuerpo = json!({
+        "archivo_base64": STANDARD.encode(&bytes),
+        "archivo_mime": mime,
+        "archivo_nombre": nombre,
+        "comentario": comentario
+    });
+    if let Some(nombre_doc) = meta
+        .get("nombre_doc")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+    {
+        if let Some(objeto) = cuerpo.as_object_mut() {
+            objeto.insert("nombre_doc".to_string(), Value::String(nombre_doc.to_string()));
+        }
+    }
+    atender_con_app(
+        estado.inner(),
+        Some(&app),
+        "POST",
+        &format!("/api/v1/fuds/{fud_id}/documentos"),
+        Some(cuerpo),
+    )
+    .await
+    .map_err(|error| error.mensaje)
+}
+
+/// Devuelve el archivo de un documento FUD en formato binario, sin base64 en el cliente.
+#[tauri::command]
+pub async fn fud_documento_archivo_binario(
+    fud_id: i64,
+    documento_id: i64,
+    app: tauri::AppHandle,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<tauri::ipc::Response, String> {
+    let respuesta = atender_con_app(
+        estado.inner(),
+        Some(&app),
+        "GET",
+        &format!("/api/v1/fuds/{fud_id}/documentos/{documento_id}/archivo"),
+        None,
+    )
+    .await
+    .map_err(|error| error.mensaje)?;
+    let contenido = respuesta
+        .get("contenido_base64")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if contenido.is_empty() {
+        return Err("El archivo no tiene contenido para previsualizar.".to_string());
+    }
+    let bytes = STANDARD
+        .decode(contenido)
+        .map_err(|_| "El archivo recibido no tiene base64 válido".to_string())?;
+    let nombre = respuesta
+        .get("nombre")
+        .and_then(Value::as_str)
+        .unwrap_or("documento");
+    let mime = respuesta
+        .get("mime")
+        .and_then(Value::as_str)
+        .unwrap_or("application/octet-stream");
+    let tamano = respuesta
+        .get("tamano")
+        .and_then(Value::as_i64)
+        .unwrap_or(bytes.len() as i64);
+    Ok(crate::respuesta_binaria(
+        json!({ "nombre": nombre, "mime": mime, "tamano": tamano }),
+        &bytes,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -9930,21 +10933,117 @@ fn escapar_xml_designacion(texto: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn normalizar_marcadores_designacion(xml: &str) -> String {
-    let marcador = regex::Regex::new(r"\$\{[\s\S]*?\}").expect("regex de marcadores");
-    let etiquetas = regex::Regex::new(r"<[^>]*>").expect("regex de etiquetas");
-    marcador
-        .replace_all(xml, |capturas: &regex::Captures| {
-            let span = capturas.get(0).map(|m| m.as_str()).unwrap_or_default();
-            let texto = etiquetas.replace_all(span, "");
-            let limpio = texto
-                .trim()
-                .trim_start_matches("${")
-                .trim_end_matches('}')
-                .trim();
-            format!("${{{limpio}}}")
+fn reemplazar_marcadores_xml(
+    xml: &str,
+    valores: &HashMap<&'static str, String>,
+    marcador_imagen: Option<&str>,
+    sentinel: &str,
+) -> String {
+    let nodos_re = regex::Regex::new(r"(?s)<w:t(?:\s[^>]*)?>(.*?)</w:t>").expect("regex de nodos");
+    let nodos: Vec<(usize, usize, String)> = nodos_re
+        .captures_iter(xml)
+        .filter_map(|captura| {
+            captura
+                .get(1)
+                .map(|m| (m.start(), m.end(), m.as_str().to_string()))
         })
-        .to_string()
+        .collect();
+    if nodos.is_empty() {
+        return xml.to_string();
+    }
+    let mut texto_global = String::new();
+    let mut rangos = Vec::with_capacity(nodos.len());
+    for (_, _, contenido) in &nodos {
+        let inicio = texto_global.len();
+        texto_global.push_str(contenido);
+        rangos.push((inicio, texto_global.len()));
+    }
+    let marca_re = regex::Regex::new(r"\$\{([A-Za-z0-9_]+)\}").expect("regex de marcas");
+    let mut ediciones: Vec<Vec<(usize, usize, String)>> = vec![Vec::new(); nodos.len()];
+    for captura in marca_re.captures_iter(&texto_global) {
+        let Some(completa) = captura.get(0) else { continue };
+        let Some(clave) = captura.get(1).map(|m| m.as_str()) else { continue };
+        let reemplazo = if marcador_imagen == Some(clave) {
+            sentinel.to_string()
+        } else if let Some(valor) = valores.get(clave) {
+            escapar_xml_designacion(valor)
+        } else {
+            continue;
+        };
+        let inicio = completa.start();
+        let fin = completa.end();
+        let mut primero = true;
+        for (indice, (nodo_inicio, nodo_fin)) in rangos.iter().enumerate() {
+            if *nodo_fin <= inicio {
+                continue;
+            }
+            if *nodo_inicio >= fin {
+                break;
+            }
+            let local_inicio = inicio.max(*nodo_inicio) - *nodo_inicio;
+            let local_fin = fin.min(*nodo_fin) - *nodo_inicio;
+            if primero {
+                ediciones[indice].push((local_inicio, local_fin, reemplazo.clone()));
+                primero = false;
+            } else {
+                ediciones[indice].push((local_inicio, local_fin, String::new()));
+            }
+        }
+    }
+    let mut nuevos = nodos
+        .iter()
+        .map(|(_, _, contenido)| contenido.clone())
+        .collect::<Vec<_>>();
+    for (indice, lista) in ediciones.iter_mut().enumerate() {
+        lista.sort_by(|a, b| b.0.cmp(&a.0));
+        for (inicio, fin, reemplazo) in lista {
+            nuevos[indice].replace_range(*inicio..*fin, reemplazo);
+        }
+    }
+    let mut salida = xml.to_string();
+    for indice in (0..nodos.len()).rev() {
+        let (inicio, fin, _) = nodos[indice];
+        salida.replace_range(inicio..fin, &nuevos[indice]);
+    }
+    salida
+}
+
+fn insertar_imagen_qr_xml(mut xml: String, sentinel: &str, rid: &str) -> String {
+    let run_re = regex::Regex::new(r"<w:r(?:\s[^>]*)?>").expect("regex de run");
+    let mut contador = 1_u32;
+    while let Some(posicion) = xml.find(sentinel) {
+        let Some(run_start) = run_re.find_iter(&xml[..posicion]).last().map(|m| m.start()) else {
+            break;
+        };
+        let Some(relativo_fin) = xml[posicion..].find("</w:r>") else {
+            break;
+        };
+        let run_end = posicion + relativo_fin + "</w:r>".len();
+        let drawing = format!(
+            r#"<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="542925" cy="542925"/><wp:docPr id="{contador}" name="QR_CRAD_{contador}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{contador}" name="qr_crad.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="542925" cy="542925"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+        );
+        xml.replace_range(run_start..run_end, &drawing);
+        contador += 1;
+    }
+    xml
+}
+
+fn generar_png_qr(datos: &str) -> Result<Vec<u8>, FudError> {
+    use std::io::Cursor;
+    let codigo = qrcode::QrCode::new(datos.as_bytes())
+        .map_err(|error| FudError::interno(format!("No se pudo generar el código QR: {error}")))?;
+    let imagen = codigo
+        .render::<image::Luma<u8>>()
+        .min_dimensions(57, 57)
+        .quiet_zone(true)
+        .build();
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageLuma8(imagen)
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .map_err(|error| {
+            FudError::interno(format!("No se pudo generar la imagen QR: {error}"))
+        })?;
+    Ok(bytes)
 }
 
 fn fecha_en_letra_designacion(valor: &str) -> String {
@@ -10001,26 +11100,26 @@ fn texto_designacion(valor: Option<&Value>, clave: &str) -> String {
     }
 }
 
-fn generar_docx_designacion(
+fn generar_docx_plantilla(
+    plantilla: &[u8],
     valores: &std::collections::HashMap<&'static str, String>,
 ) -> Result<Vec<u8>, FudError> {
+    generar_docx_plantilla_imagen(plantilla, valores, None)
+}
+
+fn generar_docx_plantilla_imagen(
+    plantilla: &[u8],
+    valores: &std::collections::HashMap<&'static str, String>,
+    imagen: Option<(&str, &[u8])>,
+) -> Result<Vec<u8>, FudError> {
     use std::io::{Cursor, Read, Write};
-    let plantilla: &[u8] = include_bytes!("../assets/plantillas/designacion.docx");
     let mut archivo = zip::ZipArchive::new(Cursor::new(plantilla)).map_err(|error| {
-        FudError::interno(format!(
-            "No se pudo abrir la plantilla de designación: {error}"
-        ))
+        FudError::interno(format!("No se pudo abrir la plantilla Word: {error}"))
     })?;
-    let mut salida = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let opciones = || {
-        zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-    };
+    let mut entradas: Vec<(String, Vec<u8>)> = Vec::new();
     for indice in 0..archivo.len() {
         let mut entrada = archivo.by_index(indice).map_err(|error| {
-            FudError::interno(format!(
-                "No se pudo leer la plantilla de designación: {error}"
-            ))
+            FudError::interno(format!("No se pudo leer la plantilla Word: {error}"))
         })?;
         if entrada.is_dir() {
             continue;
@@ -10028,35 +11127,103 @@ fn generar_docx_designacion(
         let nombre_archivo = entrada
             .name()
             .map_err(|error| {
-                FudError::interno(format!(
-                    "No se pudo leer la plantilla de designación: {error}"
-                ))
+                FudError::interno(format!("No se pudo leer la plantilla Word: {error}"))
             })?
             .into_owned();
         let mut contenido = Vec::new();
         entrada.read_to_end(&mut contenido).map_err(|error| {
-            FudError::interno(format!(
-                "No se pudo leer la plantilla de designación: {error}"
-            ))
+            FudError::interno(format!("No se pudo leer la plantilla Word: {error}"))
         })?;
-        if nombre_archivo == "word/document.xml" {
-            let mut xml = String::from_utf8_lossy(&contenido).into_owned();
-            xml = normalizar_marcadores_designacion(&xml);
-            for (clave, valor) in valores {
-                xml = xml.replace(
-                    &format!("${{{clave}}}"),
-                    &escapar_xml_designacion(valor),
-                );
+        entradas.push((nombre_archivo, contenido));
+    }
+    let doc_idx = entradas
+        .iter()
+        .position(|(nombre, _)| nombre == "word/document.xml")
+        .ok_or_else(|| FudError::interno("La plantilla Word no contiene document.xml"))?;
+    let sentinel = "__QR_CRAD_IMAGE__";
+    let xml_original = String::from_utf8_lossy(&entradas[doc_idx].1).into_owned();
+    let mut xml = reemplazar_marcadores_xml(
+        &xml_original,
+        valores,
+        imagen.map(|(marcador, _)| marcador),
+        sentinel,
+    );
+    if let Some((_, png)) = imagen {
+        if xml.contains(sentinel) {
+            let rels_idx = entradas
+                .iter()
+                .position(|(nombre, _)| nombre == "word/_rels/document.xml.rels");
+            let mut rels = match rels_idx {
+                Some(indice) => String::from_utf8_lossy(&entradas[indice].1).into_owned(),
+                None => r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.to_string(),
+            };
+            let id_re = regex::Regex::new(r#"Id="([^"]+)""#).expect("regex de relaciones");
+            let mut usados = std::collections::HashSet::new();
+            for captura in id_re.captures_iter(&rels) {
+                usados.insert(captura[1].to_string());
             }
-            let espacios = regex::Regex::new(r" {2,}").expect("regex de espacios");
-            xml = espacios.replace_all(&xml, " ").to_string();
-            contenido = xml.into_bytes();
+            let mut numero = 9001_u32;
+            let rid = loop {
+                let candidato = format!("rId{numero}");
+                if !usados.contains(&candidato) {
+                    break candidato;
+                }
+                numero += 1;
+            };
+            let relacion = format!(
+                r#"<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/qr_crad.png"/>"#
+            );
+            if let Some(posicion) = rels.rfind("</Relationships>") {
+                rels.insert_str(posicion, &relacion);
+            } else {
+                rels.push_str(&relacion);
+            }
+            if let Some(indice) = rels_idx {
+                entradas[indice].1 = rels.into_bytes();
+            } else {
+                entradas.push((
+                    "word/_rels/document.xml.rels".to_string(),
+                    rels.into_bytes(),
+                ));
+            }
+            if let Some(ct_idx) = entradas
+                .iter()
+                .position(|(nombre, _)| nombre == "[Content_Types].xml")
+            {
+                let mut content_types = String::from_utf8_lossy(&entradas[ct_idx].1).into_owned();
+                if !content_types.contains(r#"Extension="png""#) {
+                    if let Some(posicion) = content_types.find('>') {
+                        content_types.insert_str(
+                            posicion + 1,
+                            r#"<Default Extension="png" ContentType="image/png"/>"#,
+                        );
+                    }
+                }
+                entradas[ct_idx].1 = content_types.into_bytes();
+            }
+            xml = insertar_imagen_qr_xml(xml, sentinel, &rid);
+            if let Some(indice) = entradas
+                .iter()
+                .position(|(nombre, _)| nombre == "word/media/qr_crad.png")
+            {
+                entradas[indice].1 = png.to_vec();
+            } else {
+                entradas.push(("word/media/qr_crad.png".to_string(), png.to_vec()));
+            }
         }
-        salida
-            .start_file(nombre_archivo, opciones())
-            .map_err(|error| {
-                FudError::interno(format!("No se pudo generar el documento Word: {error}"))
-            })?;
+    }
+    let espacios = regex::Regex::new(r" {2,}").expect("regex de espacios");
+    xml = espacios.replace_all(&xml, " ").to_string();
+    entradas[doc_idx].1 = xml.into_bytes();
+    let mut salida = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opciones = || {
+        zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+    };
+    for (nombre, contenido) in entradas {
+        salida.start_file(nombre, opciones()).map_err(|error| {
+            FudError::interno(format!("No se pudo generar el documento Word: {error}"))
+        })?;
         salida.write_all(&contenido).map_err(|error| {
             FudError::interno(format!("No se pudo generar el documento Word: {error}"))
         })?;
@@ -10065,6 +11232,75 @@ fn generar_docx_designacion(
         FudError::interno(format!("No se pudo cerrar el documento Word: {error}"))
     })?;
     Ok(cursor.into_inner())
+}
+
+fn generar_docx_designacion(
+    valores: &std::collections::HashMap<&'static str, String>,
+) -> Result<Vec<u8>, FudError> {
+    generar_docx_plantilla(
+        include_bytes!("../assets/plantillas/designacion.docx"),
+        valores,
+    )
+}
+
+fn fecha_recibo_dd_mm_yyyy(valor: &str) -> String {
+    let limpio = valor.trim();
+    if limpio.is_empty() {
+        return String::new();
+    }
+    let fecha = limpio
+        .get(0..10)
+        .and_then(|parte| NaiveDate::parse_from_str(parte, "%Y-%m-%d").ok())
+        .or_else(|| NaiveDate::parse_from_str(limpio, "%d/%m/%Y").ok());
+    match fecha {
+        Some(fecha) => fecha.format("%d/%m/%Y").to_string(),
+        None => limpio.to_string(),
+    }
+}
+
+fn generar_docx_recibo(
+    valores: &std::collections::HashMap<&'static str, String>,
+) -> Result<Vec<u8>, FudError> {
+    generar_docx_plantilla(include_bytes!("../assets/plantillas/recibo.docx"), valores)
+}
+
+async fn generar_recibo_histo_ayuda(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id: i64,
+    app: &tauri::AppHandle,
+) -> Result<Value, FudError> {
+    sesion.exigir("fud:leer")?;
+    let pool = pool_fud(estado).await?;
+    let fila: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT fecha::text, ambito::text FROM histo_ayudas WHERE id = $1 AND estatus = 'Activo'",
+    )
+    .bind(id)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?;
+    let Some((fecha, ambito)) = fila else {
+        return Err(FudError::no_encontrado("Ayuda no encontrada"));
+    };
+    let mut valores = std::collections::HashMap::new();
+    valores.insert("id", ambito.unwrap_or_default());
+    valores.insert("fecha", fecha_recibo_dd_mm_yyyy(&fecha.unwrap_or_default()));
+    let bytes = generar_docx_recibo(&valores)?;
+    let nombre = format!("reporte-{id}.docx");
+    let ruta = crate::guardar_bytes_descarga(app, &nombre, &bytes).map_err(FudError::interno)?;
+    auditar(
+        estado,
+        sesion,
+        "GENERAR_RECIBO",
+        "histo_ayuda",
+        id,
+        json!({"archivo": &nombre}),
+    );
+    Ok(json!({
+        "ok": true,
+        "nombre": nombre,
+        "ruta": ruta,
+    }))
 }
 
 async fn generar_word_designacion(
@@ -10297,9 +11533,300 @@ async fn generar_word_designacion(
     }))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FormatoRegistro {
+    AcuerdoInicio,
+    Dictamen,
+    AcuerdoRegistro,
+    Notificacion,
+    Memorandum,
+}
+
+impl FormatoRegistro {
+    fn desde_slug(valor: &str) -> Option<Self> {
+        match valor {
+            "acuerdo-inicio" => Some(Self::AcuerdoInicio),
+            "dictamen" => Some(Self::Dictamen),
+            "acuerdo-registro" => Some(Self::AcuerdoRegistro),
+            "notificacion" => Some(Self::Notificacion),
+            "memorandum" => Some(Self::Memorandum),
+            _ => None,
+        }
+    }
+
+    fn slug(self) -> &'static str {
+        match self {
+            Self::AcuerdoInicio => "acuerdo_inicio",
+            Self::Dictamen => "dictamen",
+            Self::AcuerdoRegistro => "acuerdo_registro",
+            Self::Notificacion => "notificacion",
+            Self::Memorandum => "memorandum",
+        }
+    }
+
+    fn plantilla(self) -> &'static [u8] {
+        match self {
+            Self::AcuerdoInicio => {
+                include_bytes!("../assets/plantillas/registro_acuerdo_inicio.docx")
+            }
+            Self::Dictamen => include_bytes!("../assets/plantillas/registro_dictamen.docx"),
+            Self::AcuerdoRegistro => {
+                include_bytes!("../assets/plantillas/registro_acuerdo_registro.docx")
+            }
+            Self::Notificacion => {
+                include_bytes!("../assets/plantillas/registro_notificacion.docx")
+            }
+            Self::Memorandum => include_bytes!("../assets/plantillas/registro_memorandum.docx"),
+        }
+    }
+
+    fn requiere_qr(self) -> bool {
+        matches!(self, Self::Notificacion | Self::Memorandum)
+    }
+}
+
+fn parsear_formato_registro(valor: &str) -> Result<FormatoRegistro, FudError> {
+    FormatoRegistro::desde_slug(valor)
+        .ok_or_else(|| FudError::solicitud_invalida("Formato de registro no permitido"))
+}
+
+fn iniciales_usuario(nombre: &str) -> String {
+    let iniciales = nombre
+        .split_whitespace()
+        .filter_map(|parte| parte.chars().next())
+        .collect::<String>();
+    let recorte = iniciales.chars().take(4).collect::<String>();
+    if recorte.is_empty() {
+        "CRAD".to_string()
+    } else {
+        recorte.to_uppercase()
+    }
+}
+
+fn valores_fecha_formula(formula: &str) -> (String, String, String) {
+    const MESES: [&str; 12] = [
+        "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto",
+        "Septiembre", "Octubre", "Noviembre", "Diciembre",
+    ];
+    let ahora = Local::now();
+    let dia_actual = ahora.format("%d").to_string();
+    let mes_actual = MESES[(ahora.month() - 1) as usize].to_string();
+    let anio_actual = ahora.format("%Y").to_string();
+    if formula.trim().is_empty() {
+        return (dia_actual, mes_actual, anio_actual);
+    }
+    let partes: Vec<&str> = formula.split('/').collect();
+    let dia = partes.first().copied().unwrap_or("").to_string();
+    let mes = match partes.get(1) {
+        Some(valor) => {
+            let indice: i64 = valor.trim().parse().unwrap_or(0);
+            if (1..=12).contains(&indice) {
+                MESES[(indice - 1) as usize].to_string()
+            } else {
+                mes_actual
+            }
+        }
+        None => mes_actual,
+    };
+    let anio = partes
+        .get(2)
+        .map(|valor| valor.to_string())
+        .unwrap_or(anio_actual);
+    (dia, mes, anio)
+}
+
+async fn generar_formato_registro(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    id_db: i64,
+    formato: FormatoRegistro,
+    app: &tauri::AppHandle,
+) -> Result<Value, FudError> {
+    sesion.exigir_modulo_registro("registros:leer")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let fila: Option<String> = sqlx::query_scalar(
+        "SELECT to_jsonb(b)::text FROM \"BD_\" b WHERE b.\"id_db\" = $1",
+    )
+    .bind(id_db)
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?;
+    let objeto = fila
+        .map(parsear_json)
+        .ok_or_else(|| FudError::no_encontrado("Registro no encontrado"))?;
+    let texto = |clave: &str| texto_designacion(Some(&objeto), clave);
+
+    let fud_id = objeto
+        .as_object()
+        .and_then(|mapa| objeto_a_i64(mapa, "id"));
+    let solicitante = match fud_id {
+        Some(fid) => sqlx::query_scalar::<_, Option<i32>>(
+            "SELECT solicitante FROM fuds WHERE id = $1 LIMIT 1",
+        )
+        .bind(fid)
+        .fetch_optional(&pool)
+        .await
+        .map_err(error_datos)?
+        .flatten(),
+        None => None,
+    };
+    let noifmp = if solicitante == Some(4) {
+        " y al Agente del Ministerio Público"
+    } else {
+        ""
+    };
+
+    let usuario_nombre = if sesion.correo.trim().is_empty() {
+        String::new()
+    } else {
+        sqlx::query_scalar::<_, String>(
+            "SELECT COALESCE(name, '') FROM users WHERE lower(email) = lower($1) ORDER BY id LIMIT 1",
+        )
+        .bind(sesion.correo.trim())
+        .fetch_optional(&pool)
+        .await
+        .map_err(error_datos)?
+        .unwrap_or_default()
+    };
+    let nombre_usuario = if usuario_nombre.trim().is_empty() {
+        sesion.nombre.clone()
+    } else {
+        usuario_nombre
+    };
+    let iniciales = iniciales_usuario(&nombre_usuario);
+
+    let daiv: Option<(String, String)> = sqlx::query_as(
+        "SELECT COALESCE(nombre, ''), COALESCE(puesto, '') FROM destinatarios WHERE area_departamento = 'DAIV' ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&pool)
+    .await
+    .map_err(error_datos)?;
+    let (nombredaiv, cargodaiv) = match daiv {
+        Some((nombre, puesto)) => (
+            nombre,
+            if puesto.trim().is_empty() {
+                "Dirección de Ayuda Inmediata a Víctimas".to_string()
+            } else {
+                puesto
+            },
+        ),
+        None => (
+            String::new(),
+            "Dirección de Ayuda Inmediata a Víctimas".to_string(),
+        ),
+    };
+
+    let (diafdf, mes, anio) = valores_fecha_formula(&texto("formula"));
+    let adscritadbc = if texto("SEXOABODADO").trim().to_uppercase() == "MUJER" {
+        "adscrita"
+    } else {
+        "adscrito"
+    };
+    let fracciondb = if texto("tipvictima").trim() == "Víctima Directa" {
+        "I"
+    } else {
+        "II"
+    };
+    let ella = if texto("sexocol2").trim() == "Mujer" {
+        "a"
+    } else {
+        "o"
+    };
+
+    let mut valores: HashMap<&'static str, String> = HashMap::new();
+    valores.insert("FORMATO_CRAD", String::new());
+    valores.insert("noifMP", noifmp.to_string());
+    valores.insert("diafdf", diafdf);
+    valores.insert("mes", mes);
+    valores.insert("anio", anio);
+    valores.insert("nombredaiv", nombredaiv);
+    valores.insert("cargodaiv", cargodaiv);
+    valores.insert("memoatencion", texto("memoatencion"));
+    valores.insert("Oficio_archivo", texto("Oficio_archivo"));
+    valores.insert("numerodedictamen", texto("numerodedictamen"));
+    valores.insert("tipvictima", texto("tipvictima"));
+    valores.insert("REGISTRO", texto("REGISTRO"));
+    valores.insert("memodireccion", texto("memodireccion"));
+    valores.insert("oficio_reg", texto("oficio_reg"));
+    valores.insert("fechamemo", texto("fechamemo"));
+    valores.insert("oficiomp", texto("oficiomp"));
+    valores.insert("MinisterioPublico", texto("MinisterioPublico"));
+    valores.insert("cargomp", texto("cargomp"));
+    valores.insert("unidadespecializada", texto("unidadespecializada"));
+    valores.insert("dependenciamp", texto("dependenciamp"));
+    valores.insert("determinacionmp", texto("determinacionmp"));
+    valores.insert("nombrevictima", texto("nombrevictima"));
+    valores.insert("nombredelfamiliar", texto("nombredelfamiliar"));
+    valores.insert("delitovictima", texto("delitovictima"));
+    valores.insert("numeroexpediente", texto("FolioFUD"));
+    valores.insert("AnioExpediente", texto("AnioExpediente"));
+    valores.insert("fechaoficiomp", texto("fechaoficiomp"));
+    valores.insert("adscritadbc", adscritadbc.to_string());
+    valores.insert("fracciondb", fracciondb.to_string());
+    valores.insert("encargado", "la Dirección".to_string());
+    valores.insert("iniciales", iniciales);
+    valores.insert("CCUUID", texto("id"));
+    valores.insert("Ellavictima", ella.to_string());
+    valores.insert("QR_CRAD", String::new());
+
+    let qr_png = if formato.requiere_qr() {
+        let datos_qr = format!("{}_{}", Uuid::new_v4(), id_db);
+        match generar_png_qr(&datos_qr) {
+            Ok(png) => Some(png),
+            Err(error) => {
+                eprintln!(
+                    "[FUD] no se pudo generar el QR del registro {id_db}: {}",
+                    error.mensaje
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let bytes = generar_docx_plantilla_imagen(
+        formato.plantilla(),
+        &valores,
+        qr_png
+            .as_ref()
+            .map(|png| ("QR_CRAD", png.as_slice())),
+    )?;
+    let nombre = format!("{}_{}.docx", id_db, formato.slug());
+    let ruta = crate::guardar_bytes_descarga(app, &nombre, &bytes).map_err(FudError::interno)?;
+    auditar(
+        estado,
+        sesion,
+        "GENERAR_FORMATO",
+        "registro",
+        id_db,
+        json!({"formato": formato.slug(), "archivo": &nombre}),
+    );
+    Ok(json!({
+        "ok": true,
+        "nombre": nombre,
+        "ruta": ruta,
+    }))
+}
+
 impl Sesion {
     fn es_administrador(&self) -> bool {
         self.roles.iter().any(|rol| rol == "ADMINISTRADOR")
+    }
+
+    fn es_perfil_registro(&self) -> bool {
+        self.roles
+            .iter()
+            .any(|rol| rol.trim().eq_ignore_ascii_case("REGISTRO"))
+    }
+
+    fn exigir_modulo_registro(&self, permiso: &str) -> Result<(), FudError> {
+        if !self.es_administrador() && !self.es_perfil_registro() {
+            return Err(FudError::prohibido(
+                "El módulo Registro solo está disponible para el perfil Registro y el administrador",
+            ));
+        }
+        self.exigir(permiso)
     }
 
     fn puede(&self, permiso: &str) -> bool {
@@ -10314,6 +11841,620 @@ impl Sesion {
                 "La operación requiere el permiso {permiso}"
             )))
         }
+    }
+}
+
+fn normalizar_espacios_curp(texto: &str) -> String {
+    texto.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn es_etiqueta_curp(linea: &str) -> bool {
+    let minusculas = linea.trim().to_lowercase();
+    [
+        "nombres",
+        "nombre(s)",
+        "nombre (s)",
+        "nombre",
+        "primer apellido",
+        "apellido paterno",
+        "segundo apellido",
+        "apellido materno",
+        "fecha de nacimiento",
+        "curp",
+        "sexo",
+        "nacionalidad",
+        "entidad de nacimiento",
+    ]
+    .iter()
+    .any(|etiqueta| minusculas.starts_with(etiqueta))
+}
+
+fn valor_etiqueta_curp(lineas: &[String], etiquetas: &[&str]) -> Option<String> {
+    for (indice, linea) in lineas.iter().enumerate() {
+        let minusculas = linea.to_lowercase();
+        for etiqueta in etiquetas {
+            if minusculas.starts_with(etiqueta) {
+                let resto = linea[etiqueta.len()..]
+                    .trim_start_matches(|caracter: char| {
+                        caracter == ':' || caracter == '-' || caracter.is_whitespace()
+                    })
+                    .trim();
+                if !resto.is_empty() && !es_etiqueta_curp(resto) {
+                    return Some(normalizar_espacios_curp(resto));
+                }
+                for siguiente in lineas.iter().skip(indice + 1) {
+                    if es_etiqueta_curp(siguiente) {
+                        break;
+                    }
+                    let valor = siguiente.trim();
+                    if !valor.is_empty() {
+                        return Some(normalizar_espacios_curp(valor));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn normalizar_fecha_curp(valor: &str) -> Option<String> {
+    let fecha_dmy = regex::Regex::new(r"(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})").ok()?;
+    if let Some(capturas) = fecha_dmy.captures(valor) {
+        let dia: u32 = capturas.get(1)?.as_str().parse().ok()?;
+        let mes: u32 = capturas.get(2)?.as_str().parse().ok()?;
+        let anio: i32 = capturas.get(3)?.as_str().parse().ok()?;
+        return NaiveDate::from_ymd_opt(anio, mes, dia)
+            .map(|fecha| fecha.format("%Y-%m-%d").to_string());
+    }
+    let fecha_iso = regex::Regex::new(r"(\d{4})-(\d{1,2})-(\d{1,2})").ok()?;
+    let capturas = fecha_iso.captures(valor)?;
+    let anio: i32 = capturas.get(1)?.as_str().parse().ok()?;
+    let mes: u32 = capturas.get(2)?.as_str().parse().ok()?;
+    let dia: u32 = capturas.get(3)?.as_str().parse().ok()?;
+    NaiveDate::from_ymd_opt(anio, mes, dia)
+        .map(|fecha| fecha.format("%Y-%m-%d").to_string())
+}
+
+const ENTIDADES_CURP: &[(&str, &str)] = &[
+    ("AS", "Aguascalientes"),
+    ("BC", "Baja California"),
+    ("BS", "Baja California Sur"),
+    ("CC", "Campeche"),
+    ("CL", "Coahuila"),
+    ("CM", "Colima"),
+    ("CS", "Chiapas"),
+    ("CH", "Chihuahua"),
+    ("DF", "Ciudad de México"),
+    ("DG", "Durango"),
+    ("GT", "Guanajuato"),
+    ("GR", "Guerrero"),
+    ("HG", "Hidalgo"),
+    ("JC", "Jalisco"),
+    ("MC", "Estado de México"),
+    ("MN", "Michoacán"),
+    ("MS", "Morelos"),
+    ("NT", "Nayarit"),
+    ("NL", "Nuevo León"),
+    ("OC", "Oaxaca"),
+    ("PL", "Puebla"),
+    ("QT", "Querétaro"),
+    ("QR", "Quintana Roo"),
+    ("SP", "San Luis Potosí"),
+    ("SL", "Sinaloa"),
+    ("SR", "Sonora"),
+    ("TC", "Tabasco"),
+    ("TS", "Tamaulipas"),
+    ("TL", "Tlaxcala"),
+    ("VZ", "Veracruz"),
+    ("YN", "Yucatán"),
+    ("ZS", "Zacatecas"),
+    ("NE", "Nacido en el Extranjero"),
+];
+
+fn quitar_acentos_curp(texto: &str) -> String {
+    texto
+        .chars()
+        .map(|c| match c {
+            'Á' | 'á' => 'A',
+            'É' | 'é' => 'E',
+            'Í' | 'í' => 'I',
+            'Ó' | 'ó' => 'O',
+            'Ú' | 'ú' | 'Ü' | 'ü' => 'U',
+            'Ñ' | 'ñ' => 'N',
+            otro => otro.to_ascii_uppercase(),
+        })
+        .collect()
+}
+
+fn capitalizar_entidad_curp(texto: &str) -> String {
+    texto
+        .split_whitespace()
+        .map(|palabra| {
+            let mut caracteres = palabra.chars();
+            match caracteres.next() {
+                Some(primero) => {
+                    let mut resultado = primero.to_uppercase().to_string();
+                    resultado.push_str(&caracteres.as_str().to_lowercase());
+                    resultado
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn normalizar_entidad_curp(valor: &str) -> String {
+    let limpio = normalizar_espacios_curp(valor);
+    if limpio.is_empty() {
+        return String::new();
+    }
+    let clave = quitar_acentos_curp(&limpio.to_uppercase());
+    for (_, nombre) in ENTIDADES_CURP {
+        if quitar_acentos_curp(&nombre.to_uppercase()) == clave {
+            return (*nombre).to_string();
+        }
+    }
+    match clave.as_str() {
+        "ESTADO DE MEXICO" => "Estado de México".to_string(),
+        "DISTRITO FEDERAL" => "Ciudad de México".to_string(),
+        "VERACRUZ DE IGNACIO DE LA LLAVE" => "Veracruz".to_string(),
+        _ => capitalizar_entidad_curp(&limpio),
+    }
+}
+
+fn entidad_desde_curp(curp: &str) -> String {
+    let codigo: String = curp.chars().skip(11).take(2).collect();
+    let codigo = codigo.to_uppercase();
+    ENTIDADES_CURP
+        .iter()
+        .find(|(clave, _)| *clave == codigo)
+        .map(|(_, nombre)| (*nombre).to_string())
+        .unwrap_or_default()
+}
+
+fn normalizar_pais_curp(valor: &str) -> String {
+    let limpio = normalizar_espacios_curp(valor);
+    if limpio.is_empty() {
+        return "México".to_string();
+    }
+    let clave = quitar_acentos_curp(&limpio.to_uppercase());
+    if matches!(
+        clave.as_str(),
+        "MEXICO" | "ESTADOS UNIDOS MEXICANOS" | "MEXICANA"
+    ) {
+        "México".to_string()
+    } else {
+        capitalizar_entidad_curp(&limpio)
+    }
+}
+
+fn normalizar_sexo_curp(valor: &str) -> String {
+    let sexo = valor.trim().to_uppercase();
+    if sexo.is_empty() {
+        return String::new();
+    }
+    if sexo.starts_with('M') || sexo == "FEMENINO" {
+        "Mujer".to_string()
+    } else if sexo.starts_with('H') || sexo == "MASCULINO" {
+        "Hombre".to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn sexo_desde_curp(curp: &str) -> String {
+    match curp.chars().nth(10).map(|c| c.to_ascii_uppercase()) {
+        Some('H') => "Hombre".to_string(),
+        Some('M') => "Mujer".to_string(),
+        _ => String::new(),
+    }
+}
+
+fn extraer_datos_curp_texto(texto: &str) -> Result<Value, String> {
+    let re_curp = regex::Regex::new(r"(?i)\b[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d\b")
+        .map_err(|error| error.to_string())?;
+    let curp = re_curp
+        .find(texto)
+        .map(|coincidencia| coincidencia.as_str().trim().to_uppercase())
+        .ok_or_else(|| "No se encontró una CURP válida en el PDF".to_string())?;
+    let lineas: Vec<String> = texto
+        .lines()
+        .map(|linea| linea.trim().trim_matches('\u{feff}').trim().to_string())
+        .filter(|linea| !linea.is_empty())
+        .collect();
+    let nombre =
+        valor_etiqueta_curp(&lineas, &["nombres", "nombre(s)", "nombre (s)", "nombre"])
+            .unwrap_or_default();
+    let apellido1 =
+        valor_etiqueta_curp(&lineas, &["primer apellido", "apellido paterno"]).unwrap_or_default();
+    let apellido2 =
+        valor_etiqueta_curp(&lineas, &["segundo apellido", "apellido materno"]).unwrap_or_default();
+    let fecha_nacimiento = valor_etiqueta_curp(&lineas, &["fecha de nacimiento"])
+        .and_then(|valor| normalizar_fecha_curp(&valor))
+        .unwrap_or_default();
+    let pais = valor_etiqueta_curp(&lineas, &["pais", "país"])
+        .map(|valor| normalizar_pais_curp(&valor))
+        .unwrap_or_else(|| "México".to_string());
+    let entidad = valor_etiqueta_curp(
+        &lineas,
+        &["entidad de registro", "entidad de nacimiento", "entidad federativa"],
+    )
+    .map(|valor| normalizar_entidad_curp(&valor))
+    .filter(|valor| !valor.is_empty())
+    .unwrap_or_else(|| entidad_desde_curp(&curp));
+    let municipio = valor_etiqueta_curp(&lineas, &["municipio", "municipio de nacimiento"])
+        .map(|valor| capitalizar_entidad_curp(&valor))
+        .unwrap_or_default();
+    if nombre.is_empty()
+        && apellido1.is_empty()
+        && apellido2.is_empty()
+        && fecha_nacimiento.is_empty()
+    {
+        return Err("El PDF de CURP no contiene los datos de la víctima".to_string());
+    }
+    let sexo = sexo_desde_curp(&curp);
+    Ok(json!({
+        "nombre": nombre,
+        "apellido1": apellido1,
+        "apellido2": apellido2,
+        "fecha_nacimiento": fecha_nacimiento,
+        "curp": curp,
+        "sexo": sexo,
+        "pais": pais,
+        "entidad": entidad,
+        "municipio": municipio,
+    }))
+}
+
+fn extraer_datos_curp_qr(contenido: &str) -> Option<Value> {
+    let partes: Vec<&str> = contenido.split('|').collect();
+    if partes.len() < 7 {
+        return None;
+    }
+    let curp = partes[0].trim().to_uppercase();
+    let re_curp = regex::Regex::new(r"(?i)^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$").ok()?;
+    if !re_curp.is_match(&curp) {
+        return None;
+    }
+    let apellido1 = normalizar_espacios_curp(partes[2]);
+    let apellido2 = normalizar_espacios_curp(partes[3]);
+    let nombre = normalizar_espacios_curp(partes[4]);
+    let fecha_nacimiento = normalizar_fecha_curp(partes[6]).unwrap_or_default();
+    if nombre.is_empty()
+        && apellido1.is_empty()
+        && apellido2.is_empty()
+        && fecha_nacimiento.is_empty()
+    {
+        return None;
+    }
+    let sexo = normalizar_sexo_curp(partes.get(5).copied().unwrap_or(""));
+    let sexo = if sexo.is_empty() {
+        sexo_desde_curp(&curp)
+    } else {
+        sexo
+    };
+    let pais = "México".to_string();
+    let entidad = normalizar_entidad_curp(partes.get(7).copied().unwrap_or(""));
+    let entidad = if entidad.is_empty() {
+        entidad_desde_curp(&curp)
+    } else {
+        entidad
+    };
+    let municipio = partes
+        .get(9)
+        .map(|valor| capitalizar_entidad_curp(valor))
+        .unwrap_or_default();
+    Some(json!({
+        "nombre": nombre,
+        "apellido1": apellido1,
+        "apellido2": apellido2,
+        "fecha_nacimiento": fecha_nacimiento,
+        "curp": curp,
+        "sexo": sexo,
+        "pais": pais,
+        "entidad": entidad,
+        "municipio": municipio,
+    }))
+}
+
+fn extraer_datos_curp_qr_imagen(imagen: &image::GrayImage) -> Option<Value> {
+    let (ancho, alto) = image::GenericImageView::dimensions(imagen);
+    if ancho == 0 || alto == 0 {
+        return None;
+    }
+    for factor in [1u32, 2, 3, 4, 6, 8] {
+        let ampliada = image::imageops::resize(
+            imagen,
+            ancho * factor,
+            alto * factor,
+            image::imageops::FilterType::Nearest,
+        );
+        let mut preparada = rqrr::PreparedImage::prepare_from_greyscale(
+            ampliada.width() as usize,
+            ampliada.height() as usize,
+            |x, y| ampliada.get_pixel(x as u32, y as u32)[0],
+        );
+        for grid in preparada.detect_grids() {
+            if let Ok((_meta, contenido)) = grid.decode() {
+                if let Some(datos) = extraer_datos_curp_qr(&contenido) {
+                    return Some(datos);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extraer_datos_curp_qr_pdf(bytes: &[u8]) -> Option<Value> {
+    let documento = lopdf::Document::load_mem(bytes).ok()?;
+    for objeto in documento.objects.values() {
+        let lopdf::Object::Stream(stream) = objeto else {
+            continue;
+        };
+        let Ok(imagen) = image::load_from_memory(&stream.content) else {
+            continue;
+        };
+        let luma = imagen.to_luma8();
+        if let Some(datos) = extraer_datos_curp_qr_imagen(&luma) {
+            return Some(datos);
+        }
+    }
+    None
+}
+
+fn extraer_datos_curp_pdf(bytes: &[u8]) -> Result<Value, String> {
+    if let Some(datos) = extraer_datos_curp_qr_pdf(bytes) {
+        return Ok(datos);
+    }
+    let texto = pdf_extract::extract_text_from_mem(bytes)
+        .map_err(|error| format!("No se pudo leer el PDF de CURP: {error}"))?;
+    extraer_datos_curp_texto(&texto)
+}
+
+#[tauri::command]
+pub async fn fud_leer_curp_binario(
+    request: tauri::ipc::Request<'_>,
+    _estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let (_meta, bytes) = crate::desempaquetar_binario(&request)?;
+    if bytes.is_empty() {
+        return Err("El archivo está vacío".to_string());
+    }
+    if bytes.len() > 10 * 1024 * 1024 {
+        return Err("El archivo supera el límite de 10 MiB".to_string());
+    }
+    if !bytes.starts_with(b"%PDF-") {
+        return Err("El archivo no es un PDF válido".to_string());
+    }
+    extraer_datos_curp_pdf(&bytes)
+}
+
+#[cfg(test)]
+mod pruebas_formatos_registro {
+    use super::*;
+    use std::collections::HashMap;
+    use std::io::Read;
+
+    fn valores_prueba() -> HashMap<&'static str, String> {
+        let mut valores = HashMap::new();
+        for (clave, valor) in [
+            ("FORMATO_CRAD", "CRAD"),
+            ("noifMP", " y al Agente del Ministerio Público"),
+            ("diafdf", "02"),
+            ("mes", "Enero"),
+            ("anio", "2025"),
+            ("nombredaiv", "MICHEL LORANCA SÁNCHEZ"),
+            ("cargodaiv", "TITULAR DE LA DIRECCIÓN"),
+            ("memoatencion", "CEEAVIPUE/DAIV/0001/2025"),
+            ("Oficio_archivo", "OF-1"),
+            ("numerodedictamen", "DICT-1"),
+            ("tipvictima", "Víctima Directa"),
+            ("REGISTRO", "42"),
+            ("memodireccion", "CEEAVI/DREV/00001/2025"),
+            ("oficio_reg", "CEEAVIPUE/DREV/00001/2025"),
+            ("fechamemo", "02 de enero de 2025"),
+            ("oficiomp", "MP-1"),
+            ("MinisterioPublico", "FISCALÍA"),
+            ("cargomp", "Agente del Ministerio Público"),
+            ("unidadespecializada", "Unidad"),
+            ("dependenciamp", "FISCALÍA GENERAL"),
+            ("determinacionmp", "Determinación"),
+            ("nombrevictima", "ANA PÉREZ"),
+            ("nombredelfamiliar", "MARÍA PÉREZ"),
+            ("delitovictima", "VIOLACIÓN A DERECHOS HUMANOS"),
+            ("numeroexpediente", "00000001/2025"),
+            ("AnioExpediente", "2025"),
+            ("fechaoficiomp", "01/01/2025"),
+            ("adscritadbc", "adscrita"),
+            ("fracciondb", "I"),
+            ("encargado", "la Dirección"),
+            ("iniciales", "CRAD"),
+            ("CCUUID", "1"),
+            ("Ellavictima", "a"),
+            ("QR_CRAD", ""),
+        ] {
+            valores.insert(clave, valor.to_string());
+        }
+        valores
+    }
+
+    #[test]
+    fn genera_los_cinco_formatos_sin_marcadores_pendientes() {
+        let valores = valores_prueba();
+        let qr = generar_png_qr("uuid_prueba_1").expect("debe generar QR");
+        assert!(qr.starts_with(b"\x89PNG\r\n\x1a\n"));
+        for formato in [
+            FormatoRegistro::AcuerdoInicio,
+            FormatoRegistro::Dictamen,
+            FormatoRegistro::AcuerdoRegistro,
+            FormatoRegistro::Notificacion,
+            FormatoRegistro::Memorandum,
+        ] {
+            let imagen = formato
+                .requiere_qr()
+                .then_some(("QR_CRAD", qr.as_slice()));
+            let bytes = generar_docx_plantilla_imagen(formato.plantilla(), &valores, imagen)
+                .expect("debe generar el formato");
+            let mut archivo = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+                .expect("docx válido");
+            let mut xml = String::new();
+            archivo
+                .by_name("word/document.xml")
+                .expect("document.xml")
+                .read_to_string(&mut xml)
+                .expect("leer document.xml");
+            let texto = regex::Regex::new(r"<[^>]+>")
+                .unwrap()
+                .replace_all(&xml, "")
+                .into_owned();
+            assert!(
+                !texto.contains("${"),
+                "quedaron marcadores en {}: {texto}",
+                formato.slug()
+            );
+            assert!(!xml.contains("__QR_CRAD_IMAGE__"));
+            if formato.requiere_qr() {
+                assert!(xml.contains("<w:drawing"));
+                assert!(archivo.by_name("word/media/qr_crad.png").is_ok());
+                let mut rels = String::new();
+                archivo
+                    .by_name("word/_rels/document.xml.rels")
+                    .expect("rels")
+                    .read_to_string(&mut rels)
+                    .expect("leer rels");
+                assert!(rels.contains("media/qr_crad.png"));
+            } else {
+                assert!(archivo.by_name("word/media/qr_crad.png").is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn calcula_fecha_de_formula_e_iniciales() {
+        assert_eq!(
+            valores_fecha_formula("02/01/2025"),
+            ("02".to_string(), "Enero".to_string(), "2025".to_string())
+        );
+        assert_eq!(iniciales_usuario("Ana María Pérez López"), "AMPL");
+        assert_eq!(iniciales_usuario(""), "CRAD");
+    }
+}
+
+#[cfg(test)]
+mod pruebas_recibo {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn formatea_fecha_recibo() {
+        assert_eq!(fecha_recibo_dd_mm_yyyy("2026-02-09"), "09/02/2026");
+        assert_eq!(fecha_recibo_dd_mm_yyyy("2026-02-09 00:00:00"), "09/02/2026");
+        assert_eq!(fecha_recibo_dd_mm_yyyy("09/02/2026"), "09/02/2026");
+    }
+
+    #[test]
+    fn sustituye_id_por_ambito_y_fecha_en_recibo() {
+        let mut valores = std::collections::HashMap::new();
+        valores.insert("id", "CA IZM".to_string());
+        valores.insert("fecha", "09/02/2026".to_string());
+        let bytes = generar_docx_recibo(&valores).expect("debe generar el recibo");
+        let mut archivo =
+            zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("docx válido");
+        let mut xml = String::new();
+        archivo
+            .by_name("word/document.xml")
+            .expect("debe incluir document.xml")
+            .read_to_string(&mut xml)
+            .expect("debe leer document.xml");
+        assert!(xml.contains("CA IZM"));
+        assert!(xml.contains("09/02/2026"));
+        assert!(!xml.contains("${id}"));
+        assert!(!xml.contains("${fecha}"));
+        assert!(!xml.contains("2026-02-09"));
+    }
+}
+
+#[cfg(test)]
+mod pruebas_curp {
+    use super::*;
+
+    #[test]
+    fn extrae_datos_curp_desde_texto() {
+        let texto = "Nombre(s)\nJUAN CARLOS\nPrimer apellido\nPEREZ\nSegundo apellido\nGOMEZ\nFecha de nacimiento\n01/01/1990\nCURP\nPEGJ900101HDFRRN08";
+        let datos = extraer_datos_curp_texto(texto).expect("debe extraer datos");
+        assert_eq!(datos["nombre"], "JUAN CARLOS");
+        assert_eq!(datos["apellido1"], "PEREZ");
+        assert_eq!(datos["apellido2"], "GOMEZ");
+        assert_eq!(datos["fecha_nacimiento"], "1990-01-01");
+        assert_eq!(datos["curp"], "PEGJ900101HDFRRN08");
+        assert_eq!(datos["sexo"], "Hombre");
+        assert_eq!(datos["pais"], "México");
+        assert_eq!(datos["entidad"], "Ciudad de México");
+    }
+
+    #[test]
+    fn extrae_valores_en_la_misma_linea() {
+        let texto = "Nombres: ANA MARIA\nPrimer apellido: LOPEZ\nSegundo apellido: DIAZ\nFecha de nacimiento: 2001-02-03\nCURP: LODA010203MDFPZN09";
+        let datos = extraer_datos_curp_texto(texto).expect("debe extraer datos");
+        assert_eq!(datos["nombre"], "ANA MARIA");
+        assert_eq!(datos["apellido1"], "LOPEZ");
+        assert_eq!(datos["apellido2"], "DIAZ");
+        assert_eq!(datos["fecha_nacimiento"], "2001-02-03");
+        assert_eq!(datos["sexo"], "Mujer");
+        assert_eq!(datos["pais"], "México");
+        assert_eq!(datos["entidad"], "Ciudad de México");
+    }
+
+    #[test]
+    fn rechaza_texto_sin_curp() {
+        let resultado = extraer_datos_curp_texto("Nombre(s)\nJUAN CARLOS");
+        assert!(resultado.is_err());
+    }
+
+    #[test]
+    fn extrae_datos_curp_desde_qr() {
+        let payload = "REDG830428MVZYZD09||REYES|DIAZ|GUADALUPE|MUJER|28/04/1983|VERACRUZ|30|";
+        let datos = extraer_datos_curp_qr(payload).expect("debe extraer datos del QR");
+        assert_eq!(datos["nombre"], "GUADALUPE");
+        assert_eq!(datos["apellido1"], "REYES");
+        assert_eq!(datos["apellido2"], "DIAZ");
+        assert_eq!(datos["fecha_nacimiento"], "1983-04-28");
+        assert_eq!(datos["curp"], "REDG830428MVZYZD09");
+        assert_eq!(datos["sexo"], "Mujer");
+        assert_eq!(datos["pais"], "México");
+        assert_eq!(datos["entidad"], "Veracruz");
+        assert_eq!(datos["municipio"], "");
+    }
+
+    #[test]
+    fn ignora_qr_que_no_es_curp() {
+        assert!(extraer_datos_curp_qr(
+            "https://consultas.curp.gob.mx/CurpSP/imprimir.do?datadate=1"
+        )
+        .is_none());
+        assert!(extraer_datos_curp_qr("REDG830428MVZYZD09||REYES|DIAZ").is_none());
+    }
+
+    #[test]
+    fn extrae_datos_curp_desde_pdf_prueba() {
+        let Some(ruta) = std::env::var_os("CURP_PDF_PRUEBA") else {
+            return;
+        };
+        let bytes = std::fs::read(ruta).expect("debe leer el PDF de prueba");
+        let datos =
+            extraer_datos_curp_pdf(&bytes).expect("debe extraer datos del PDF de CURP");
+        let curp = datos["curp"].as_str().expect("debe incluir CURP");
+        assert_eq!(curp.chars().count(), 18);
+        assert!(datos["nombre"].as_str().is_some_and(|valor| !valor.is_empty()));
+        assert!(datos["apellido1"].as_str().is_some_and(|valor| !valor.is_empty()));
+        assert!(datos["apellido2"].as_str().is_some_and(|valor| !valor.is_empty()));
+        assert!(datos["fecha_nacimiento"]
+            .as_str()
+            .is_some_and(|valor| !valor.is_empty()));
+        assert!(datos["sexo"].as_str().is_some_and(|valor| !valor.is_empty()));
+        assert!(datos["pais"].as_str().is_some_and(|valor| !valor.is_empty()));
+        assert!(datos["entidad"].as_str().is_some_and(|valor| !valor.is_empty()));
     }
 }
 
@@ -11703,7 +13844,15 @@ mod pruebas {
             1
         );
 
-        let eliminado = eliminar_registro_offline(&conexion, &sesion, id_db).unwrap();
+        let error = eliminar_registro_offline(&conexion, &sesion, id_db).unwrap_err();
+        assert_eq!(
+            error.mensaje,
+            "Solo el administrador puede eliminar registros"
+        );
+        assert!(leer_cache_registro(&conexion, id_db).unwrap().is_some());
+
+        let admin = sesion_admin_prueba();
+        let eliminado = eliminar_registro_offline(&conexion, &admin, id_db).unwrap();
         assert_eq!(eliminado["id"], 77);
         assert!(leer_cache_registro(&conexion, id_db).unwrap().is_none());
         assert!(detalle_registro_offline(&conexion, &sesion, id_db).is_err());
@@ -11852,7 +14001,7 @@ mod pruebas {
             .into_iter()
             .map(str::to_string)
             .collect(),
-            roles: vec!["USUARIO".to_string()],
+            roles: vec!["USUARIO".to_string(), "REGISTRO".to_string()],
         }
     }
 
@@ -12170,6 +14319,66 @@ mod pruebas {
         let payload: Value = serde_json::from_str(&put_body).unwrap();
         assert!(payload.get("id").is_none());
         assert!(payload.get("tempid").is_none());
+    }
+
+    #[test]
+    fn designacion_offline_crea_fud_y_valida_duplicados() {
+        let conexion = conexion_prueba();
+        let sesion = sesion_prueba();
+        let asesor = crear_asesor_offline(
+            &conexion,
+            &sesion,
+            Some(json!({ "nombre": "Asesor Registro" })),
+        )
+        .unwrap();
+        let asesor_id = asesor["id"].as_i64().unwrap();
+
+        let designacion = crear_designacion_offline(
+            &conexion,
+            &sesion,
+            Some(json!({
+                "asesor_id": asesor_id,
+                "victima": "Ana Duplicada",
+                "cdi_nuat_cja_toca": "CDI: 100/2026",
+                "municipio": "Puebla",
+                "inst_dirige": "Fiscalía",
+                "num_oficio_autoridad": "OF-1"
+            })),
+        )
+        .unwrap();
+        let fud_id = designacion["fud_id"].as_i64().unwrap();
+        assert!(fud_id < 0);
+        let fud = leer_cache_entidad_id(&conexion, "fud", fud_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fud["nombre_victima"], "Ana Duplicada");
+        assert_eq!(fud["carpeta_insti"], "CDI: 100/2026");
+
+        let duplicado = crear_designacion_offline(
+            &conexion,
+            &sesion,
+            Some(json!({
+                "asesor_id": asesor_id,
+                "victima": " ana duplicada ",
+                "cdi_nuat_cja_toca": "CDI:  100/2026"
+            })),
+        )
+        .unwrap_err();
+        assert!(duplicado
+            .mensaje
+            .contains("Ya existe un expediente en FUDs"));
+
+        let segundo = crear_designacion_offline(
+            &conexion,
+            &sesion,
+            Some(json!({
+                "asesor_id": asesor_id,
+                "victima": "Ana Duplicada",
+                "cdi_nuat_cja_toca": "CDI: 200/2026"
+            })),
+        )
+        .unwrap();
+        assert_ne!(segundo["fud_id"], designacion["fud_id"]);
     }
 
     #[test]
@@ -13190,6 +15399,30 @@ mod pruebas {
             .unwrap()
             .unwrap();
         assert_eq!(cache["created_at"], "2026-01-02T03:04:05Z");
+    }
+
+    #[test]
+    fn siguiente_expediente_disponible_toma_primer_faltante() {
+        assert_eq!(siguiente_expediente_disponible(vec![]), 1);
+        assert_eq!(siguiente_expediente_disponible(vec![1, 2, 3]), 4);
+        assert_eq!(siguiente_expediente_disponible(vec![1, 3]), 2);
+        assert_eq!(siguiente_expediente_disponible(vec![2, 3]), 4);
+    }
+
+    #[test]
+    fn registro_exige_perfil_registro_o_administrador() {
+        let mut sesion = sesion_prueba();
+        sesion.roles = vec!["USUARIO".to_string()];
+        assert!(sesion.exigir("registros:leer").is_ok());
+        assert!(sesion.exigir_modulo_registro("registros:leer").is_err());
+
+        sesion.roles.push("REGISTRO".to_string());
+        assert!(sesion.exigir_modulo_registro("registros:leer").is_ok());
+        assert!(sesion.exigir_modulo_registro("registros:crear").is_ok());
+        assert!(sesion.exigir_modulo_registro("registros:editar").is_ok());
+
+        let admin = sesion_admin_prueba();
+        assert!(admin.exigir_modulo_registro("registros:leer").is_ok());
     }
 
     #[test]

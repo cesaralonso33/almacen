@@ -575,6 +575,7 @@ pub struct EditarUsuario {
     pub nombre: Option<String>,
     pub correo: Option<String>,
     pub password: Option<String>,
+    pub roles: Option<Vec<String>>,
 }
 
 pub async fn editar_usuario(
@@ -619,7 +620,24 @@ pub async fn editar_usuario(
         None => None,
     };
 
-    if nombre.is_none() && correo.is_none() && password.is_none() {
+    let roles = match input.roles {
+        Some(lista) => {
+            let mut limpios = Vec::new();
+            for clave in lista {
+                let limpia = clave.trim().to_string();
+                if !limpia.is_empty() && !limpios.contains(&limpia) {
+                    limpios.push(limpia);
+                }
+            }
+            if limpios.is_empty() {
+                return Err(ApiError::inprocesable("Debe asignar al menos un rol"));
+            }
+            Some(limpios)
+        }
+        None => None,
+    };
+
+    if nombre.is_none() && correo.is_none() && password.is_none() && roles.is_none() {
         return Err(ApiError::inprocesable("No hay cambios que aplicar"));
     }
 
@@ -680,6 +698,46 @@ pub async fn editar_usuario(
         return Err(ApiError::no_encontrado("Usuario no encontrado"));
     }
 
+    if let Some(nuevas_claves) = &roles {
+        if id == user.id
+            && user.roles.iter().any(|rol| rol == "ADMINISTRADOR")
+            && !nuevas_claves.iter().any(|rol| rol == "ADMINISTRADOR")
+        {
+            return Err(ApiError::inprocesable(
+                "No puede quitarse el rol ADMINISTRADOR a sí mismo",
+            ));
+        }
+        for clave in nuevas_claves {
+            let existe: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM roles WHERE clave = $1)")
+                    .bind(clave)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if !existe {
+                return Err(ApiError::inprocesable(format!(
+                    "El rol {clave} no existe"
+                )));
+            }
+        }
+        sqlx::query(
+            "UPDATE usuario_roles SET revocado_en = now()
+             WHERE usuario_id = $1 AND revocado_en IS NULL",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        for clave in nuevas_claves {
+            sqlx::query(
+                "INSERT INTO usuario_roles(usuario_id, rol_id)
+                 SELECT $1, id FROM roles WHERE clave = $2",
+            )
+            .bind(id)
+            .bind(clave)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
     if hash.is_some() {
         // Cambiar la contraseña cierra todas las sesiones del usuario.
         sqlx::query(
@@ -701,6 +759,7 @@ pub async fn editar_usuario(
             "nombre": nombre,
             "correo": correo,
             "password_actualizada": hash.is_some(),
+            "roles": roles,
         }),
     )
     .await?;

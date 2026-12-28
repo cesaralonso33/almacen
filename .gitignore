@@ -13,6 +13,17 @@ desktop/dist/
 !.env.example
 infra/.env
 infra/portainer.env
+# Claves privadas y credenciales locales
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.sqlcipher
+secrets/
+credentials/
+.tauri/
 
 # Bases locales y respaldos
 *.sqlite
@@ -26,7 +37,7 @@ infra/portainer.env
 # Registros
 *.log
 logs/
-
+docs/
 # Tauri (esquemas generados)
 desktop/src-tauri/gen/schemas/
 
@@ -46,7 +57,7 @@ infra/raiz-interna.crt
 # Sistema
 .DS_Store
 Thumbs.db
+AGENTS.md
 desktop/.vscode/
 .idea/
 .serena/
-

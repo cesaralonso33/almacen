@@ -6,6 +6,7 @@
     import Modal from '../Modal.svelte';
     import Paginacion from '../Paginacion.svelte';
     import { totalPaginas } from '../paginacion';
+    import { invokeBinario, invokeRecibirBinario } from '../ipcBinario';
 
     const TAMANO = 25;
     const ESTATUS = ['PENDIENTE', 'INCOMPLETO', 'COMPLETO'];
@@ -786,15 +787,6 @@
         asignarArchivo(null, campo);
     }
 
-    function leerBase64(archivo: File): Promise<string> {
-        return new Promise((resolve, reject) => {
-            const lector = new FileReader();
-            lector.onload = () => resolve(String(lector.result).split(',')[1] ?? '');
-            lector.onerror = () => reject(lector.error);
-            lector.readAsDataURL(archivo);
-        });
-    }
-
     function textoDeposito(valor: unknown): string {
         return typeof valor === 'string' ? valor.trim() : '';
     }
@@ -892,9 +884,8 @@
         avisoDeposito = '';
         archivos = { ...archivos, DEPOSITO: archivo };
         try {
-            const datos = await api<any>('POST', '/api/v1/darfes/deposito/leer', {
-                contenido_base64: await leerBase64(archivo)
-            });
+            const bytes = new Uint8Array(await archivo.arrayBuffer());
+            const datos = await invokeBinario<any>('darfe_leer_deposito_binario', {}, bytes);
             aplicarDatosDeposito(datos);
         } catch (fallo) {
             archivos = { ...archivos, DEPOSITO: null };
@@ -966,12 +957,17 @@
             for (const campo of CAMPOS_DOCUMENTO) {
                 const archivo = archivos[campo.clave];
                 if (!archivo) continue;
-                const resultado = await api<any>('POST', `/api/v1/darfes/${id}/documentos`, {
-                    campo: campo.clave,
-                    nombre: archivo.name,
-                    mime: archivo.type || 'application/octet-stream',
-                    contenido_base64: await leerBase64(archivo)
-                });
+                const bytes = new Uint8Array(await archivo.arrayBuffer());
+                const resultado = await invokeBinario<any>(
+                    'darfe_subir_documento_binario',
+                    {
+                        darfe_id: id,
+                        campo: campo.clave,
+                        nombre: archivo.name,
+                        mime: archivo.type || 'application/octet-stream'
+                    },
+                    bytes
+                );
                 if (campo.clave === 'DEPOSITO') depositoCoincide = resultado.coincide;
             }
         }
@@ -1135,25 +1131,18 @@
 
     async function verDocumento(registro: any, campo: string) {
         try {
-            const documento = await invoke<{
+            const { meta: documento, bytes } = await invokeRecibirBinario<{
                 nombre: string;
                 mime: string;
-                contenido_base64: string;
-            }>('ver_documento_darfe', { id: registro.id, campo });
-            const binario = atob(documento.contenido_base64);
-            const bytes = new Uint8Array(binario.length);
-            for (let indice = 0; indice < binario.length; indice++) {
-                bytes[indice] = binario.charCodeAt(indice);
-            }
-            const url = URL.createObjectURL(
-                new Blob([bytes], { type: documento.mime || 'application/octet-stream' })
-            );
+            }>('ver_documento_darfe_binario', { id: registro.id, campo });
+            const mime = documento.mime || 'application/octet-stream';
+            const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
             cerrarVista();
             vistaDocumento = {
                 id: registro.id,
                 campo,
                 nombre: documento.nombre,
-                mime: documento.mime,
+                mime,
                 url
             };
         } catch (fallo) {

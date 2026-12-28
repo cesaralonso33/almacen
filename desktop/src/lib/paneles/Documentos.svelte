@@ -11,6 +11,7 @@
     import type { ColumnDef } from '@tanstack/svelte-table';
     import type { DataTableFeatures } from '../components/ui/data-table/features.js';
     import { totalPaginas } from '../paginacion';
+    import { invokeBinario } from '../ipcBinario';
 
     const TAMANO = 20;
     const LIMITE_ARCHIVO = 8 * 1024 * 1024;
@@ -23,7 +24,7 @@
     type ArchivoSeleccionado = {
         nombre: string;
         mime: string;
-        base64: string;
+        archivo: File;
         tamano: number;
     };
 
@@ -174,19 +175,7 @@
         modal = true;
     }
 
-    function leerBase64(archivo: File): Promise<string> {
-        return new Promise((resolver, rechazar) => {
-            const lector = new FileReader();
-            lector.onload = () => {
-                const resultado = typeof lector.result === 'string' ? lector.result : '';
-                resolver(resultado.split(',')[1] ?? '');
-            };
-            lector.onerror = () => rechazar(new Error('No se pudo leer el archivo seleccionado'));
-            lector.readAsDataURL(archivo);
-        });
-    }
-
-    async function prepararArchivo(archivo: File | null) {
+    function prepararArchivo(archivo: File | null) {
         errorFormulario = '';
         if (!archivo) {
             archivoSeleccionado = null;
@@ -202,29 +191,24 @@
             archivoSeleccionado = null;
             return;
         }
-        try {
-            archivoSeleccionado = {
-                nombre: archivo.name,
-                mime: archivo.type || 'application/octet-stream',
-                base64: await leerBase64(archivo),
-                tamano: archivo.size
-            };
-        } catch (fallo) {
-            archivoSeleccionado = null;
-            errorFormulario = String(fallo);
-        }
+        archivoSeleccionado = {
+            nombre: archivo.name,
+            mime: archivo.type || 'application/octet-stream',
+            archivo,
+            tamano: archivo.size
+        };
     }
 
-    async function seleccionarArchivo(evento: Event) {
+    function seleccionarArchivo(evento: Event) {
         const entrada = evento.currentTarget as HTMLInputElement;
-        await prepararArchivo(entrada.files?.[0] ?? null);
+        prepararArchivo(entrada.files?.[0] ?? null);
     }
 
-    async function soltarArchivo(evento: DragEvent) {
+    function soltarArchivo(evento: DragEvent) {
         evento.preventDefault();
         arrastrando = false;
         const archivo = evento.dataTransfer?.files?.[0] ?? null;
-        if (archivo) await prepararArchivo(archivo);
+        if (archivo) prepararArchivo(archivo);
     }
 
     function quitarArchivo() {
@@ -249,20 +233,20 @@
             return;
         }
         guardando = true;
+        let bytes = new Uint8Array();
+        const meta = {
+            id: editandoId,
+            titulo,
+            descripcion,
+            archivo: archivoSeleccionado
+                ? { nombre: archivoSeleccionado.nombre, mime: archivoSeleccionado.mime }
+                : null
+        };
         try {
-            const cuerpo: Record<string, unknown> = { titulo, descripcion };
             if (archivoSeleccionado) {
-                cuerpo.archivo = {
-                    nombre: archivoSeleccionado.nombre,
-                    mime: archivoSeleccionado.mime,
-                    contenido_base64: archivoSeleccionado.base64
-                };
+                bytes = new Uint8Array(await archivoSeleccionado.archivo.arrayBuffer());
             }
-            const guardado = await api<any>(
-                editandoId ? 'PUT' : 'POST',
-                editandoId ? `/api/v1/documentos/${editandoId}` : '/api/v1/documentos',
-                cuerpo
-            );
+            const guardado = await invokeBinario<any>('documento_guardar_binario', meta, bytes);
             modal = false;
             if (guardado?.sync_estado === 'ERROR') {
                 app.avisar(
@@ -280,19 +264,14 @@
                 errorFormulario = String(fallo);
                 return;
             }
-            const input = {
-                titulo,
-                descripcion,
-                archivo_nombre: archivoSeleccionado?.nombre ?? null,
-                archivo_mime: archivoSeleccionado?.mime ?? null,
-                archivo_base64: archivoSeleccionado?.base64 ?? null
-            };
             try {
-                if (editandoId) {
-                    await invoke('actualizar_documento_local', { id: editandoId, input });
-                } else {
-                    await invoke('crear_documento_local', { input });
-                }
+                await invokeBinario<any>(
+                    editandoId
+                        ? 'actualizar_documento_local_binario'
+                        : 'crear_documento_local_binario',
+                    meta,
+                    bytes
+                );
                 modal = false;
                 app.avisar('Documento guardado localmente y pendiente de sincronizar');
                 app.refrescarSync();

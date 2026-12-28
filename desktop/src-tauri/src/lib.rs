@@ -78,6 +78,38 @@ pub(crate) fn abrir(estado: &EstadoApp) -> Result<rusqlite::Connection, String> 
     db::abrir(&estado.ruta_db).map_err(|error| error.to_string())
 }
 
+pub(crate) fn empaquetar_binario(meta: &Value, bytes: &[u8]) -> Vec<u8> {
+    let meta_bytes = serde_json::to_vec(meta).unwrap_or_else(|_| b"null".to_vec());
+    let mut salida = Vec::with_capacity(4 + meta_bytes.len() + bytes.len());
+    salida.extend_from_slice(&(meta_bytes.len() as u32).to_be_bytes());
+    salida.extend_from_slice(&meta_bytes);
+    salida.extend_from_slice(bytes);
+    salida
+}
+
+pub(crate) fn respuesta_binaria(meta: Value, bytes: &[u8]) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(empaquetar_binario(&meta, bytes))
+}
+
+pub(crate) fn desempaquetar_binario(
+    request: &tauri::ipc::Request<'_>,
+) -> Result<(Value, Vec<u8>), String> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
+        _ => return Err("Se esperaba un cuerpo binario".to_string()),
+    };
+    if bytes.len() < 4 {
+        return Err("Carga binaria inválida".to_string());
+    }
+    let meta_len = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    if bytes.len() < 4 + meta_len {
+        return Err("Carga binaria inválida".to_string());
+    }
+    let meta: Value = serde_json::from_slice(&bytes[4..4 + meta_len])
+        .map_err(|_| "Metadatos binarios inválidos".to_string())?;
+    Ok((meta, bytes[4 + meta_len..].to_vec()))
+}
+
 fn base_url(estado: &EstadoApp) -> Result<String, String> {
     estado
         .base_url
@@ -496,27 +528,24 @@ async fn enviar_api(
     Ok((estado_http, texto))
 }
 
-/// Proxy autenticado hacia la API. La interfaz nunca maneja el token directamente.
-#[tauri::command]
-async fn peticion(
-    metodo: String,
-    ruta: String,
-    cuerpo: Option<serde_json::Value>,
-    estado: tauri::State<'_, EstadoApp>,
-) -> Result<serde_json::Value, String> {
+async fn peticion_api(
+    metodo: &str,
+    ruta: &str,
+    cuerpo: Option<Value>,
+    estado: &EstadoApp,
+) -> Result<Value, String> {
     if !ruta.starts_with("/api/v1/") || ruta.contains("..") {
         return Err("Ruta no permitida".to_string());
     }
 
-    let base = base_url(&estado)?;
-    let token = token_actual(&estado, &base).await?;
+    let base = base_url(estado)?;
+    let token = token_actual(estado, &base).await?;
     let (mut estado_http, mut texto) =
-        enviar_api(&base, &metodo, &ruta, cuerpo.clone(), &token).await?;
+        enviar_api(&base, metodo, ruta, cuerpo.clone(), &token).await?;
 
     if estado_http == reqwest::StatusCode::UNAUTHORIZED {
-        let token_nuevo = renovar_sesion(&estado, &base, Some(&token)).await?;
-        (estado_http, texto) =
-            enviar_api(&base, &metodo, &ruta, cuerpo, &token_nuevo).await?;
+        let token_nuevo = renovar_sesion(estado, &base, Some(&token)).await?;
+        (estado_http, texto) = enviar_api(&base, metodo, ruta, cuerpo, &token_nuevo).await?;
     }
 
     if !estado_http.is_success() {
@@ -530,13 +559,232 @@ async fn peticion(
             })
             .unwrap_or_else(|| format!("HTTP {estado_http}"));
         if estado_http == reqwest::StatusCode::UNAUTHORIZED {
-            limpiar_sesion(&estado)?;
+            limpiar_sesion(estado)?;
             return Err(format!("SESION_EXPIRADA: {mensaje}"));
         }
         return Err(mensaje);
     }
 
     serde_json::from_str(&texto).map_err(|error| error.to_string())
+}
+
+/// Proxy autenticado hacia la API. La interfaz nunca maneja el token directamente.
+#[tauri::command]
+async fn peticion(
+    metodo: String,
+    ruta: String,
+    cuerpo: Option<serde_json::Value>,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<serde_json::Value, String> {
+    peticion_api(&metodo, &ruta, cuerpo, estado.inner()).await
+}
+
+#[tauri::command]
+async fn darfe_leer_deposito_binario(
+    request: tauri::ipc::Request<'_>,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let (_meta, bytes) = desempaquetar_binario(&request)?;
+    if bytes.is_empty() {
+        return Err("El archivo está vacío".to_string());
+    }
+    peticion_api(
+        "POST",
+        "/api/v1/darfes/deposito/leer",
+        Some(json!({ "contenido_base64": BASE64.encode(&bytes) })),
+        estado.inner(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn darfe_subir_documento_binario(
+    request: tauri::ipc::Request<'_>,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let (meta, bytes) = desempaquetar_binario(&request)?;
+    let darfe_id = meta
+        .get("darfe_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .ok_or_else(|| "DARFE inválido".to_string())?;
+    if darfe_id.contains('/') || darfe_id.contains("..") {
+        return Err("Identificador de DARFE inválido".to_string());
+    }
+    let campo = meta
+        .get("campo")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .ok_or_else(|| "Campo de documento inválido".to_string())?;
+    let nombre = meta
+        .get("nombre")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .unwrap_or("documento");
+    let mime = meta
+        .get("mime")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .unwrap_or("application/octet-stream");
+    if bytes.is_empty() {
+        return Err("El archivo está vacío".to_string());
+    }
+    peticion_api(
+        "POST",
+        &format!("/api/v1/darfes/{darfe_id}/documentos"),
+        Some(json!({
+            "campo": campo,
+            "nombre": nombre,
+            "mime": mime,
+            "contenido_base64": BASE64.encode(&bytes),
+        })),
+        estado.inner(),
+    )
+    .await
+}
+
+struct DocumentoBinarioMeta {
+    id: Option<String>,
+    titulo: String,
+    descripcion: String,
+    archivo: Option<(String, String)>,
+}
+
+fn leer_meta_documento(meta: &Value, bytes: &[u8]) -> Result<DocumentoBinarioMeta, String> {
+    let id = meta
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .map(str::to_string);
+    let titulo = meta
+        .get("titulo")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if titulo.is_empty() || titulo.chars().count() > 200 {
+        return Err("El título es obligatorio y debe tener máximo 200 caracteres".to_string());
+    }
+    let descripcion = meta
+        .get("descripcion")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if descripcion.chars().count() > 4000 {
+        return Err("La descripción debe tener máximo 4000 caracteres".to_string());
+    }
+    let archivo = if bytes.is_empty() {
+        None
+    } else {
+        meta.get("archivo")
+            .and_then(Value::as_object)
+            .map(|archivo| {
+                let nombre = archivo
+                    .get("nombre")
+                    .and_then(Value::as_str)
+                    .map(limpiar_nombre_archivo_local)
+                    .unwrap_or_else(|| "documento".to_string());
+                let mime = archivo
+                    .get("mime")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|valor| !valor.is_empty())
+                    .unwrap_or("application/octet-stream")
+                    .to_string();
+                (nombre, mime)
+            })
+    };
+    Ok(DocumentoBinarioMeta {
+        id,
+        titulo,
+        descripcion,
+        archivo,
+    })
+}
+
+fn documento_local_input(meta: &DocumentoBinarioMeta, bytes: &[u8]) -> DocumentoLocalInput {
+    let (archivo_nombre, archivo_mime) = match &meta.archivo {
+        Some((nombre, mime)) => (Some(nombre.clone()), Some(mime.clone())),
+        None => (None, None),
+    };
+    DocumentoLocalInput {
+        titulo: meta.titulo.clone(),
+        descripcion: meta.descripcion.clone(),
+        archivo_nombre,
+        archivo_mime,
+        archivo_base64: if bytes.is_empty() {
+            None
+        } else {
+            Some(BASE64.encode(bytes))
+        },
+    }
+}
+
+#[tauri::command]
+async fn documento_guardar_binario(
+    request: tauri::ipc::Request<'_>,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let (meta, bytes) = desempaquetar_binario(&request)?;
+    let documento = leer_meta_documento(&meta, &bytes)?;
+    let mut cuerpo = json!({
+        "titulo": documento.titulo,
+        "descripcion": documento.descripcion,
+    });
+    if let Some((nombre, mime)) = &documento.archivo {
+        cuerpo["archivo"] = json!({
+            "nombre": nombre,
+            "mime": mime,
+            "contenido_base64": BASE64.encode(&bytes),
+        });
+    }
+    match documento.id {
+        Some(id) => {
+            let id = Uuid::parse_str(&id)
+                .map_err(|_| "Identificador de documento inválido".to_string())?
+                .to_string();
+            peticion_api(
+                "PUT",
+                &format!("/api/v1/documentos/{id}"),
+                Some(cuerpo),
+                estado.inner(),
+            )
+            .await
+        }
+        None => peticion_api("POST", "/api/v1/documentos", Some(cuerpo), estado.inner()).await,
+    }
+}
+
+#[tauri::command]
+async fn crear_documento_local_binario(
+    request: tauri::ipc::Request<'_>,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let (meta, bytes) = desempaquetar_binario(&request)?;
+    let documento = leer_meta_documento(&meta, &bytes)?;
+    let input = documento_local_input(&documento, &bytes);
+    crear_documento_local(input, estado)
+}
+
+#[tauri::command]
+async fn actualizar_documento_local_binario(
+    request: tauri::ipc::Request<'_>,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<Value, String> {
+    let (meta, bytes) = desempaquetar_binario(&request)?;
+    let documento = leer_meta_documento(&meta, &bytes)?;
+    let id = documento
+        .id
+        .clone()
+        .ok_or_else(|| "Identificador de documento inválido".to_string())?;
+    let input = documento_local_input(&documento, &bytes);
+    actualizar_documento_local(id, input, estado)
 }
 
 #[tauri::command]
@@ -1120,13 +1368,12 @@ async fn guardar_documento_darfe(
     guardar_descarga(respuesta, &app, &format!("DARFE-{id}-{campo}.pdf")).await
 }
 
-#[tauri::command]
-async fn ver_documento_darfe(
-    id: String,
-    campo: String,
-    estado: tauri::State<'_, EstadoApp>,
-) -> Result<DocumentoVista, String> {
-    Uuid::parse_str(&id).map_err(|_| "Identificador DARFE inválido".to_string())?;
+async fn obtener_documento_darfe(
+    id: &str,
+    campo: &str,
+    estado: &EstadoApp,
+) -> Result<(String, String, Vec<u8>), String> {
+    Uuid::parse_str(id).map_err(|_| "Identificador DARFE inválido".to_string())?;
     let campo = campo.trim().to_uppercase();
     if ![
         "CURP",
@@ -1141,8 +1388,8 @@ async fn ver_documento_darfe(
     {
         return Err("Campo de documento no permitido".to_string());
     }
-    let base = base_url(&estado)?;
-    let token = token_actual(&estado, &base).await?;
+    let base = base_url(estado)?;
+    let token = token_actual(estado, &base).await?;
     let respuesta = reqwest::Client::new()
         .get(format!(
             "{}/api/v1/darfes/{id}/documentos/{campo}",
@@ -1175,13 +1422,40 @@ async fn ver_documento_darfe(
         .and_then(|valor| valor.to_str().ok())
         .unwrap_or("application/octet-stream")
         .to_string();
-    let bytes = respuesta.bytes().await.map_err(|error| error.to_string())?;
+    let bytes = respuesta
+        .bytes()
+        .await
+        .map_err(|error| error.to_string())?
+        .to_vec();
 
+    Ok((nombre, mime, bytes))
+}
+
+#[tauri::command]
+async fn ver_documento_darfe(
+    id: String,
+    campo: String,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<DocumentoVista, String> {
+    let (nombre, mime, bytes) = obtener_documento_darfe(&id, &campo, &estado).await?;
     Ok(DocumentoVista {
         nombre,
         mime,
         contenido_base64: BASE64.encode(&bytes),
     })
+}
+
+#[tauri::command]
+async fn ver_documento_darfe_binario(
+    id: String,
+    campo: String,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<tauri::ipc::Response, String> {
+    let (nombre, mime, bytes) = obtener_documento_darfe(&id, &campo, &estado).await?;
+    Ok(respuesta_binaria(
+        json!({ "nombre": nombre, "mime": mime }),
+        &bytes,
+    ))
 }
 
 #[tauri::command]
@@ -1273,42 +1547,24 @@ fn extraer_mensaje_error_restauracion(estado_http: reqwest::StatusCode, texto: &
     format!("HTTP {estado_http}: {mensaje}")
 }
 
-#[tauri::command]
-async fn restaurar_base_datos(
-    archivo_base64: String,
-    nombre: Option<String>,
-    _app: tauri::AppHandle,
-    estado: tauri::State<'_, EstadoApp>,
-) -> Result<serde_json::Value, String> {
-    let nombre = nombre
+fn normalizar_nombre_respaldo(nombre: Option<String>) -> Option<String> {
+    nombre
         .as_deref()
         .map(str::trim)
         .filter(|valor| !valor.is_empty())
-        .map(|valor| valor.chars().take(120).collect::<String>());
-    let etiqueta = nombre
-        .as_deref()
-        .map(|valor| format!(" «{valor}»"))
-        .unwrap_or_default();
+        .map(|valor| valor.chars().take(120).collect::<String>())
+}
 
-    let codificado = archivo_base64
-        .split_once(',')
-        .map(|(_, datos)| datos)
-        .unwrap_or(archivo_base64.as_str())
-        .trim();
-    if codificado.is_empty() {
-        return Err("El archivo de respaldo está vacío o no se pudo leer".to_string());
-    }
-    let max_codificado = MAX_RESTAURACION_BYTES.saturating_div(3).saturating_mul(4).saturating_add(4);
-    if codificado.len() > max_codificado {
-        return Err(format!(
-            "El archivo de respaldo{etiqueta} supera el máximo permitido de 512 MiB"
-        ));
-    }
+fn etiqueta_respaldo(nombre: Option<&str>) -> String {
+    nombre.map(|valor| format!(" «{valor}»")).unwrap_or_default()
+}
 
-    let bytes = BASE64
-        .decode(codificado)
-        .map_err(|_| format!("El archivo de respaldo{etiqueta} no tiene base64 válido"))?;
-    drop(archivo_base64);
+async fn restaurar_base_datos_bytes(
+    bytes: Vec<u8>,
+    nombre: Option<String>,
+    estado: &EstadoApp,
+) -> Result<serde_json::Value, String> {
+    let etiqueta = etiqueta_respaldo(nombre.as_deref());
     if bytes.is_empty() {
         return Err("El archivo de respaldo está vacío".to_string());
     }
@@ -1317,9 +1573,15 @@ async fn restaurar_base_datos(
             "El archivo de respaldo{etiqueta} supera el máximo permitido de 512 MiB"
         ));
     }
+    if !bytes.starts_with(b"PGDMP") {
+        return Err(
+            "El archivo no parece un respaldo .dump de PostgreSQL (falta la cabecera PGDMP)."
+                .to_string(),
+        );
+    }
 
-    let base = base_url(&estado)?;
-    let token = token_actual(&estado, &base).await?;
+    let base = base_url(estado)?;
+    let token = token_actual(estado, &base).await?;
     let cliente = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))
         .timeout(std::time::Duration::from_secs(TIMEOUT_RESTAURACION_SEGUNDOS))
@@ -1344,7 +1606,7 @@ async fn restaurar_base_datos(
 
     let mut respuesta = enviar(token.clone(), bytes.clone()).await?;
     if respuesta.status() == reqwest::StatusCode::UNAUTHORIZED {
-        let token_nuevo = renovar_sesion(&estado, &base, Some(&token)).await?;
+        let token_nuevo = renovar_sesion(estado, &base, Some(&token)).await?;
         respuesta = enviar(token_nuevo, bytes).await?;
     }
 
@@ -1353,7 +1615,7 @@ async fn restaurar_base_datos(
     if !estado_http.is_success() {
         let detalle = extraer_mensaje_error_restauracion(estado_http, &texto);
         if estado_http == reqwest::StatusCode::UNAUTHORIZED {
-            limpiar_sesion(&estado)?;
+            limpiar_sesion(estado)?;
             return Err(format!("SESION_EXPIRADA: no se pudo autenticar la restauración ({detalle})"));
         }
         return Err(format!(
@@ -1368,6 +1630,53 @@ async fn restaurar_base_datos(
         format!("El servidor respondió correctamente pero con un cuerpo no JSON: {error}")
     })?;
     Ok(cuerpo)
+}
+
+#[tauri::command]
+async fn restaurar_base_datos(
+    archivo_base64: String,
+    nombre: Option<String>,
+    _app: tauri::AppHandle,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<serde_json::Value, String> {
+    let nombre = normalizar_nombre_respaldo(nombre);
+    let etiqueta = etiqueta_respaldo(nombre.as_deref());
+
+    let codificado = archivo_base64
+        .split_once(',')
+        .map(|(_, datos)| datos)
+        .unwrap_or(archivo_base64.as_str())
+        .trim();
+    if codificado.is_empty() {
+        return Err("El archivo de respaldo está vacío o no se pudo leer".to_string());
+    }
+    let max_codificado = MAX_RESTAURACION_BYTES.saturating_div(3).saturating_mul(4).saturating_add(4);
+    if codificado.len() > max_codificado {
+        return Err(format!(
+            "El archivo de respaldo{etiqueta} supera el máximo permitido de 512 MiB"
+        ));
+    }
+
+    let bytes = BASE64
+        .decode(codificado)
+        .map_err(|_| format!("El archivo de respaldo{etiqueta} no tiene base64 válido"))?;
+    drop(archivo_base64);
+    restaurar_base_datos_bytes(bytes, nombre, &estado).await
+}
+
+#[tauri::command]
+async fn restaurar_base_datos_binario(
+    request: tauri::ipc::Request<'_>,
+    _app: tauri::AppHandle,
+    estado: tauri::State<'_, EstadoApp>,
+) -> Result<serde_json::Value, String> {
+    let (meta, bytes) = desempaquetar_binario(&request)?;
+    let nombre = meta
+        .get("nombre")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let nombre = normalizar_nombre_respaldo(nombre);
+    restaurar_base_datos_bytes(bytes, nombre, &estado).await
 }
 
 #[tauri::command]
@@ -1458,14 +1767,24 @@ pub fn run() {
             guardar_archivo_documento,
             guardar_documento_darfe,
             ver_documento_darfe,
+            ver_documento_darfe_binario,
             guardar_exportacion_darfes,
             guardar_formato_darfe,
             guardar_respaldo_base,
             restaurar_base_datos,
+            restaurar_base_datos_binario,
             guardar_exportacion_expedientes,
             servidor_actual,
             configurar_servidor,
-            fud::fud_peticion
+            fud::fud_peticion,
+            fud::fud_subir_documento,
+            fud::fud_documento_archivo_binario,
+            fud::fud_leer_curp_binario,
+            darfe_leer_deposito_binario,
+            darfe_subir_documento_binario,
+            documento_guardar_binario,
+            crear_documento_local_binario,
+            actualizar_documento_local_binario
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Tauri");

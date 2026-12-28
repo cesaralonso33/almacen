@@ -10,6 +10,7 @@
     import type { ColumnDef } from '@tanstack/svelte-table';
     import type { DataTableFeatures } from '../components/ui/data-table/features.js';
     import { POR_PAGINA } from '../paginacion';
+    import { invokeBinario } from '../ipcBinario';
 
     let usuarios = $state<any[]>([]);
     let roles = $state<any[]>([]);
@@ -34,6 +35,7 @@
     let nombreEdicion = $state('');
     let correoEdicion = $state('');
     let passwordEdicion = $state('');
+    let seleccionRolesEdicion = $state<string[]>([]);
     let guardandoEdicion = $state(false);
     let errorEdicion = $state('');
     let generandoRespaldo = $state(false);
@@ -86,22 +88,6 @@
             return;
         }
 
-        try {
-            const cabecera = await archivo.slice(0, 5).text();
-            if (cabecera !== 'PGDMP') {
-                limpiarSeleccionRestauracion();
-                errorRestauracion =
-                    'El archivo no parece un respaldo .dump de PostgreSQL (falta la cabecera PGDMP).';
-                app.avisar(errorRestauracion, 'error');
-                return;
-            }
-        } catch {
-            limpiarSeleccionRestauracion();
-            errorRestauracion = 'No se pudo leer el archivo seleccionado.';
-            app.avisar(errorRestauracion, 'error');
-            return;
-        }
-
         archivoRestauracion = archivo;
         nombreArchivoRestauracion = archivo.name;
         tamanoArchivoRestauracion = archivo.size;
@@ -130,29 +116,6 @@
         textoConfirmacion = '';
     }
 
-    function leerArchivoComoBase64(archivo: File): Promise<string> {
-        return new Promise((resolve, reject) => {
-            const lector = new FileReader();
-            lector.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado'));
-            lector.onabort = () => reject(new Error('La lectura del archivo fue cancelada'));
-            lector.onload = () => {
-                const resultado = lector.result;
-                if (typeof resultado !== 'string' || !resultado) {
-                    reject(new Error('No se pudo leer el archivo seleccionado'));
-                    return;
-                }
-                const coma = resultado.indexOf(',');
-                const datos = coma >= 0 ? resultado.slice(coma + 1) : resultado;
-                if (!datos) {
-                    reject(new Error('No se pudo leer el archivo seleccionado'));
-                    return;
-                }
-                resolve(datos);
-            };
-            lector.readAsDataURL(archivo);
-        });
-    }
-
     async function restaurarBaseDatos() {
         if (restaurando || !archivoRestauracion) return;
         if (textoConfirmacion.trim() !== 'RESTAURAR') return;
@@ -163,10 +126,11 @@
         exitoRestauracion = '';
 
         try {
-            const archivoBase64 = await leerArchivoComoBase64(archivo);
-            const respuesta = await invoke<{ ok?: boolean; mensaje?: string }>(
-                'restaurar_base_datos',
-                { archivoBase64, nombre: archivo.name }
+            const bytes = new Uint8Array(await archivo.arrayBuffer());
+            const respuesta = await invokeBinario<{ ok?: boolean; mensaje?: string }>(
+                'restaurar_base_datos_binario',
+                { nombre: archivo.name },
+                bytes
             );
             const mensaje =
                 typeof respuesta?.mensaje === 'string' && respuesta.mensaje.trim()
@@ -207,7 +171,14 @@
         nombreEdicion = usuario.nombre ?? '';
         correoEdicion = usuario.correo ?? '';
         passwordEdicion = '';
+        seleccionRolesEdicion = Array.isArray(usuario.roles) ? [...usuario.roles] : [];
         errorEdicion = '';
+    }
+
+    function alternarRolEdicion(clave: string) {
+        seleccionRolesEdicion = seleccionRolesEdicion.includes(clave)
+            ? seleccionRolesEdicion.filter((valor) => valor !== clave)
+            : [...seleccionRolesEdicion, clave];
     }
 
     function cerrarEdicion() {
@@ -217,10 +188,17 @@
 
     async function guardarEdicion() {
         if (!editando || guardandoEdicion) return;
+        if (seleccionRolesEdicion.length === 0) {
+            errorEdicion = 'Seleccione al menos un rol.';
+            return;
+        }
         guardandoEdicion = true;
         errorEdicion = '';
         try {
-            const cuerpo: Record<string, unknown> = { nombre: nombreEdicion };
+            const cuerpo: Record<string, unknown> = {
+                nombre: nombreEdicion,
+                roles: seleccionRolesEdicion
+            };
             if (correoEdicion.trim()) cuerpo.correo = correoEdicion.trim();
             if (passwordEdicion) cuerpo.password = passwordEdicion;
 
@@ -347,7 +325,7 @@
                             checked={seleccionRoles.includes(rol.clave)}
                             onchange={() => alternarRol(rol.clave)}
                         />
-                        {rol.clave}
+                        {rol.nombre || rol.clave}
                     </label>
                 {/each}
             </div>
@@ -544,6 +522,19 @@
                     cierran todas las sesiones del usuario.
                 </span>
             </label>
+
+            <div class="flex flex-wrap gap-3">
+                {#each roles as rol}
+                    <label class="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                        <input
+                            type="checkbox"
+                            checked={seleccionRolesEdicion.includes(rol.clave)}
+                            onchange={() => alternarRolEdicion(rol.clave)}
+                        />
+                        {rol.nombre || rol.clave}
+                    </label>
+                {/each}
+            </div>
 
             {#if errorEdicion}
                 <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">

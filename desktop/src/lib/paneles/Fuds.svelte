@@ -7,6 +7,8 @@
     import Modal from '../Modal.svelte';
     import Paginacion from '../Paginacion.svelte';
     import { totalPaginas } from '../paginacion';
+    import { invokeBinario, invokeRecibirBinario } from '../ipcBinario';
+    import { PAISES } from '../paises';
 
     const TAMANO = 20;
     const TAMANO_MAXIMO_ARCHIVO = 10 * 1024 * 1024;
@@ -19,7 +21,7 @@
     ];
     const ACEPTAR_ARCHIVOS = MIMES_ARCHIVO_PERMITIDOS.join(',');
 
-    type Pestana = 'fuds' | 'designaciones' | 'asesores' | 'registro';
+    type Pestana = 'fuds' | 'designaciones' | 'asesores' | 'registro' | 'historial';
 
     type EstadoFud = {
         configurada: boolean;
@@ -310,15 +312,22 @@
         { valor: 'Familiar o persona de confianza', etiqueta: 'Familiar o persona de confianza' },
         { valor: 'MP', etiqueta: 'MP' }
     ] as const;
+    const OPCIONES_SOLICITANTE = [
+        { valor: '1', etiqueta: 'Víctima' },
+        { valor: '2', etiqueta: 'Representante legal' },
+        { valor: '3', etiqueta: 'Familiar o persona de confianza' },
+        { valor: '4', etiqueta: 'Servidor/a público/a o autoridad' }
+    ] as const;
     const OPCIONES_SEXO = [
         { valor: 'Hombre', etiqueta: 'Hombre' },
         { valor: 'Mujer', etiqueta: 'Mujer' }
     ] as const;
     const OPCIONES_TIPO_VICTIMA = [
-        { valor: '1', etiqueta: '1 Víctima Directa' },
-        { valor: '2', etiqueta: '2 Víctima Indirecta' },
-        { valor: '3', etiqueta: '3 Víctima Potencial' }
+        { valor: '1', etiqueta: 'Víctima Directa' },
+        { valor: '2', etiqueta: 'Víctima Indirecta' },
+        { valor: '3', etiqueta: 'Víctima Potencial' }
     ] as const;
+    const OPCIONES_PAIS = PAISES.map((pais) => ({ valor: pais, etiqueta: pais }));
     const OPCIONES_MESES = [
         { valor: 'ENE', etiqueta: 'ENE' },
         { valor: 'FEB', etiqueta: 'FEB' },
@@ -461,12 +470,7 @@
                 { clave: 'AnioExpediente', etiqueta: 'Año del expediente', tipo: 'numero', soloAdmin: true },
                 { clave: 'CONTROLR', etiqueta: 'Control R', tipo: 'numero', soloAdmin: true },
                 { clave: 'REGISTRO', etiqueta: 'Registro', tipo: 'numero' },
-                {
-                    clave: 'memodireccion',
-                    etiqueta: 'Memoria de dirección',
-                    tipo: 'area',
-                    ancho: 'sm:col-span-2'
-                },
+                { clave: 'memodireccion', etiqueta: 'Memo de dirección' },
                 { clave: 'numerodedictamen', etiqueta: 'Número de dictamen' },
                 { clave: 'oficio_reg', etiqueta: 'Oficio de registro' },
                 { clave: 'FECHAREGISTRO', etiqueta: 'Fecha de registro', tipo: 'fecha' },
@@ -550,6 +554,14 @@
         { clave: 'EDAD', etiqueta: 'Edad' }
     ] as const;
 
+    const FORMATOS_REGISTRO = [
+        { clave: 'acuerdo-inicio', etiqueta: 'Acuerdo de Inicio' },
+        { clave: 'dictamen', etiqueta: 'Dictamen' },
+        { clave: 'acuerdo-registro', etiqueta: 'Acuerdo de Registro' },
+        { clave: 'notificacion', etiqueta: 'Notificación' },
+        { clave: 'memorandum', etiqueta: 'Memorándum' }
+    ] as const;
+
     type ClaveColumnaReg = (typeof COLUMNAS_REG)[number]['clave'];
     const CLAVES_COLUMNAS_REG: readonly ClaveColumnaReg[] = COLUMNAS_REG.map(
         (columna) => columna.clave
@@ -615,6 +627,57 @@
         created_at: string | null;
     };
 
+    type HistoAyuda = {
+        id: number;
+        fud_id: number | null;
+        fecha: string | null;
+        tipo_ayuda: string | null;
+        delegacion: string | null;
+        ambito: string | null;
+        costo: number | string | null;
+        estatus: string | null;
+        nombre: string | null;
+        parentesco: string | null;
+        comentario: string | null;
+        observaciones: string | null;
+        folio: number | string | null;
+        no_expediente_ts: string | null;
+        nombre_iniciales: string | null;
+        nombre_victima: string | null;
+        sexo: string | null;
+        edad: number | string | null;
+        delito: string | null;
+        municipio: string | null;
+        tipo_victima: string | null;
+        modalidad: string | null;
+        psicologa: string | null;
+        fud_unico?: string | null;
+        fud_folio?: string | null;
+        victima_nombre?: string | null;
+        usuario_nombre?: string | null;
+    };
+
+    type FudOpcionHist = {
+        id: number;
+        unico?: string | null;
+        folioFUD?: string | null;
+        nombre_completo?: string | null;
+        nombre_victima?: string | null;
+        apellido1_victima?: string | null;
+        apellido2_victima?: string | null;
+        sexo_victima?: string | null;
+        edad_victima?: string | number | null;
+        municipio_victima?: string | null;
+        municipio_hechos?: string | null;
+        municipio?: string | null;
+        tipovictima?: string | number | null;
+    };
+
+    type OpcionesHist = {
+        delegaciones: string[];
+        ayudas: { tipo: string; nombre: string }[];
+    };
+
     type FilaDesignacion = {
         id: number;
         fud_id: number;
@@ -643,6 +706,7 @@
         | 'movil_solicitante'
         | 'fijo_solicitante'
         | 'CURP_solicitante'
+        | 'otro_solicitante'
         | 'solicitante'
         | 'parentesco'
         | 'cargo'
@@ -730,7 +794,7 @@
         | 'contexto'
         | 'plan_indi';
 
-    type TipoCampoFud = 'texto' | 'fecha' | 'area' | 'sexo' | 'si_no';
+    type TipoCampoFud = 'texto' | 'fecha' | 'area' | 'sexo' | 'si_no' | 'select';
 
     type DefinicionCampoFud = {
         clave: CampoFud;
@@ -738,6 +802,7 @@
         tipo?: TipoCampoFud;
         ancho?: string;
         placeholder?: string;
+        opciones?: readonly { valor: string; etiqueta: string }[];
     };
 
     type SeccionFud = {
@@ -772,25 +837,24 @@
             corto: 'Solicitante',
             descripcion: 'Datos de quien presenta la solicitud.',
             campos: [
-                { clave: 'nombre_solicitante', etiqueta: 'Nombre del solicitante' },
-                { clave: 'apellido1_solicitante', etiqueta: 'Primer apellido del solicitante' },
-                { clave: 'apellido2_solicitante', etiqueta: 'Segundo apellido del solicitante' },
-                { clave: 'correo_solicitante', etiqueta: 'Correo del solicitante' },
-                { clave: 'movil_solicitante', etiqueta: 'Teléfono móvil del solicitante' },
-                { clave: 'fijo_solicitante', etiqueta: 'Teléfono fijo del solicitante' },
-                { clave: 'CURP_solicitante', etiqueta: 'CURP del solicitante' },
+                { clave: 'nombre_solicitante', etiqueta: 'Nombre' },
+                { clave: 'apellido1_solicitante', etiqueta: 'Apellido Paterno' },
+                { clave: 'apellido2_solicitante', etiqueta: 'Apellido Materno' },
+                { clave: 'correo_solicitante', etiqueta: 'Correo' },
+                { clave: 'movil_solicitante', etiqueta: 'Móvil' },
+                { clave: 'fijo_solicitante', etiqueta: 'Fijo' },
+                { clave: 'CURP_solicitante', etiqueta: 'CURP' },
+                { clave: 'otro_solicitante', etiqueta: 'Otro Dato' },
                 {
                     clave: 'solicitante',
-                    etiqueta: 'Solicitante',
-                    placeholder: 'ID numérico del solicitante'
+                    etiqueta: 'Solicitud presentada por:',
+                    tipo: 'select',
+                    opciones: OPCIONES_SOLICITANTE,
+                    placeholder: 'Seleccione una opción'
                 },
                 { clave: 'parentesco', etiqueta: 'Parentesco' },
                 { clave: 'cargo', etiqueta: 'Cargo' },
-                {
-                    clave: 'dependencia',
-                    etiqueta: 'Dependencia',
-                    ancho: 'sm:col-span-2 lg:col-span-3'
-                }
+                { clave: 'dependencia', etiqueta: 'Dependencia' }
             ]
         },
         {
@@ -799,7 +863,12 @@
             corto: 'Víctima',
             descripcion: 'Datos generales de la víctima u ofendido.',
             campos: [
-                { clave: 'tipovictima', etiqueta: 'Tipo de víctima' },
+                {
+                    clave: 'tipovictima',
+                    etiqueta: 'Tipo de víctima',
+                    tipo: 'select',
+                    opciones: OPCIONES_TIPO_VICTIMA
+                },
                 { clave: 'nombre_victima', etiqueta: 'Nombre de la víctima' },
                 { clave: 'apellido1_victima', etiqueta: 'Primer apellido de la víctima' },
                 { clave: 'apellido2_victima', etiqueta: 'Segundo apellido de la víctima' },
@@ -812,7 +881,12 @@
                 { clave: 'edad_victima', etiqueta: 'Edad' },
                 { clave: 'rfc_victima', etiqueta: 'RFC de la víctima' },
                 { clave: 'estadocivil_victima', etiqueta: 'Estado civil' },
-                { clave: 'pais_victima', etiqueta: 'País' },
+                {
+                    clave: 'pais_victima',
+                    etiqueta: 'País',
+                    tipo: 'select',
+                    opciones: OPCIONES_PAIS
+                },
                 { clave: 'entidad_victima', etiqueta: 'Entidad federativa' },
                 { clave: 'municipio_victima', etiqueta: 'Municipio' },
                 { clave: 'poblacion_victima', etiqueta: 'Población' }
@@ -1218,7 +1292,7 @@
         {
             titulo: 'Vivienda',
             campos: [
-                campoRadio(['ContextoVivienda', 'tipo'], 'Tipo de vivienda', [
+                campoRadio(['ContextoVivienda', 'tipo'], 'Tipo', [
                     { valor: 'Casa Sola', etiqueta: 'Casa Sola' },
                     { valor: 'Departamento', etiqueta: 'Departamento' },
                     { valor: 'Vecindad', etiqueta: 'Vecindad' }
@@ -1232,12 +1306,17 @@
                 campoTexto(['ContextoVivienda', 'tenenciaobs'], 'Especifique'),
                 campoLista(['ContextoVivienda', 'Servicios'], 'Servicios', [
                     { valor: 'luz', etiqueta: 'Luz Eléctrica' },
-                    { valor: 'agua', etiqueta: 'Agua Entubada' },
-                    { valor: 'pozo', etiqueta: 'Agua de Pozo' },
                     { valor: 'drenaje', etiqueta: 'Drenaje' },
-                    { valor: 'letrina', etiqueta: 'Letrina' }
+                    { valor: 'agua', etiqueta: 'Agua Entubada' },
+                    { valor: 'letrina', etiqueta: 'Letrina' },
+                    { valor: 'pozo', etiqueta: 'Agua de Pozo' }
                 ]),
-                campoTexto(['ContextoVivienda', 'serviciosobs'], 'Especifique'),
+                campoTexto(['ContextoVivienda', 'serviciosobs'], 'Especifique')
+            ]
+        },
+        {
+            titulo: 'Construcción',
+            campos: [
                 campoRadio(['ContextoVivienda', 'Techo'], 'Techo', [
                     { valor: 'Concreto', etiqueta: 'Concreto' },
                     { valor: 'Lamina', etiqueta: 'Lamina' }
@@ -1279,6 +1358,7 @@
                 campoNumero(['ContextoMobiliario', 'Comedor'], 'Comedor'),
                 campoNumero(['ContextoMobiliario', 'Refrigerador'], 'Refrigerador'),
                 campoNumero(['ContextoMobiliario', 'Lavadora'], 'Lavadora'),
+                campoNumero(['ContextoMobiliario', 'Radio'], 'Radio'),
                 campoNumero(['ContextoMobiliario', 'Librero'], 'Librero'),
                 campoNumero(['ContextoMobiliario', 'Secadora de ropa'], 'Secadora de ropa'),
                 campoNumero(['ContextoMobiliario', 'Televisión'], 'Televisión'),
@@ -1571,6 +1651,30 @@
         comentario: string;
     };
 
+    type FormHistoAyuda = {
+        delegacion: string;
+        fecha: string;
+        fud_id: string;
+        tipo_ayuda: string;
+        ambito: string;
+        nombre: string;
+        parentesco: string;
+        costo: string;
+        comentario: string;
+        observaciones: string;
+        folio: string;
+        no_expediente_ts: string;
+        nombre_iniciales: string;
+        nombre_victima: string;
+        sexo: string;
+        edad: string;
+        delito: string;
+        municipio: string;
+        tipo_victima: string;
+        modalidad: string;
+        psicologa: string;
+    };
+
     type FormDesignacion = {
         fud_id: string;
         asesor_id: string;
@@ -1647,6 +1751,8 @@
     let fudSolicitud = 0;
     let fudAccionandoId = $state<number | null>(null);
     let imprimiendoFudId = $state<number | null>(null);
+    let agregandoRegistroFudId = $state<number | null>(null);
+    let duplicandoFudId = $state<number | null>(null);
     let temporizadorFuds: ReturnType<typeof setTimeout> | null = null;
 
     // Modal FUD
@@ -1659,6 +1765,9 @@
     let cargandoDetalleFud = $state(false);
     let errorCargaFud = $state('');
     let detalleFudSolicitud = 0;
+    let archivoCurpInput = $state<HTMLInputElement>();
+    let curpPdfCargando = $state(false);
+    let curpPdfError = $state('');
 
     // Documentos del FUD
     let modalDocs = $state(false);
@@ -1699,6 +1808,33 @@
     let formAsesor = $state<FormAsesor>(vacioFormAsesor());
     let guardandoAsesor = $state(false);
     let errorFormAsesor = $state('');
+
+    // Pestaña Historial De Ayudas
+    let histoAyudas = $state<HistoAyuda[]>([]);
+    let histTotal = $state(0);
+    let histPagina = $state(1);
+    let histBuscar = $state('');
+    let histCargando = $state(false);
+    let histError = $state('');
+    let histListo = $state(false);
+    let histIniciado = false;
+    let histSolicitud = 0;
+    let histAccionandoId = $state<number | null>(null);
+    let generandoReciboHistId = $state<number | null>(null);
+    let temporizadorHist: ReturnType<typeof setTimeout> | null = null;
+
+    // Modal Historial De Ayudas
+    let modalHist = $state(false);
+    let editandoHistId = $state<number | null>(null);
+    let formHist = $state<FormHistoAyuda>(vacioFormHist());
+    let guardandoHist = $state(false);
+    let errorFormHist = $state('');
+    let opcionesHist = $state<OpcionesHist>({ delegaciones: [], ayudas: [] });
+    let opcionesHistCargando = $state(false);
+    let histFudBuscar = $state('');
+    let histFudResultados = $state<FudOpcionHist[]>([]);
+    let histFudBuscando = $state(false);
+    let temporizadorFudHist: ReturnType<typeof setTimeout> | null = null;
 
     // Pestaña Designaciones
     let designaciones = $state<FilaDesignacion[]>([]);
@@ -1743,6 +1879,7 @@
     let regSolicitud = 0;
     let regAccionandoId = $state<number | null>(null);
     let temporizadorReg: ReturnType<typeof setTimeout> | null = null;
+    let generandoFormatoReg = $state<string | null>(null);
 
     // Modal Registro
     let modalReg = $state(false);
@@ -1776,10 +1913,21 @@
     // Derivados
     // ------------------------------------------------------------------
 
+    const perfilRegistro = $derived(
+        app.esAdministrador() ||
+            (app.usuario?.roles.some((rol) => rol.trim().toUpperCase() === 'REGISTRO') ?? false)
+    );
+
     const pestanaVisible: Pestana = $derived.by(() => {
         if (pestanaActiva === 'designaciones' && !app.permiso('designaciones:leer')) return 'fuds';
         if (pestanaActiva === 'asesores' && !app.permiso('asesores:leer')) return 'fuds';
-        if (pestanaActiva === 'registro' && !app.permiso('registros:leer')) return 'fuds';
+        if (
+            pestanaActiva === 'registro' &&
+            (!perfilRegistro || !app.permiso('registros:leer'))
+        ) {
+            return 'fuds';
+        }
+        if (pestanaActiva === 'historial' && !app.permiso('fud:leer')) return 'fuds';
         return pestanaActiva;
     });
 
@@ -1787,6 +1935,26 @@
     const desPaginas = $derived(totalPaginas(desTotal, TAMANO));
     const asesPaginas = $derived(totalPaginas(asesTotal, TAMANO));
     const regPaginas = $derived(totalPaginas(regTotal, TAMANO));
+    const histPaginas = $derived(totalPaginas(histTotal, TAMANO));
+    const histTiposAyuda = $derived(
+        [
+            ...new Set([
+                ...opcionesHist.ayudas.map((ayuda) => ayuda.tipo).filter(Boolean),
+                ...(formHist.tipo_ayuda ? [formHist.tipo_ayuda] : [])
+            ])
+        ]
+    );
+    const histAmbitosAyuda = $derived(
+        [
+            ...new Set([
+                ...opcionesHist.ayudas
+                    .filter((ayuda) => ayuda.tipo === formHist.tipo_ayuda)
+                    .map((ayuda) => ayuda.nombre)
+                    .filter(Boolean),
+                ...(formHist.ambito ? [formHist.ambito] : [])
+            ])
+        ]
+    );
     const docsConArchivo = $derived(
         documentos.filter((documento) => documento.tiene_archivo === true).length
     );
@@ -2049,6 +2217,8 @@
         if (temporizadorDes) clearTimeout(temporizadorDes);
         if (temporizadorAses) clearTimeout(temporizadorAses);
         if (temporizadorReg) clearTimeout(temporizadorReg);
+        if (temporizadorHist) clearTimeout(temporizadorHist);
+        if (temporizadorFudHist) clearTimeout(temporizadorFudHist);
         liberarVistaPrevia();
     });
 
@@ -2272,6 +2442,41 @@
 
     function vacioFormAsesor(): FormAsesor {
         return { nombre: '', correo: '', telefono: '', sexo: '', status: '1', comentario: '' };
+    }
+
+    const DELEGACIONES_HIST = ['CA PUE', 'CA TEZ', 'CA HUA', 'CA IZM'];
+
+    function fechaHoyLocalHist(): string {
+        const hoy = new Date();
+        const mes = String(hoy.getMonth() + 1).padStart(2, '0');
+        const dia = String(hoy.getDate()).padStart(2, '0');
+        return `${hoy.getFullYear()}-${mes}-${dia}`;
+    }
+
+    function vacioFormHist(): FormHistoAyuda {
+        return {
+            delegacion: '',
+            fecha: fechaHoyLocalHist(),
+            fud_id: '',
+            tipo_ayuda: '',
+            ambito: '',
+            nombre: '',
+            parentesco: '',
+            costo: '',
+            comentario: '',
+            observaciones: '',
+            folio: '',
+            no_expediente_ts: '',
+            nombre_iniciales: '',
+            nombre_victima: '',
+            sexo: '',
+            edad: '',
+            delito: '',
+            municipio: '',
+            tipo_victima: '',
+            modalidad: '',
+            psicologa: ''
+        };
     }
 
     function vacioFormDesignacion(): FormDesignacion {
@@ -2814,6 +3019,9 @@
         } else if (pestana === 'registro' && !regIniciado) {
             regIniciado = true;
             void cargarRegistros();
+        } else if (pestana === 'historial' && !histIniciado) {
+            histIniciado = true;
+            void cargarHistorial();
         }
     }
 
@@ -2846,6 +3054,14 @@
         temporizadorReg = setTimeout(() => {
             temporizadorReg = null;
             buscarReg();
+        }, 350);
+    }
+
+    function programarBusquedaHist() {
+        if (temporizadorHist) clearTimeout(temporizadorHist);
+        temporizadorHist = setTimeout(() => {
+            temporizadorHist = null;
+            buscarHist();
         }, 350);
     }
 
@@ -3005,6 +3221,31 @@
         }
     }
 
+    async function agregarFudAlRegistro(fila: FilaFud) {
+        if (agregandoRegistroFudId !== null) return;
+        agregandoRegistroFudId = fila.id;
+        try {
+            const respuesta = await api<{ id_db?: number }>(
+                'POST',
+                `/api/v1/fuds/${fila.id}/registro`,
+                {}
+            );
+            const estado = await cargarEstadoFud();
+            avisarResultadoFud(
+                respuesta.id_db
+                    ? `FUD agregado al Registro (${respuesta.id_db})`
+                    : 'FUD agregado al Registro',
+                estado
+            );
+            regIniciado = false;
+            cambiarPestana('registro');
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            agregandoRegistroFudId = null;
+        }
+    }
+
     async function imprimirFud(fila: FilaFud) {
         if (imprimiendoFudId !== null) return;
         imprimiendoFudId = fila.id;
@@ -3034,6 +3275,7 @@
         editandoFudId = null;
         errorFormularioFud = '';
         errorCargaFud = '';
+        curpPdfError = '';
         cargandoDetalleFud = false;
         const base = vacioFormFud();
         base.fecha = fechaHoy();
@@ -3046,6 +3288,7 @@
         editandoFudId = fila.id;
         errorFormularioFud = '';
         errorCargaFud = '';
+        curpPdfError = '';
         formFud = vacioFormFud();
         jsonForm = vacioJsonForm();
         modalFud = true;
@@ -3093,8 +3336,121 @@
     }
 
     function cerrarModalFud() {
-        if (guardandoFud) return;
+        if (guardandoFud || duplicandoFudId !== null) return;
         modalFud = false;
+    }
+
+    function calcularEdad(fechaNacimiento: string): number | null {
+        const coincidencia = /^(\d{4})-(\d{2})-(\d{2})$/.exec(fechaNacimiento.trim());
+        if (!coincidencia) return null;
+        const anio = Number(coincidencia[1]);
+        const mes = Number(coincidencia[2]);
+        const dia = Number(coincidencia[3]);
+        const nacimiento = new Date(anio, mes - 1, dia);
+        if (Number.isNaN(nacimiento.getTime())) return null;
+        const hoy = new Date();
+        let edad = hoy.getFullYear() - nacimiento.getFullYear();
+        const diferenciaMes = hoy.getMonth() - nacimiento.getMonth();
+        if (
+            diferenciaMes < 0 ||
+            (diferenciaMes === 0 && hoy.getDate() < nacimiento.getDate())
+        ) {
+            edad--;
+        }
+        return edad >= 0 && edad <= 150 ? edad : null;
+    }
+
+    async function cargarCurpPdf(evento: Event) {
+        const entrada = evento.currentTarget as HTMLInputElement;
+        const archivo = entrada.files?.[0];
+        entrada.value = '';
+        if (!archivo) return;
+        curpPdfError = '';
+        if (archivo.size === 0) {
+            curpPdfError = 'El archivo está vacío.';
+            return;
+        }
+        if (archivo.size > TAMANO_MAXIMO_ARCHIVO) {
+            curpPdfError = 'El archivo supera el límite de 10 MiB.';
+            return;
+        }
+        curpPdfCargando = true;
+        try {
+            const bytes = new Uint8Array(await archivo.arrayBuffer());
+            const datos = await invokeBinario<{
+                nombre?: string;
+                apellido1?: string;
+                apellido2?: string;
+                fecha_nacimiento?: string;
+                curp?: string;
+                sexo?: string;
+                pais?: string;
+                entidad?: string;
+                municipio?: string;
+            }>('fud_leer_curp_binario', {}, bytes);
+            let asignados = 0;
+            if (datos.nombre) {
+                formFud.nombre_victima = datos.nombre;
+                asignados++;
+            }
+            if (datos.apellido1) {
+                formFud.apellido1_victima = datos.apellido1;
+                asignados++;
+            }
+            if (datos.apellido2) {
+                formFud.apellido2_victima = datos.apellido2;
+                asignados++;
+            }
+            if (datos.fecha_nacimiento) {
+                formFud.nacimiento_victima = datos.fecha_nacimiento;
+                asignados++;
+                const edad = calcularEdad(datos.fecha_nacimiento);
+                if (edad !== null) {
+                    formFud.edad_victima = String(edad);
+                    asignados++;
+                }
+            }
+            if (datos.curp) {
+                formFud.curp_victima = datos.curp.toUpperCase();
+                asignados++;
+            }
+            const sexoTexto = (datos.sexo ?? '').trim().toUpperCase();
+            let sexo = '';
+            if (sexoTexto.startsWith('H') || sexoTexto === 'MASCULINO') {
+                sexo = 'Hombre';
+            } else if (sexoTexto.startsWith('M') || sexoTexto === 'FEMENINO') {
+                sexo = 'Mujer';
+            } else {
+                const letraCurp = (datos.curp ?? '').trim().toUpperCase()[10];
+                if (letraCurp === 'H') sexo = 'Hombre';
+                else if (letraCurp === 'M') sexo = 'Mujer';
+            }
+            if (sexo) {
+                formFud.sexo_victima = sexo;
+                asignados++;
+            }
+            if (datos.pais) {
+                formFud.pais_victima = datos.pais;
+                asignados++;
+            }
+            if (datos.entidad) {
+                formFud.entidad_victima = datos.entidad;
+                asignados++;
+            }
+            if (datos.municipio) {
+                formFud.municipio_victima = datos.municipio;
+                asignados++;
+            }
+            if (asignados === 0) {
+                throw new Error('No se pudieron extraer datos del PDF de CURP');
+            }
+            app.avisar('Datos de la víctima cargados desde el PDF de CURP');
+        } catch (error) {
+            curpPdfError = String(error);
+            app.avisar(curpPdfError, 'error');
+        } finally {
+            curpPdfCargando = false;
+        }
     }
 
     function parsearJsonCampo(
@@ -3477,6 +3833,61 @@
         return { cuerpo };
     }
 
+    async function duplicarFud(fila: {
+        id: number;
+        unico?: string | null;
+        folioFUD?: string | null;
+        nombre_victima?: string | null;
+        apellido1_victima?: string | null;
+        apellido2_victima?: string | null;
+    }) {
+        if (duplicandoFudId !== null) return;
+        const referencia = fila.unico || fila.folioFUD || `#${fila.id}`;
+        const nombre = [fila.nombre_victima, fila.apellido1_victima, fila.apellido2_victima]
+            .filter(Boolean)
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const mensaje = nombre
+            ? `¿Quiere duplicar expediente?\nExpediente: ${referencia}\nNombre víctima: ${nombre}`
+            : `¿Quiere duplicar expediente ${referencia}?`;
+        if (!confirm(mensaje)) return;
+        duplicandoFudId = fila.id;
+        try {
+            const respuesta = await api<{ id?: number; unico?: string }>(
+                'POST',
+                `/api/v1/fuds/${fila.id}/duplicar`,
+                {}
+            );
+            const estado = await cargarEstadoFud();
+            avisarResultadoFud(
+                respuesta.unico
+                    ? `Expediente duplicado: ${respuesta.unico}`
+                    : 'Expediente duplicado',
+                estado
+            );
+            if (editandoFudId === fila.id) modalFud = false;
+            fudPagina = 1;
+            await cargarFuds(false);
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            duplicandoFudId = null;
+        }
+    }
+
+    function duplicarFudActual() {
+        if (editandoFudId === null) return;
+        void duplicarFud({
+            id: editandoFudId,
+            unico: formFud.unico,
+            folioFUD: formFud.folioFUD,
+            nombre_victima: formFud.nombre_victima,
+            apellido1_victima: formFud.apellido1_victima,
+            apellido2_victima: formFud.apellido2_victima
+        });
+    }
+
     async function guardarFud() {
         if (guardandoFud) return;
         errorFormularioFud = '';
@@ -3736,33 +4147,6 @@
         errorFormDoc = '';
     }
 
-    function archivoABase64(archivo: File): Promise<string> {
-        return new Promise((resolve, reject) => {
-            const lector = new FileReader();
-            lector.onerror = () => reject(lector.error ?? new Error('No se pudo leer el archivo'));
-            lector.onload = () => {
-                const resultado = typeof lector.result === 'string' ? lector.result : '';
-                const coma = resultado.indexOf(',');
-                if (coma < 0) {
-                    reject(new Error('No se pudo convertir el archivo a base64'));
-                    return;
-                }
-                resolve(resultado.slice(coma + 1));
-            };
-            lector.readAsDataURL(archivo);
-        });
-    }
-
-    function base64ABytes(contenido: string): Uint8Array<ArrayBuffer> {
-        const limpio = contenido.includes(',')
-            ? contenido.slice(contenido.indexOf(',') + 1)
-            : contenido;
-        const binario = atob(limpio.trim());
-        const bytes = new Uint8Array(binario.length);
-        for (let i = 0; i < binario.length; i++) bytes[i] = binario.charCodeAt(i);
-        return bytes;
-    }
-
     async function subirArchivosDocumentos(fudId: number) {
         if (archivosDoc.length === 0) return;
         docGuardando = true;
@@ -3776,16 +4160,16 @@
                 const item = pendientes[i];
                 docProgreso = `${i + 1}/${pendientes.length}`;
                 try {
-                    const contenido = await archivoABase64(item.archivo);
-                    const cuerpo: Record<string, unknown> = {
-                        archivo_base64: contenido,
-                        archivo_mime: item.mime,
-                        archivo_nombre: item.nombre,
+                    const bytes = new Uint8Array(await item.archivo.arrayBuffer());
+                    const meta: Record<string, unknown> = {
+                        fud_id: fudId,
+                        nombre: item.nombre,
+                        mime: item.mime,
                         comentario: docForm.comentario.trim()
                     };
                     const nombreDoc = docForm.nombre_doc.trim();
-                    if (nombreDoc) cuerpo.nombre_doc = nombreDoc;
-                    await api('POST', `/api/v1/fuds/${fudId}/documentos`, cuerpo);
+                    if (nombreDoc) meta.nombre_doc = nombreDoc;
+                    await invokeBinario('fud_subir_documento', meta, bytes);
                     exitosos.add(item.id);
                 } catch (error) {
                     errores.push(`${item.nombre}: ${String(error)}`);
@@ -3857,32 +4241,36 @@
         const fudId = docsFud.id;
         vistaPreviaCargando = documento.id;
         try {
-            const respuesta = await api<RespuestaArchivoDocumento>(
-                'GET',
-                `/api/v1/fuds/${fudId}/documentos/${documento.id}/archivo`
-            );
-            const mime = String(respuesta?.mime || documento.archivo_mime || '').toLowerCase();
-            const contenido = String(respuesta?.contenido_base64 ?? '');
-            if (!contenido) throw new Error('El archivo no tiene contenido para previsualizar.');
+            const { meta: archivo, bytes } = await invokeRecibirBinario<{
+                nombre?: string;
+                mime?: string;
+                tamano?: number;
+            }>('fud_documento_archivo_binario', {
+                fudId,
+                documentoId: documento.id
+            });
+            const mime = String(archivo?.mime || documento.archivo_mime || '').toLowerCase();
+            if (!bytes || bytes.length === 0) {
+                throw new Error('El archivo no tiene contenido para previsualizar.');
+            }
             if (mime !== 'application/pdf' && !MIMES_ARCHIVO_PERMITIDOS.includes(mime)) {
                 throw new Error(`Tipo de archivo no previsualizable (${mime || 'desconocido'}).`);
             }
-            const bytes = base64ABytes(contenido);
             const blob = new Blob([bytes], { type: mime });
             const url = URL.createObjectURL(blob);
             liberarVistaPrevia();
             vistaPrevia = {
                 url,
                 nombre:
-                    respuesta?.nombre ||
+                    archivo?.nombre ||
                     documento.archivo_nombre ||
                     documento.nombre_doc ||
                     documento.name ||
                     `Documento ${documento.id}`,
                 mime,
                 tamano:
-                    typeof respuesta?.tamano === 'number'
-                        ? respuesta.tamano
+                    typeof archivo?.tamano === 'number'
+                        ? archivo.tamano
                         : (documento.archivo_tamano ?? null)
             };
         } catch (error) {
@@ -4096,6 +4484,330 @@
     }
 
     // ------------------------------------------------------------------
+    // Pestaña Historial De Ayudas
+    // ------------------------------------------------------------------
+
+    function construirParametrosHist(): URLSearchParams {
+        const parametros = new URLSearchParams();
+        const buscar = histBuscar.trim();
+        if (buscar) parametros.set('buscar', buscar);
+        parametros.set('pagina', String(histPagina));
+        parametros.set('tamano', String(TAMANO));
+        return parametros;
+    }
+
+    async function cargarHistorial() {
+        const solicitud = ++histSolicitud;
+        histCargando = true;
+        histError = '';
+        try {
+            const respuesta = await api<{
+                total: number;
+                pagina: number;
+                tamano: number;
+                elementos: HistoAyuda[];
+            }>('GET', `/api/v1/histo-ayudas?${construirParametrosHist().toString()}`);
+            if (solicitud !== histSolicitud) return;
+            const paginasMax = totalPaginas(respuesta.total, TAMANO);
+            if (histPagina > paginasMax && respuesta.total > 0) {
+                histPagina = paginasMax;
+                void cargarHistorial();
+                return;
+            }
+            histoAyudas = respuesta.elementos;
+            histTotal = respuesta.total;
+            histListo = true;
+        } catch (error) {
+            if (solicitud !== histSolicitud) return;
+            histError = String(error);
+            app.avisar(histError, 'error');
+        } finally {
+            if (solicitud === histSolicitud) histCargando = false;
+        }
+    }
+
+    function buscarHist() {
+        if (temporizadorHist) {
+            clearTimeout(temporizadorHist);
+            temporizadorHist = null;
+        }
+        histPagina = 1;
+        void cargarHistorial();
+    }
+
+    function limpiarBusquedaHist() {
+        histBuscar = '';
+        buscarHist();
+    }
+
+    function cambiarPaginaHist(valor: number) {
+        histPagina = valor;
+        void cargarHistorial();
+    }
+
+    async function cargarOpcionesHist() {
+        if (opcionesHistCargando || opcionesHist.ayudas.length > 0) return;
+        opcionesHistCargando = true;
+        try {
+            const respuesta = await api<OpcionesHist>('GET', '/api/v1/histo-ayudas/opciones');
+            opcionesHist = {
+                delegaciones:
+                    respuesta.delegaciones?.length > 0
+                        ? respuesta.delegaciones
+                        : DELEGACIONES_HIST,
+                ayudas: respuesta.ayudas ?? []
+            };
+        } catch (error) {
+            opcionesHist = { delegaciones: DELEGACIONES_HIST, ayudas: opcionesHist.ayudas };
+            app.avisar(String(error), 'error');
+        } finally {
+            opcionesHistCargando = false;
+        }
+    }
+
+    function programarBusquedaFudHist() {
+        if (temporizadorFudHist) clearTimeout(temporizadorFudHist);
+        temporizadorFudHist = setTimeout(() => {
+            temporizadorFudHist = null;
+            void buscarFudsHist();
+        }, 300);
+    }
+
+    async function buscarFudsHist() {
+        const texto = histFudBuscar.trim();
+        if (!texto) {
+            histFudResultados = [];
+            return;
+        }
+        histFudBuscando = true;
+        try {
+            const respuesta = await api<{ elementos: FudOpcionHist[] }>(
+                'GET',
+                `/api/v1/histo-ayudas/fuds?buscar=${encodeURIComponent(texto)}`
+            );
+            histFudResultados = respuesta.elementos ?? [];
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            histFudBuscando = false;
+        }
+    }
+
+    function normalizarSexoHist(valor: unknown): string {
+        const clave = String(valor ?? '')
+            .trim()
+            .toLowerCase();
+        if (!clave) return '';
+        if (clave === 'hombre' || clave === 'masculino' || clave === 'h') return 'HOMBRE';
+        if (clave === 'mujer' || clave === 'femenino' || clave === 'f' || clave === 'm') {
+            return 'MUJER';
+        }
+        return clave.toUpperCase();
+    }
+
+    function normalizarTipoVictimaHist(valor: unknown): string {
+        const texto = String(valor ?? '').trim();
+        const clave = texto.toLowerCase();
+        if (clave === '1' || clave.includes('directa')) return 'VÍCTIMA DIRECTA';
+        if (clave === '2' || clave.includes('indirecta')) return 'VÍCTIMA INDIRECTA';
+        return texto;
+    }
+
+    function seleccionarFudHist(fud: FudOpcionHist) {
+        formHist.fud_id = String(fud.id);
+        const nombre =
+            fud.nombre_completo ||
+            [fud.nombre_victima, fud.apellido1_victima, fud.apellido2_victima]
+                .filter(Boolean)
+                .join(' ')
+                .trim();
+        formHist.nombre_victima = nombre;
+        formHist.sexo = normalizarSexoHist(fud.sexo_victima);
+        formHist.edad =
+            fud.edad_victima !== null && fud.edad_victima !== undefined
+                ? String(fud.edad_victima)
+                : '';
+        formHist.municipio = String(
+            fud.municipio_victima ?? fud.municipio_hechos ?? fud.municipio ?? ''
+        ).trim();
+        formHist.tipo_victima = normalizarTipoVictimaHist(fud.tipovictima);
+        histFudBuscar = [fud.unico, nombre].filter(Boolean).join(' — ');
+        histFudResultados = [];
+    }
+
+    function abrirNuevoHist() {
+        editandoHistId = null;
+        formHist = vacioFormHist();
+        errorFormHist = '';
+        histFudBuscar = '';
+        histFudResultados = [];
+        modalHist = true;
+        void cargarOpcionesHist();
+    }
+
+    function abrirEdicionHist(fila: HistoAyuda) {
+        editandoHistId = fila.id;
+        errorFormHist = '';
+        const texto = (valor: unknown): string =>
+            valor === null || valor === undefined ? '' : String(valor);
+        formHist = {
+            delegacion: texto(fila.delegacion),
+            fecha: texto(fila.fecha).slice(0, 10),
+            fud_id: texto(fila.fud_id),
+            tipo_ayuda: texto(fila.tipo_ayuda),
+            ambito: texto(fila.ambito),
+            nombre: texto(fila.nombre),
+            parentesco: texto(fila.parentesco),
+            costo: texto(fila.costo),
+            comentario: texto(fila.comentario),
+            observaciones: texto(fila.observaciones),
+            folio: fila.folio !== null && fila.folio !== undefined && Number(fila.folio) > 0
+                ? texto(fila.folio)
+                : '',
+            no_expediente_ts: texto(fila.no_expediente_ts),
+            nombre_iniciales: texto(fila.nombre_iniciales),
+            nombre_victima: texto(fila.nombre_victima),
+            sexo: texto(fila.sexo),
+            edad: texto(fila.edad),
+            delito: texto(fila.delito),
+            municipio: texto(fila.municipio),
+            tipo_victima: texto(fila.tipo_victima),
+            modalidad: texto(fila.modalidad),
+            psicologa: texto(fila.psicologa)
+        };
+        histFudBuscar = [fila.fud_unico, fila.victima_nombre].filter(Boolean).join(' — ');
+        histFudResultados = [];
+        modalHist = true;
+        void cargarOpcionesHist();
+    }
+
+    function cerrarModalHist() {
+        if (guardandoHist) return;
+        modalHist = false;
+    }
+
+    function cuerpoHist(): Record<string, unknown> {
+        const esMental = formHist.tipo_ayuda === 'MENTAL';
+        const numero = (valor: string): number | null => {
+            const texto = valor.trim();
+            if (!texto) return null;
+            const parseado = Number(texto);
+            return Number.isFinite(parseado) ? parseado : null;
+        };
+        const textoONulo = (valor: string): string | null => valor.trim() || null;
+        return {
+            fud_id: formHist.fud_id ? Number(formHist.fud_id) : null,
+            fecha: formHist.fecha,
+            tipo_ayuda: formHist.tipo_ayuda,
+            delegacion: formHist.delegacion,
+            ambito: formHist.ambito,
+            costo: numero(formHist.costo) ?? 0,
+            nombre: textoONulo(formHist.nombre),
+            parentesco: textoONulo(formHist.parentesco),
+            comentario: textoONulo(formHist.comentario),
+            observaciones: textoONulo(formHist.observaciones),
+            folio: esMental ? (numero(formHist.folio) ?? 0) : 0,
+            no_expediente_ts: esMental ? textoONulo(formHist.no_expediente_ts) : null,
+            nombre_iniciales: esMental ? textoONulo(formHist.nombre_iniciales) : null,
+            nombre_victima: esMental ? textoONulo(formHist.nombre_victima) : null,
+            sexo: esMental ? textoONulo(formHist.sexo) : null,
+            edad: esMental ? numero(formHist.edad) : null,
+            delito: esMental ? textoONulo(formHist.delito) : null,
+            municipio: esMental ? textoONulo(formHist.municipio) : null,
+            tipo_victima: esMental ? textoONulo(formHist.tipo_victima) : null,
+            modalidad: esMental ? textoONulo(formHist.modalidad) : null,
+            psicologa: esMental ? textoONulo(formHist.psicologa) : null
+        };
+    }
+
+    async function guardarHist() {
+        if (guardandoHist) return;
+        errorFormHist = '';
+        const requeridos: [string, string][] = [
+            ['delegacion', 'la delegación'],
+            ['fecha', 'la fecha'],
+            ['fud_id', 'el expediente'],
+            ['tipo_ayuda', 'el tipo de ayuda'],
+            ['ambito', 'el ámbito']
+        ];
+        const faltante = requeridos.find(([campo]) => !formHist[campo as keyof FormHistoAyuda].trim());
+        if (faltante) {
+            errorFormHist = `Seleccione ${faltante[1]}.`;
+            app.avisar(errorFormHist, 'error');
+            return;
+        }
+        if (formHist.costo.trim() && Number(formHist.costo) < 0) {
+            errorFormHist = 'El costo no puede ser negativo.';
+            app.avisar(errorFormHist, 'error');
+            return;
+        }
+        if (formHist.tipo_ayuda === 'MENTAL' && formHist.edad.trim()) {
+            const edad = Number(formHist.edad);
+            if (!Number.isInteger(edad) || edad < 0 || edad > 130) {
+                errorFormHist = 'La edad debe ser un número entero entre 0 y 130.';
+                app.avisar(errorFormHist, 'error');
+                return;
+            }
+        }
+        guardandoHist = true;
+        try {
+            if (editandoHistId !== null) {
+                await api('PUT', `/api/v1/histo-ayudas/${editandoHistId}`, cuerpoHist());
+                app.avisar('Ayuda actualizada');
+            } else {
+                await api('POST', '/api/v1/histo-ayudas', cuerpoHist());
+                app.avisar('Ayuda registrada');
+                histPagina = 1;
+            }
+            modalHist = false;
+            await cargarHistorial();
+        } catch (error) {
+            errorFormHist = String(error);
+            app.avisar(errorFormHist, 'error');
+        } finally {
+            guardandoHist = false;
+        }
+    }
+
+    async function eliminarHist(fila: HistoAyuda) {
+        const referencia = fila.fud_unico || `#${fila.id}`;
+        if (!confirm(`¿Eliminar la ayuda del expediente ${referencia}? Dejará de mostrarse en el historial.`)) {
+            return;
+        }
+        histAccionandoId = fila.id;
+        try {
+            await api('DELETE', `/api/v1/histo-ayudas/${fila.id}`);
+            app.avisar('Ayuda eliminada');
+            await cargarHistorial();
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            histAccionandoId = null;
+        }
+    }
+
+    async function generarReciboHist(id: number) {
+        if (generandoReciboHistId !== null) return;
+        generandoReciboHistId = id;
+        try {
+            const respuesta = await api<{ ok: boolean; nombre: string; ruta: string }>(
+                'POST',
+                `/api/v1/histo-ayudas/${id}/recibo`,
+                {}
+            );
+            app.avisar(
+                respuesta.ruta
+                    ? `Recibo guardado en ${respuesta.ruta}`
+                    : 'Recibo generado'
+            );
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            generandoReciboHistId = null;
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Pestaña Designaciones: listado
     // ------------------------------------------------------------------
 
@@ -4269,6 +4981,9 @@
         detalleAsesorRaw = null;
         asesorNombreEdicion = '';
         formDes = vacioFormDesignacion();
+        const hoy = fechaHoy();
+        formDes.fecha = hoy;
+        formDes.fecha_recepcion_saj = hoy;
         modalDes = true;
         void cargarEstadoFud();
         await cargarAsesoresActivos();
@@ -4300,18 +5015,27 @@
     function construirCuerpoDesignacion():
         | { cuerpo: Record<string, unknown> }
         | { error: string } {
-        const fudTexto = formDes.fud_id.trim();
-        const fudNumero = Number(fudTexto);
-        if (!fudTexto || !Number.isInteger(fudNumero) || fudNumero <= 0) {
-            return { error: 'Capture un ID de FUD numérico válido.' };
-        }
         if (!formDes.asesor_id) {
             return { error: 'Seleccione el asesor asignado.' };
         }
         const cuerpo: Record<string, unknown> = {
-            fud_id: fudNumero,
             asesor_id: valorAsesorPayload(formDes.asesor_id)
         };
+        if (editandoDesId !== null) {
+            const fudTexto = formDes.fud_id.trim();
+            const fudNumero = Number(fudTexto);
+            if (!fudTexto || !Number.isInteger(fudNumero) || fudNumero <= 0) {
+                return { error: 'Capture un ID de FUD numérico válido.' };
+            }
+            cuerpo.fud_id = fudNumero;
+        } else {
+            if (!formDes.victima.trim()) {
+                return { error: 'Capture el nombre de la víctima para crear el expediente.' };
+            }
+            if (!formDes.cdi_nuat_cja_toca.trim()) {
+                return { error: 'Capture CDI / NUAT / CJA / TOCA para validar el expediente.' };
+            }
+        }
         for (const clave of CAMPOS_DES_TEXTO) {
             cuerpo[clave] = formDes[clave].trim();
         }
@@ -4594,17 +5318,6 @@
         cargandoDetalleReg = false;
     }
 
-    function abrirNuevoRegistro() {
-        editandoRegId = null;
-        errorFormularioReg = '';
-        errorCargaReg = '';
-        invalidarDetalleRegistro();
-        seguimientosReg = [];
-        seccionReg = 'solicitante';
-        formReg = vacioFormRegistro();
-        modalReg = true;
-    }
-
     async function abrirEdicionRegistro(fila: FilaRegistro) {
         editandoRegId = fila.id_db;
         errorFormularioReg = '';
@@ -4733,13 +5446,58 @@
             generandoReg = false;
         }
     }
+
+    function formatoRegistroDeshabilitado(clave: string): boolean {
+        if (clave === 'acuerdo-inicio') {
+            return !formReg.fechamemo.trim() || !formReg.memoatencion.trim();
+        }
+        if (clave === 'dictamen') return !formReg.numerodedictamen.trim();
+        if (clave === 'memorandum') return !formReg.memodireccion.trim();
+        return false;
+    }
+
+    function motivoFormatoDeshabilitado(clave: string): string {
+        if (clave === 'acuerdo-inicio') return 'Requiere fecha del memorial y memoria de atención';
+        if (clave === 'dictamen') return 'Requiere número de dictamen';
+        if (clave === 'memorandum') return 'Requiere Memo de dirección';
+        return '';
+    }
+
+    async function generarFormatoRegistro(clave: string) {
+        if (!editandoRegId || generandoFormatoReg) return;
+        const formato = FORMATOS_REGISTRO.find((item) => item.clave === clave);
+        if (!formato) return;
+        errorFormularioReg = '';
+        generandoFormatoReg = clave;
+        try {
+            const respuesta = await api<{ ok?: boolean; nombre?: string; ruta?: string }>(
+                'POST',
+                `/api/v1/registros/${editandoRegId}/formato/${clave}`,
+                {}
+            );
+            app.avisar(
+                respuesta.ruta
+                    ? `Formato "${formato.etiqueta}" guardado en ${respuesta.ruta}`
+                    : `Formato "${formato.etiqueta}" generado`
+            );
+        } catch (error) {
+            errorFormularioReg = String(error);
+            app.avisar(errorFormularioReg, 'error');
+        } finally {
+            generandoFormatoReg = null;
+        }
+    }
 </script>
 
 <svelte:window onclick={cerrarMenuColumnas} onkeydown={alPresionarTecla} />
 
-{#snippet campoJsonConfig(campoBase: JsonCampo, campo: ConfigCampoJson)}
+{#snippet campoJsonConfig(
+    campoBase: JsonCampo,
+    campo: ConfigCampoJson,
+    anchoCompleto: boolean
+)}
     {#if campo.tipo === 'radio' && campo.opciones}
-        <div class="block sm:col-span-2 lg:col-span-3">
+        <div class={anchoCompleto ? 'block sm:col-span-2 lg:col-span-3' : 'block'}>
             <span class="mb-1 block text-xs font-medium text-slate-600">{campo.etiqueta}</span>
             <div class="flex flex-wrap gap-3 text-sm text-slate-700">
                 {#each campo.opciones as opcion (opcion.valor)}
@@ -4757,9 +5515,9 @@
             </div>
         </div>
     {:else if campo.tipo === 'checkboxlist' && campo.opciones}
-        <div class="block sm:col-span-2 lg:col-span-3">
+        <div class={anchoCompleto ? 'block sm:col-span-2 lg:col-span-3' : 'block'}>
             <span class="mb-1 block text-xs font-medium text-slate-600">{campo.etiqueta}</span>
-            <div class="flex flex-wrap gap-3 text-sm text-slate-700">
+            <div class="grid grid-cols-1 gap-2 text-sm text-slate-700 sm:grid-cols-2">
                 {#each campo.opciones as opcion (opcion.valor)}
                     <label class="flex cursor-pointer items-center gap-1.5">
                         <input
@@ -4774,7 +5532,7 @@
             </div>
         </div>
     {:else if campo.tipo === 'textarea'}
-        <label class="block sm:col-span-2 lg:col-span-3">
+        <label class={anchoCompleto ? 'block sm:col-span-2 lg:col-span-3' : 'block'}>
             <span class="mb-1 block text-xs font-medium text-slate-600">{campo.etiqueta}</span>
             <textarea
                 class="campo min-h-[70px]"
@@ -4794,6 +5552,20 @@
             />
         </label>
     {/if}
+{/snippet}
+
+{#snippet campoParContexto(
+    titulo: string,
+    campoOpcion: ConfigCampoJson,
+    campoObs: ConfigCampoJson
+)}
+    <div class="rounded-lg border border-slate-200 p-3">
+        <h5 class="mb-2 text-xs font-semibold text-slate-600">{titulo}</h5>
+        <div class="grid gap-3 sm:grid-cols-2">
+            {@render campoJsonConfig('contexto', campoOpcion, false)}
+            {@render campoJsonConfig('contexto', campoObs, false)}
+        </div>
+    </div>
 {/snippet}
 
 {#if !modalFud}
@@ -4910,7 +5682,7 @@
                     Asesores
                 </button>
             {/if}
-            {#if app.permiso('registros:leer')}
+            {#if perfilRegistro && app.permiso('registros:leer')}
                 <button
                     type="button"
                     role="tab"
@@ -4925,6 +5697,23 @@
                 >
                     <Icono nombre="lista" clase="h-4 w-4" />
                     Registro
+                </button>
+            {/if}
+            {#if app.permiso('fud:leer')}
+                <button
+                    type="button"
+                    role="tab"
+                    id="tab-historial"
+                    aria-selected={pestanaVisible === 'historial'}
+                    aria-controls="panel-historial"
+                    class="inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition {pestanaVisible ===
+                    'historial'
+                        ? 'border-institucional-500 text-institucional-700'
+                        : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'}"
+                    onclick={() => cambiarPestana('historial')}
+                >
+                    <Icono nombre="lista" clase="h-4 w-4" />
+                    Historial De Ayudas
                 </button>
             {/if}
         </div>
@@ -5503,6 +6292,18 @@
                                                     onclick={() => imprimirFud(fila)}
                                                 />
                                             {/if}
+                                            {#if perfilRegistro && app.permiso('registros:crear')}
+                                                <BotonIcono
+                                                    nombre="mas"
+                                                    etiqueta={`Agregar al Registro ${fila.unico ?? fila.folioFUD ?? fila.id}`}
+                                                    chico
+                                                    disabled={agregandoRegistroFudId !== null}
+                                                    extra={agregandoRegistroFudId === fila.id
+                                                        ? 'animate-pulse'
+                                                        : ''}
+                                                    onclick={() => agregarFudAlRegistro(fila)}
+                                                />
+                                            {/if}
                                             {#if app.permiso('fud:editar')}
                                                 <BotonIcono
                                                     nombre="editar"
@@ -5603,6 +6404,18 @@
                                             ? 'animate-pulse'
                                             : ''}
                                         onclick={() => imprimirFud(fila)}
+                                    />
+                                {/if}
+                                {#if perfilRegistro && app.permiso('registros:crear')}
+                                    <BotonIcono
+                                        nombre="mas"
+                                        etiqueta={`Agregar al Registro ${fila.unico ?? fila.folioFUD ?? fila.id}`}
+                                        chico
+                                        disabled={agregandoRegistroFudId !== null}
+                                        extra={agregandoRegistroFudId === fila.id
+                                            ? 'animate-pulse'
+                                            : ''}
+                                        onclick={() => agregarFudAlRegistro(fila)}
                                     />
                                 {/if}
                                 {#if app.permiso('fud:editar')}
@@ -6394,16 +7207,6 @@
                         disabled={regCargando}
                         onclick={() => cargarRegistros()}
                     />
-                    {#if app.permiso('registros:crear')}
-                        <button
-                            class="btn-primario ml-1 px-3 py-1.5 text-xs"
-                            type="button"
-                            onclick={abrirNuevoRegistro}
-                        >
-                            <Icono nombre="mas" clase="h-3.5 w-3.5" />
-                            Nuevo registro
-                        </button>
-                    {/if}
                 </div>
             </div>
 
@@ -6577,15 +7380,6 @@
                                 </button>
                             {/if}
                         </div>
-                    {:else if app.permiso('registros:crear')}
-                        <button
-                            class="btn-primario mt-1 px-3 py-1.5 text-xs"
-                            type="button"
-                            onclick={abrirNuevoRegistro}
-                        >
-                            <Icono nombre="mas" clase="h-3.5 w-3.5" />
-                            Nuevo registro
-                        </button>
                     {/if}
                 </div>
             {:else}
@@ -6662,7 +7456,7 @@
                                                     onclick={() => abrirEdicionRegistro(fila)}
                                                 />
                                             {/if}
-                                            {#if app.permiso('registros:eliminar')}
+                                            {#if app.esAdministrador()}
                                                 <BotonIcono
                                                     nombre="eliminar"
                                                     etiqueta={`Eliminar registro ${etiquetaRegistroReg(
@@ -6772,7 +7566,7 @@
                                         onclick={() => abrirEdicionRegistro(fila)}
                                     />
                                 {/if}
-                                {#if app.permiso('registros:eliminar')}
+                                {#if app.esAdministrador()}
                                     <BotonIcono
                                         nombre="eliminar"
                                         etiqueta={`Eliminar registro ${registroTexto}`}
@@ -6795,7 +7589,7 @@
                 onCambiar={cambiarPaginaReg}
             />
         </div>
-    {:else}
+    {:else if pestanaVisible === 'asesores'}
         <div
             id="panel-asesores"
             role="tabpanel"
@@ -7274,8 +8068,621 @@
                 onCambiar={cambiarPaginaAses}
             />
         </div>
+    {:else if pestanaVisible === 'historial'}
+        <div
+            id="panel-historial"
+            role="tabpanel"
+            aria-labelledby="tab-historial"
+            class="tarjeta overflow-hidden"
+            aria-busy={histCargando}
+        >
+            {#if histCargando}
+                <div class="h-0.5 w-full overflow-hidden bg-slate-100" aria-hidden="true">
+                    <div class="h-full w-1/3 animate-pulse rounded-full bg-institucional-500"></div>
+                </div>
+            {/if}
+            <div class="barra-herramientas">
+                <div class="relative min-w-0 flex-1 sm:min-w-64">
+                    <Icono
+                        nombre="buscar"
+                        clase="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    />
+                    <input
+                        class="campo border-transparent bg-slate-50 pl-9 focus:bg-white"
+                        placeholder="Buscar por expediente, víctima, tipo, ámbito u observaciones…"
+                        aria-label="Buscar historial de ayudas"
+                        bind:value={histBuscar}
+                        oninput={programarBusquedaHist}
+                        onkeydown={(evento) => {
+                            if (evento.key === 'Enter') {
+                                evento.preventDefault();
+                                buscarHist();
+                            }
+                        }}
+                    />
+                </div>
+                <BotonIcono
+                    nombre="buscar"
+                    etiqueta="Buscar"
+                    disabled={histCargando}
+                    onclick={buscarHist}
+                />
+                {#if histBuscar}
+                    <button
+                        class="rounded-md px-2 py-1 text-xs font-medium text-institucional-600 hover:bg-institucional-50"
+                        type="button"
+                        onclick={limpiarBusquedaHist}
+                    >
+                        Limpiar
+                    </button>
+                {/if}
+                <div class="ml-auto flex items-center gap-1">
+                    <BotonIcono
+                        nombre="actualizar"
+                        etiqueta="Actualizar"
+                        disabled={histCargando}
+                        onclick={() => cargarHistorial()}
+                    />
+                    {#if app.permiso('fud:crear')}
+                        <button
+                            class="btn-primario ml-1 px-3 py-1.5 text-xs"
+                            type="button"
+                            onclick={abrirNuevoHist}
+                        >
+                            <Icono nombre="mas" clase="h-3.5 w-3.5" />
+                            Nuevo registro
+                        </button>
+                    {/if}
+                </div>
+            </div>
+
+            {#if histCargando && !histListo}
+                <div class="space-y-2 p-4" aria-hidden="true">
+                    {#each Array(5) as _fila}
+                        <div class="flex items-center gap-4">
+                            <div class="h-4 w-32 animate-pulse rounded bg-slate-100"></div>
+                            <div class="h-4 w-48 animate-pulse rounded bg-slate-100"></div>
+                            <div class="hidden h-4 w-24 animate-pulse rounded bg-slate-100 sm:block"></div>
+                        </div>
+                    {/each}
+                </div>
+                <p class="sr-only" role="status">Cargando historial de ayudas…</p>
+            {:else if histError}
+                <div class="flex flex-col items-center gap-3 px-4 py-12 text-center" role="alert">
+                    <Icono nombre="alerta" clase="h-8 w-8 text-rose-500" />
+                    <div>
+                        <p class="text-sm font-medium text-slate-700">
+                            No se pudo cargar el historial de ayudas
+                        </p>
+                        <p class="mx-auto mt-1 max-w-md break-words text-xs text-rose-600">
+                            {histError}
+                        </p>
+                    </div>
+                    <button
+                        class="btn-secundario px-3 py-1.5 text-xs"
+                        type="button"
+                        onclick={() => cargarHistorial()}
+                    >
+                        Reintentar
+                    </button>
+                </div>
+            {:else if histoAyudas.length === 0}
+                <div class="flex flex-col items-center gap-2 px-4 py-12 text-center">
+                    <Icono nombre="lista" clase="h-8 w-8 text-slate-300" />
+                    <p class="text-sm font-medium text-slate-700">
+                        {histBuscar ? 'Sin resultados' : 'Aún no hay ayudas registradas'}
+                    </p>
+                    <p class="max-w-sm text-xs text-slate-500">
+                        {histBuscar
+                            ? 'Pruebe con otros términos de búsqueda o limpie el filtro.'
+                            : 'Registre las ayudas otorgadas a las víctimas para llevar su historial.'}
+                    </p>
+                    {#if histBuscar}
+                        <button
+                            class="btn-secundario mt-1 px-3 py-1.5 text-xs"
+                            type="button"
+                            onclick={limpiarBusquedaHist}
+                        >
+                            Limpiar búsqueda
+                        </button>
+                    {:else if app.permiso('fud:crear')}
+                        <button
+                            class="btn-primario mt-1 px-3 py-1.5 text-xs"
+                            type="button"
+                            onclick={abrirNuevoHist}
+                        >
+                            <Icono nombre="mas" clase="h-3.5 w-3.5" />
+                            Nuevo registro
+                        </button>
+                    {/if}
+                </div>
+            {:else}
+                <div class="hidden max-h-[64vh] overflow-auto md:block">
+                    <table class="tabla min-w-[900px]">
+                        <thead>
+                            <tr>
+                                <th>Expediente</th>
+                                <th>Víctima</th>
+                                <th>Fecha</th>
+                                <th>Tipo</th>
+                                <th>Ámbito</th>
+                                <th>Usuario</th>
+                                <th>Observaciones</th>
+                                <th class="text-right">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {#each histoAyudas as fila (fila.id)}
+                                {@const expediente = fila.fud_unico || `#${fila.fud_id ?? '—'}`}
+                                {@const victima =
+                                    fila.victima_nombre || fila.nombre_victima || '—'}
+                                <tr>
+                                    <td class="font-mono text-xs font-medium text-institucional-700">
+                                        {expediente}
+                                    </td>
+                                    <td class="max-w-56">
+                                        <p
+                                            class="truncate font-medium text-slate-800"
+                                            title={victima}
+                                        >
+                                            {victima}
+                                        </p>
+                                    </td>
+                                    <td class="whitespace-nowrap text-slate-600">
+                                        {formatearFechaCorta(fila.fecha)}
+                                    </td>
+                                    <td class="whitespace-nowrap text-slate-600">
+                                        {fila.tipo_ayuda || '—'}
+                                    </td>
+                                    <td class="max-w-44">
+                                        <p class="truncate text-slate-600" title={fila.ambito ?? ''}>
+                                            {fila.ambito || '—'}
+                                        </p>
+                                    </td>
+                                    <td class="max-w-40">
+                                        <p
+                                            class="truncate text-slate-600"
+                                            title={fila.usuario_nombre ?? ''}
+                                        >
+                                            {fila.usuario_nombre || '—'}
+                                        </p>
+                                    </td>
+                                    <td class="max-w-64">
+                                        <p
+                                            class="truncate text-slate-600"
+                                            title={fila.observaciones ?? ''}
+                                        >
+                                            {fila.observaciones || '—'}
+                                        </p>
+                                    </td>
+                                    <td>
+                                        <div class="flex justify-end gap-1">
+                                            {#if app.permiso('fud:leer')}
+                                                <BotonIcono
+                                                    nombre="descargar"
+                                                    etiqueta={`Generar recibo de la ayuda ${expediente}`}
+                                                    chico
+                                                    disabled={generandoReciboHistId !== null || histAccionandoId === fila.id}
+                                                    onclick={() => generarReciboHist(fila.id)}
+                                                />
+                                            {/if}
+                                            {#if app.permiso('fud:editar')}
+                                                <BotonIcono
+                                                    nombre="editar"
+                                                    etiqueta={`Editar ayuda ${expediente}`}
+                                                    chico
+                                                    onclick={() => abrirEdicionHist(fila)}
+                                                />
+                                            {/if}
+                                            {#if app.permiso('fud:eliminar')}
+                                                <BotonIcono
+                                                    nombre="eliminar"
+                                                    etiqueta={`Eliminar ayuda ${expediente}`}
+                                                    chico
+                                                    peligro
+                                                    disabled={histAccionandoId === fila.id}
+                                                    onclick={() => eliminarHist(fila)}
+                                                />
+                                            {/if}
+                                        </div>
+                                    </td>
+                                </tr>
+                            {/each}
+                        </tbody>
+                    </table>
+                </div>
+
+                <ul class="divide-y divide-slate-100 md:hidden">
+                    {#each histoAyudas as fila (fila.id)}
+                        {@const expediente = fila.fud_unico || `#${fila.fud_id ?? '—'}`}
+                        {@const victima = fila.victima_nombre || fila.nombre_victima || '—'}
+                        <li class="space-y-2 p-3">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <p class="font-mono text-xs font-semibold text-institucional-700">
+                                        {expediente}
+                                    </p>
+                                    <p class="truncate text-sm font-medium text-slate-800">
+                                        {victima}
+                                    </p>
+                                </div>
+                                <div class="flex shrink-0 gap-1">
+                                    {#if app.permiso('fud:leer')}
+                                        <BotonIcono
+                                            nombre="descargar"
+                                            etiqueta={`Generar recibo de la ayuda ${expediente}`}
+                                            chico
+                                            disabled={generandoReciboHistId !== null || histAccionandoId === fila.id}
+                                            onclick={() => generarReciboHist(fila.id)}
+                                        />
+                                    {/if}
+                                    {#if app.permiso('fud:editar')}
+                                        <BotonIcono
+                                            nombre="editar"
+                                            etiqueta={`Editar ayuda ${expediente}`}
+                                            chico
+                                            onclick={() => abrirEdicionHist(fila)}
+                                        />
+                                    {/if}
+                                    {#if app.permiso('fud:eliminar')}
+                                        <BotonIcono
+                                            nombre="eliminar"
+                                            etiqueta={`Eliminar ayuda ${expediente}`}
+                                            chico
+                                            peligro
+                                            disabled={histAccionandoId === fila.id}
+                                            onclick={() => eliminarHist(fila)}
+                                        />
+                                    {/if}
+                                </div>
+                            </div>
+                            <dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                                <div>
+                                    <dt class="text-slate-500">Fecha</dt>
+                                    <dd class="text-slate-700">
+                                        {formatearFechaCorta(fila.fecha)}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Tipo</dt>
+                                    <dd class="text-slate-700">{fila.tipo_ayuda || '—'}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Ámbito</dt>
+                                    <dd class="truncate text-slate-700">{fila.ambito || '—'}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Usuario</dt>
+                                    <dd class="truncate text-slate-700">
+                                        {fila.usuario_nombre || '—'}
+                                    </dd>
+                                </div>
+                                <div class="col-span-2">
+                                    <dt class="text-slate-500">Observaciones</dt>
+                                    <dd class="text-slate-700">{fila.observaciones || '—'}</dd>
+                                </div>
+                            </dl>
+                        </li>
+                    {/each}
+                </ul>
+            {/if}
+
+            <Paginacion
+                pagina={histPagina}
+                paginas={histPaginas}
+                total={histTotal}
+                onCambiar={cambiarPaginaHist}
+            />
+        </div>
     {/if}
 </div>
+{/if}
+
+<!-- Modal de Historial De Ayudas -->
+{#if modalHist}
+    <Modal
+        titulo={editandoHistId !== null ? 'Editar ayuda' : 'Nueva ayuda'}
+        ancho={70}
+        oncerrar={cerrarModalHist}
+    >
+        <form
+            class="space-y-4"
+            onsubmit={(evento) => {
+                evento.preventDefault();
+                guardarHist();
+            }}
+        >
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label class="block text-sm">
+                    <span class="mb-1 block font-medium text-slate-600">Delegación</span>
+                    <select class="campo" required bind:value={formHist.delegacion}>
+                        <option value="">Seleccione…</option>
+                        {#each opcionesHist.delegaciones.length > 0
+                            ? opcionesHist.delegaciones
+                            : DELEGACIONES_HIST as delegacion}
+                            <option value={delegacion}>{delegacion}</option>
+                        {/each}
+                    </select>
+                </label>
+                <label class="block text-sm">
+                    <span class="mb-1 block font-medium text-slate-600">Fecha</span>
+                    <input class="campo" type="date" required bind:value={formHist.fecha} />
+                </label>
+                <label class="block text-sm sm:col-span-2">
+                    <span class="mb-1 block font-medium text-slate-600">Expediente (FUD)</span>
+                    <input
+                        class="campo font-mono text-sm"
+                        autocomplete="off"
+                        placeholder="Buscar por número de expediente o víctima…"
+                        bind:value={histFudBuscar}
+                        oninput={programarBusquedaFudHist}
+                    />
+                </label>
+            </div>
+
+            {#if histFudBuscando}
+                <p class="text-xs text-slate-500" role="status">Buscando expedientes…</p>
+            {:else if histFudResultados.length > 0}
+                <ul
+                    class="max-h-48 overflow-auto rounded-lg border border-slate-200 bg-white shadow-sm"
+                    role="listbox"
+                    aria-label="Resultados de expedientes"
+                >
+                    {#each histFudResultados as fud (fud.id)}
+                        <li>
+                            <button
+                                type="button"
+                                class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-institucional-50"
+                                onclick={() => seleccionarFudHist(fud)}
+                            >
+                                <span class="font-mono text-xs font-medium text-institucional-700">
+                                    {fud.unico || `#${fud.id}`}
+                                </span>
+                                <span class="truncate text-slate-600">
+                                    {fud.nombre_completo || '—'}
+                                </span>
+                            </button>
+                        </li>
+                    {/each}
+                </ul>
+            {/if}
+            {#if formHist.fud_id}
+                <p class="text-xs text-slate-500">
+                    Expediente seleccionado:
+                    <span class="font-mono font-medium text-slate-700">
+                        {histFudBuscar || `#${formHist.fud_id}`}
+                    </span>
+                </p>
+            {:else if !histFudBuscando && histFudBuscar.trim() && histFudResultados.length === 0}
+                <p class="text-xs text-slate-500">Sin coincidencias para la búsqueda.</p>
+            {/if}
+
+            <div class="grid gap-3 sm:grid-cols-2">
+                <label class="block text-sm">
+                    <span class="mb-1 block font-medium text-slate-600">Tipo de ayuda</span>
+                    <select
+                        class="campo"
+                        required
+                        value={formHist.tipo_ayuda}
+                        onchange={(evento) => {
+                            formHist.tipo_ayuda = evento.currentTarget.value;
+                            formHist.ambito = '';
+                        }}
+                    >
+                        <option value="">Seleccione…</option>
+                        {#each histTiposAyuda as tipo}
+                            <option value={tipo}>{tipo}</option>
+                        {/each}
+                    </select>
+                </label>
+                <label class="block text-sm">
+                    <span class="mb-1 block font-medium text-slate-600">Ámbito</span>
+                    <select
+                        class="campo"
+                        required
+                        disabled={!formHist.tipo_ayuda}
+                        bind:value={formHist.ambito}
+                    >
+                        <option value="">
+                            {formHist.tipo_ayuda ? 'Seleccione…' : 'Seleccione un tipo de ayuda'}
+                        </option>
+                        {#each histAmbitosAyuda as ambito}
+                            <option value={ambito}>{ambito}</option>
+                        {/each}
+                    </select>
+                </label>
+            </div>
+
+            <fieldset class="rounded-xl border border-slate-200 p-3">
+                <legend class="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Persona que recibe el apoyo
+                </legend>
+                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <label class="block text-sm">
+                        <span class="mb-1 block font-medium text-slate-600">Nombre</span>
+                        <input class="campo" maxlength="255" bind:value={formHist.nombre} />
+                    </label>
+                    <label class="block text-sm">
+                        <span class="mb-1 block font-medium text-slate-600">
+                            Calidad y/o Parentesco
+                        </span>
+                        <input class="campo" maxlength="255" bind:value={formHist.parentesco} />
+                    </label>
+                    <label class="block text-sm">
+                        <span class="mb-1 block font-medium text-slate-600">Costo</span>
+                        <input
+                            class="campo"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            bind:value={formHist.costo}
+                        />
+                    </label>
+                    <label class="block text-sm lg:col-span-3">
+                        <span class="mb-1 block font-medium text-slate-600">Descripción</span>
+                        <textarea
+                            class="campo h-20 resize-y"
+                            rows="3"
+                            bind:value={formHist.comentario}
+                        ></textarea>
+                    </label>
+                    <label class="block text-sm lg:col-span-3">
+                        <span class="mb-1 block font-medium text-slate-600">Observaciones</span>
+                        <textarea
+                            class="campo h-20 resize-y"
+                            rows="3"
+                            bind:value={formHist.observaciones}
+                        ></textarea>
+                    </label>
+                </div>
+            </fieldset>
+
+            {#if formHist.tipo_ayuda === 'MENTAL'}
+                <fieldset class="rounded-xl border border-slate-200 p-3">
+                    <legend
+                        class="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500"
+                    >
+                        Indicador de atención psicológica
+                    </legend>
+                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">FOLIO</span>
+                            <input
+                                class="campo"
+                                type="number"
+                                min="0"
+                                step="1"
+                                bind:value={formHist.folio}
+                            />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">
+                                No. de Expediente T.S
+                            </span>
+                            <input
+                                class="campo"
+                                maxlength="50"
+                                placeholder="Ej. 1752/2025"
+                                bind:value={formHist.no_expediente_ts}
+                            />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">
+                                Nombre iniciales
+                            </span>
+                            <input
+                                class="campo"
+                                maxlength="20"
+                                placeholder="Ej. J.C.B.A."
+                                bind:value={formHist.nombre_iniciales}
+                            />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">
+                                Nombre de la víctima
+                            </span>
+                            <input
+                                class="campo"
+                                maxlength="255"
+                                bind:value={formHist.nombre_victima}
+                            />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">Sexo</span>
+                            <select class="campo" bind:value={formHist.sexo}>
+                                <option value="">Seleccione…</option>
+                                <option value="HOMBRE">HOMBRE</option>
+                                <option value="MUJER">MUJER</option>
+                            </select>
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">Edad</span>
+                            <input
+                                class="campo"
+                                type="number"
+                                min="0"
+                                max="130"
+                                step="1"
+                                bind:value={formHist.edad}
+                            />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">Delito</span>
+                            <input
+                                class="campo"
+                                maxlength="255"
+                                placeholder="Ej. VIOLENCIA FAMILIAR"
+                                bind:value={formHist.delito}
+                            />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">Municipio</span>
+                            <input
+                                class="campo"
+                                maxlength="255"
+                                bind:value={formHist.municipio}
+                            />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">
+                                Tipo de víctima
+                            </span>
+                            <select class="campo" bind:value={formHist.tipo_victima}>
+                                <option value="">Seleccione…</option>
+                                <option value="VÍCTIMA DIRECTA">VÍCTIMA DIRECTA</option>
+                                <option value="VÍCTIMA INDIRECTA">VÍCTIMA INDIRECTA</option>
+                            </select>
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">
+                                Modalidad de atención
+                            </span>
+                            <select class="campo" bind:value={formHist.modalidad}>
+                                <option value="">Seleccione…</option>
+                                <option value="PRESENCIAL">PRESENCIAL</option>
+                                <option value="VIRTUAL">VIRTUAL</option>
+                                <option value="ZOOM">ZOOM</option>
+                                <option value="MEET">MEET</option>
+                            </select>
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block font-medium text-slate-600">Psicóloga</span>
+                            <select class="campo" bind:value={formHist.psicologa}>
+                                <option value="">Seleccione…</option>
+                                <option value="MARTHA">MARTHA</option>
+                                <option value="SURY">SURY</option>
+                                <option value="VIKKA">VIKKA</option>
+                            </select>
+                        </label>
+                    </div>
+                </fieldset>
+            {/if}
+
+            {#if errorFormHist}
+                <p class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">
+                    {errorFormHist}
+                </p>
+            {/if}
+
+            <div class="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
+                <button
+                    class="btn-secundario"
+                    type="button"
+                    onclick={cerrarModalHist}
+                    disabled={guardandoHist}
+                >
+                    Cancelar
+                </button>
+                <button class="btn-primario" type="submit" disabled={guardandoHist}>
+                    {guardandoHist
+                        ? 'Guardando…'
+                        : editandoHistId !== null
+                          ? 'Guardar cambios'
+                          : 'Registrar ayuda'}
+                </button>
+            </div>
+        </form>
+    </Modal>
 {/if}
 
 <!-- Formulario de FUD -->
@@ -7287,7 +8694,7 @@
                     class="btn-secundario px-2.5 py-1.5 text-xs"
                     type="button"
                     onclick={cerrarModalFud}
-                    disabled={guardandoFud}
+                    disabled={guardandoFud || duplicandoFudId !== null}
                 >
                     ← Volver a FUDs
                 </button>
@@ -7302,6 +8709,17 @@
                     </p>
                 </div>
             </div>
+            {#if editandoFudId !== null && app.permiso('fud:crear')}
+                <button
+                    class="btn-secundario px-3 py-1.5 text-xs"
+                    type="button"
+                    disabled={guardandoFud || duplicandoFudId !== null}
+                    onclick={duplicarFudActual}
+                >
+                    <Icono nombre="duplicar" clase="h-3.5 w-3.5" />
+                    {duplicandoFudId === editandoFudId ? 'Duplicando…' : 'Duplicar'}
+                </button>
+            {/if}
         </header>
         {#if cargandoDetalleFud}
             <div class="space-y-4" aria-busy="true" aria-label="Cargando FUD">
@@ -7409,14 +8827,154 @@
                 {#each SECCIONES_FUD as seccion (seccion.id)}
                     <section
                         id={`fud-seccion-${seccion.id}`}
-                        class="scroll-mt-14 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+                        class={seccion.id === 'solicitante'
+                            ? 'scroll-mt-14'
+                            : 'scroll-mt-14 rounded-xl border border-slate-200 bg-white p-4 sm:p-5'}
                     >
-                        <header class="mb-3">
-                            <h3 class="text-sm font-semibold text-slate-800">{seccion.titulo}</h3>
-                            {#if seccion.descripcion}
-                                <p class="mt-0.5 text-xs text-slate-500">{seccion.descripcion}</p>
-                            {/if}
-                        </header>
+                        {#if seccion.id !== 'solicitante'}
+                            <header class="mb-3">
+                                <h3 class="text-sm font-semibold text-slate-800">{seccion.titulo}</h3>
+                                {#if seccion.descripcion}
+                                    <p class="mt-0.5 text-xs text-slate-500">{seccion.descripcion}</p>
+                                {/if}
+                            </header>
+                        {/if}
+                        {#if seccion.id === 'victima'}
+                            <div
+                                class="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-dashed px-3 py-2 transition-colors {curpPdfCargando
+                                    ? 'border-institucional-300 bg-institucional-50/60'
+                                    : 'border-slate-300 bg-slate-50'}"
+                                aria-busy={curpPdfCargando}
+                            >
+                                <input
+                                    class="hidden"
+                                    type="file"
+                                    accept="application/pdf,.pdf"
+                                    onchange={cargarCurpPdf}
+                                    bind:this={archivoCurpInput}
+                                />
+                                <button
+                                    class="btn-secundario px-3 py-1.5 text-xs"
+                                    type="button"
+                                    disabled={curpPdfCargando}
+                                    onclick={() => archivoCurpInput?.click()}
+                                >
+                                    {#if curpPdfCargando}
+                                        <Icono
+                                            nombre="sincronizar"
+                                            clase="h-3.5 w-3.5 animate-spin"
+                                        />
+                                    {:else}
+                                        <Icono nombre="subir" clase="h-3.5 w-3.5" />
+                                    {/if}
+                                    {curpPdfCargando ? 'Leyendo CURP…' : 'Subir PDF de CURP'}
+                                </button>
+                                <span class="text-xs text-slate-500">
+                                    Llena nombre, apellidos, fecha de nacimiento y CURP de la víctima.
+                                </span>
+                                {#if curpPdfCargando}
+                                    <span
+                                        class="inline-flex items-center gap-1.5 text-xs font-medium text-institucional-700"
+                                        role="status"
+                                        aria-live="polite"
+                                    >
+                                        <span class="relative flex h-2 w-2" aria-hidden="true">
+                                            <span
+                                                class="absolute inline-flex h-full w-full animate-ping rounded-full bg-institucional-500 opacity-75"
+                                            ></span>
+                                            <span
+                                                class="relative inline-flex h-2 w-2 rounded-full bg-institucional-600"
+                                            ></span>
+                                        </span>
+                                        Extrayendo datos de la CURP…
+                                    </span>
+                                    <div
+                                        class="h-1 w-full overflow-hidden rounded-full bg-institucional-100"
+                                        aria-hidden="true"
+                                    >
+                                        <div
+                                            class="h-full w-1/2 animate-pulse rounded-full bg-institucional-500"
+                                        ></div>
+                                    </div>
+                                {/if}
+                                {#if curpPdfError}
+                                    <p class="w-full text-xs text-rose-600" role="alert">
+                                        {curpPdfError}
+                                    </p>
+                                {/if}
+                            </div>
+                        {/if}
+                        {#if seccion.id === 'solicitante'}
+                            <div class="space-y-4">
+                                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                    {#each ['solicitante', 'cargo', 'dependencia', 'parentesco'] as clave (clave)}
+                                        {@const campo = seccion.campos.find((item) => item.clave === clave)}
+                                        {#if campo}
+                                            <label class="block text-sm">
+                                                <span class="mb-1 block text-xs font-medium text-slate-600">
+                                                    {campo.etiqueta}
+                                                </span>
+                                                {#if campo.tipo === 'select'}
+                                                    <select
+                                                        class="campo"
+                                                        bind:value={formFud[campo.clave]}
+                                                    >
+                                                        <option value="">
+                                                            {campo.placeholder ?? 'Sin especificar'}
+                                                        </option>
+                                                        {#each campo.opciones ?? [] as opcion}
+                                                            <option value={opcion.valor}>
+                                                                {opcion.etiqueta}
+                                                            </option>
+                                                        {/each}
+                                                        {#if formFud[campo.clave] &&
+                                                        !(campo.opciones ?? []).some(
+                                                            (opcion) =>
+                                                                opcion.valor === formFud[campo.clave]
+                                                        )}
+                                                            <option value={formFud[campo.clave]}>
+                                                                {formFud[campo.clave]}
+                                                            </option>
+                                                        {/if}
+                                                    </select>
+                                                {:else}
+                                                    <input
+                                                        class="campo"
+                                                        type="text"
+                                                        autocomplete="off"
+                                                        placeholder={campo.placeholder ?? ''}
+                                                        bind:value={formFud[campo.clave]}
+                                                    />
+                                                {/if}
+                                            </label>
+                                        {/if}
+                                    {/each}
+                                </div>
+                                <div class="rounded-xl border border-slate-200 bg-white">
+                                    <header class="border-b border-slate-200 px-4 py-3">
+                                        <h4 class="text-sm font-semibold text-slate-800">Familiar</h4>
+                                    </header>
+                                    <div class="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+                                        {#each ['nombre_solicitante', 'apellido1_solicitante', 'apellido2_solicitante', 'correo_solicitante', 'movil_solicitante', 'fijo_solicitante', 'CURP_solicitante', 'otro_solicitante'] as clave (clave)}
+                                            {@const campo = seccion.campos.find((item) => item.clave === clave)}
+                                            {#if campo}
+                                                <label class="block text-sm">
+                                                    <span class="mb-1 block text-xs font-medium text-slate-600">
+                                                        {campo.etiqueta}
+                                                    </span>
+                                                    <input
+                                                        class="campo"
+                                                        type="text"
+                                                        autocomplete="off"
+                                                        bind:value={formFud[campo.clave]}
+                                                    />
+                                                </label>
+                                            {/if}
+                                        {/each}
+                                    </div>
+                                </div>
+                            </div>
+                        {:else}
                         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                             {#each seccion.campos as campo (campo.clave)}
                                 {@const soloLectura =
@@ -7481,6 +9039,27 @@
                                                 </option>
                                             {/if}
                                         </select>
+                                    {:else if campo.tipo === 'select'}
+                                        <select
+                                            class="campo {soloLectura
+                                                ? 'bg-slate-100 text-slate-600'
+                                                : ''}"
+                                            disabled={soloLectura}
+                                            bind:value={formFud[campo.clave]}
+                                        >
+                                            <option value="">Sin especificar</option>
+                                            {#each campo.opciones ?? [] as opcion}
+                                                <option value={opcion.valor}>{opcion.etiqueta}</option>
+                                            {/each}
+                                            {#if formFud[campo.clave] &&
+                                            !(campo.opciones ?? []).some(
+                                                (opcion) => opcion.valor === formFud[campo.clave]
+                                            )}
+                                                <option value={formFud[campo.clave]}>
+                                                    {formFud[campo.clave]}
+                                                </option>
+                                            {/if}
+                                        </select>
                                     {:else}
                                         <input
                                             class="campo {soloLectura
@@ -7496,6 +9075,7 @@
                                 </label>
                             {/each}
                         </div>
+                        {/if}
                     </section>
                 {/each}
 
@@ -7642,7 +9222,7 @@
                                 <h4 class="text-xs font-semibold text-slate-500">{sub.titulo}</h4>
                                 <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                                     {#each sub.campos as campo (campo.ruta.join('.'))}
-                                        {@render campoJsonConfig('agresor', campo)}
+                                        {@render campoJsonConfig('agresor', campo, true)}
                                     {/each}
                                 </div>
                             </div>
@@ -7669,12 +9249,53 @@
                         </p>
                     {:else}
                         {#each SECCIONES_GRUPOS as sub (sub.titulo)}
-                            <div class="space-y-3 border-t border-slate-100 pt-4 first:border-t-0 first:pt-0">
-                                <h4 class="text-xs font-semibold text-slate-500">{sub.titulo}</h4>
-                                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                                    {#each sub.campos as campo (campo.ruta.join('.'))}
-                                        {@render campoJsonConfig('grupos', campo)}
-                                    {/each}
+                            <div
+                                class="grid gap-3 border-t border-slate-100 pt-4 first:border-t-0 first:pt-0 md:grid-cols-[minmax(10rem,0.28fr)_minmax(0,1fr)] md:gap-6"
+                            >
+                                <h4 class="text-xs font-semibold text-slate-700 md:pt-4">{sub.titulo}</h4>
+                                <div class="rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+                                    {#if sub.titulo === 'Niña, niño o adolescente'}
+                                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                            {@render campoJsonConfig('grupos', sub.campos[0], false)}
+                                            {@render campoJsonConfig('grupos', sub.campos[1], false)}
+                                            {@render campoJsonConfig('grupos', sub.campos[2], false)}
+                                            <div class="sm:col-span-2 lg:col-span-3">
+                                                {@render campoJsonConfig('grupos', sub.campos[3], false)}
+                                            </div>
+                                        </div>
+                                    {:else if sub.titulo === 'Violencia contra las mujeres'}
+                                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                            {@render campoJsonConfig('grupos', sub.campos[0], false)}
+                                            <div class="sm:col-span-1 lg:col-span-2">
+                                                {@render campoJsonConfig('grupos', sub.campos[1], false)}
+                                            </div>
+                                        </div>
+                                    {:else if sub.titulo === 'Persona adulta mayor'}
+                                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                            {@render campoJsonConfig('grupos', sub.campos[0], false)}
+                                            {@render campoJsonConfig('grupos', sub.campos[1], false)}
+                                            {@render campoJsonConfig('grupos', sub.campos[2], false)}
+                                            <div class="sm:col-span-2 lg:col-span-3">
+                                                {@render campoJsonConfig('grupos', sub.campos[3], false)}
+                                            </div>
+                                        </div>
+                                    {:else if sub.titulo === 'Persona migrante'}
+                                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                            {@render campoJsonConfig('grupos', sub.campos[0], false)}
+                                            {@render campoJsonConfig('grupos', sub.campos[1], false)}
+                                            {@render campoJsonConfig('grupos', sub.campos[2], false)}
+                                            {@render campoJsonConfig('grupos', sub.campos[3], false)}
+                                            <div class="sm:col-span-1 lg:col-span-2">
+                                                {@render campoJsonConfig('grupos', sub.campos[4], false)}
+                                            </div>
+                                        </div>
+                                    {:else}
+                                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                            {#each sub.campos as campo (campo.ruta.join('.'))}
+                                                {@render campoJsonConfig('grupos', campo, campo.tipo === 'textarea')}
+                                            {/each}
+                                        </div>
+                                    {/if}
                                 </div>
                             </div>
                         {/each}
@@ -7863,11 +9484,41 @@
                         {#each SECCIONES_CONTEXTO as sub (sub.titulo)}
                             <div class="space-y-3 border-t border-slate-100 pt-4 first:border-t-0 first:pt-0">
                                 <h4 class="text-xs font-semibold text-slate-500">{sub.titulo}</h4>
-                                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                                    {#each sub.campos as campo (campo.ruta.join('.'))}
-                                        {@render campoJsonConfig('contexto', campo)}
-                                    {/each}
-                                </div>
+                                {#if sub.titulo === 'Vivienda'}
+                                    <div class="space-y-3">
+                                        {@render campoParContexto('Tipo', sub.campos[0], sub.campos[1])}
+                                        {@render campoParContexto('Tenencia', sub.campos[2], sub.campos[3])}
+                                        {@render campoParContexto('Servicios', sub.campos[4], sub.campos[5])}
+                                    </div>
+                                {:else if sub.titulo === 'Construcción'}
+                                    <div class="space-y-3">
+                                        {@render campoParContexto('Techo', sub.campos[0], sub.campos[1])}
+                                        {@render campoParContexto('Piso', sub.campos[2], sub.campos[3])}
+                                        {@render campoParContexto('Paredes', sub.campos[4], sub.campos[5])}
+                                        <div class="rounded-lg border border-slate-200 p-3">
+                                            <h5 class="mb-2 text-xs font-semibold text-slate-600">Otros</h5>
+                                            <div class="grid gap-3 sm:grid-cols-2">
+                                                {@render campoJsonConfig('contexto', sub.campos[6], false)}
+                                                {@render campoJsonConfig('contexto', sub.campos[7], false)}
+                                                {@render campoJsonConfig('contexto', sub.campos[8], false)}
+                                            </div>
+                                        </div>
+                                    </div>
+                                {:else if sub.titulo === 'Mobiliario'}
+                                    <div class="rounded-lg border border-slate-200 p-3">
+                                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                                            {#each sub.campos as campo (campo.ruta.join('.'))}
+                                                {@render campoJsonConfig('contexto', campo, false)}
+                                            {/each}
+                                        </div>
+                                    </div>
+                                {:else}
+                                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                        {#each sub.campos as campo (campo.ruta.join('.'))}
+                                            {@render campoJsonConfig('contexto', campo, true)}
+                                        {/each}
+                                    </div>
+                                {/if}
                                 {#if sub.campos.some((campo) => campo.ruta[0] === 'opc1')}
                                     <div class="space-y-4 rounded-lg border border-slate-200 p-3">
                                         <div class="space-y-2">
@@ -8991,6 +10642,42 @@
                                     </button>
                                 </div>
                             {/if}
+                            <div class="space-y-2 border-t border-slate-100 pt-3">
+                                <p
+                                    class="text-xs font-semibold uppercase tracking-wide text-slate-500"
+                                >
+                                    Formatos oficiales
+                                </p>
+                                <div
+                                    class="grid gap-2 sm:grid-cols-3"
+                                    role="group"
+                                    aria-label="Formatos oficiales del registro"
+                                >
+                                    {#each FORMATOS_REGISTRO as formato (formato.clave)}
+                                        {@const deshabilitado =
+                                            formatoRegistroDeshabilitado(formato.clave)}
+                                        <button
+                                            type="button"
+                                            class="inline-flex items-center gap-2 text-left text-sm font-medium text-institucional-600 underline-offset-2 hover:text-institucional-700 hover:underline disabled:cursor-not-allowed disabled:text-slate-400 disabled:no-underline"
+                                            disabled={deshabilitado ||
+                                                generandoFormatoReg !== null ||
+                                                guardandoReg}
+                                            title={deshabilitado
+                                                ? motivoFormatoDeshabilitado(formato.clave)
+                                                : `Generar ${formato.etiqueta}`}
+                                            onclick={() =>
+                                                generarFormatoRegistro(formato.clave)}
+                                        >
+                                            <Icono nombre="editar" clase="h-4 w-4 shrink-0" />
+                                            <span>
+                                                {generandoFormatoReg === formato.clave
+                                                    ? 'Generando…'
+                                                    : formato.etiqueta}
+                                            </span>
+                                        </button>
+                                    {/each}
+                                </div>
+                            </div>
                             {#if registroYaGenerado}
                                 <dl
                                     class="grid gap-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs sm:grid-cols-2"
@@ -9262,32 +10949,31 @@
                     <header class="mb-3">
                         <h3 class="text-sm font-semibold text-slate-800">Expediente y asesor</h3>
                         <p class="mt-0.5 text-xs text-slate-500">
-                            Identifique el FUD y el asesor asignado.
+                            {editandoDesId === null
+                                ? 'Se creará un expediente nuevo en FUDs y se asignará el asesor.'
+                                : 'Identifique el FUD y el asesor asignado.'}
                         </p>
                     </header>
                     <div class="grid gap-3 sm:grid-cols-2">
-                        <label class="block text-sm">
-                            <span class="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
-                                ID del FUD
-                                {#if editandoDesId !== null}
+                        {#if editandoDesId !== null}
+                            <label class="block text-sm">
+                                <span class="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
+                                    ID del FUD
                                     <span class="text-[11px] font-normal text-slate-400">
                                         Solo lectura
                                     </span>
-                                {/if}
-                            </span>
-                            <input
-                                class="campo {editandoDesId !== null
-                                    ? 'bg-slate-100 text-slate-600'
-                                    : ''}"
-                                type="text"
-                                inputmode="numeric"
-                                autocomplete="off"
-                                required
-                                readonly={editandoDesId !== null}
-                                placeholder="Ej. 123"
-                                bind:value={formDes.fud_id}
-                            />
-                        </label>
+                                </span>
+                                <input
+                                    class="campo bg-slate-100 text-slate-600"
+                                    type="text"
+                                    inputmode="numeric"
+                                    autocomplete="off"
+                                    required
+                                    readonly
+                                    bind:value={formDes.fud_id}
+                                />
+                            </label>
+                        {/if}
                         <label class="block text-sm">
                             <span class="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
                                 Asesor asignado
@@ -9414,12 +11100,13 @@
                         </label>
                         <label class="block text-sm sm:col-span-2">
                             <span class="mb-1 block text-xs font-medium text-slate-600">
-                                CDI / NUAT / CJA que toca
+                                CDI / NUAT / CJA / TOCA
                             </span>
                             <input
                                 class="campo"
                                 type="text"
                                 autocomplete="off"
+                                required={editandoDesId === null}
                                 bind:value={formDes.cdi_nuat_cja_toca}
                             />
                         </label>
@@ -9453,6 +11140,7 @@
                                 class="campo"
                                 type="text"
                                 autocomplete="off"
+                                required={editandoDesId === null}
                                 bind:value={formDes.victima}
                             />
                         </label>

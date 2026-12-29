@@ -1308,10 +1308,10 @@ const FUD_SELECT: &str = "SELECT (to_jsonb(f) || jsonb_build_object(\
     'asesor_actual', (SELECT a.nombre FROM designaciones d JOIN asesores a ON a.tempid = d.asesor_id \
         WHERE d.fud_id = f.id AND d.status = true ORDER BY d.id DESC LIMIT 1), \
     'total_documentos', (SELECT count(*) FROM documentos doc WHERE doc.fud_id = f.id), \
-    'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR (btrim(COALESCE(f.unico, '')) <> '' AND lower(btrim(COALESCE(b.\"FolioFUD\", ''))) = lower(btrim(f.unico))) \
-        ORDER BY CASE WHEN b.\"id\" = f.id THEN 0 ELSE 1 END, b.\"id_db\" DESC LIMIT 1), \
-    'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR (btrim(COALESCE(f.unico, '')) <> '' AND lower(btrim(COALESCE(b.\"FolioFUD\", ''))) = lower(btrim(f.unico))) \
-        ORDER BY CASE WHEN b.\"id\" = f.id THEN 0 ELSE 1 END, b.\"id_db\" DESC LIMIT 1)\
+    'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id \
+        ORDER BY b.\"id_db\" DESC LIMIT 1), \
+    'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id \
+        ORDER BY b.\"id_db\" DESC LIMIT 1)\
 ))::text FROM fuds f LEFT JOIN users u ON u.id = f.user_id";
 
 async fn listar_fuds(
@@ -1434,10 +1434,10 @@ async fn detalle_fud(estado: &EstadoApp, sesion: &Sesion, id: i64) -> Result<Val
             FROM documentos doc WHERE doc.fud_id = f.id), '[]'::jsonb), \
         'designacion_activa', (SELECT to_jsonb(d) FROM designaciones d \
             WHERE d.fud_id = f.id AND d.status = true ORDER BY d.id DESC LIMIT 1), \
-        'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR (btrim(COALESCE(f.unico, '')) <> '' AND lower(btrim(COALESCE(b.\"FolioFUD\", ''))) = lower(btrim(f.unico))) \
-            ORDER BY CASE WHEN b.\"id\" = f.id THEN 0 ELSE 1 END, b.\"id_db\" DESC LIMIT 1), \
-        'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR (btrim(COALESCE(f.unico, '')) <> '' AND lower(btrim(COALESCE(b.\"FolioFUD\", ''))) = lower(btrim(f.unico))) \
-            ORDER BY CASE WHEN b.\"id\" = f.id THEN 0 ELSE 1 END, b.\"id_db\" DESC LIMIT 1)\
+        'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id \
+            ORDER BY b.\"id_db\" DESC LIMIT 1), \
+        'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id \
+            ORDER BY b.\"id_db\" DESC LIMIT 1)\
     ))::text FROM fuds f LEFT JOIN users u ON u.id = f.user_id WHERE f.id = $1";
     let fila: Option<String> = sqlx::query_scalar(sql)
         .bind(id)
@@ -7020,28 +7020,10 @@ fn enriquecer_fud_offline(
     if !objeto.contains_key("usuario_nombre") {
         objeto.insert("usuario_nombre".into(), Value::Null);
     }
-    let unico = objeto_valor_texto(&objeto, "unico")
-        .map(|valor| valor.trim().to_string())
-        .filter(|valor| !valor.is_empty());
     let registro = leer_cache_registros(conexion)?
         .into_iter()
-        .filter(|registro| {
-            objeto_a_i64(registro, "id") == Some(id)
-                || unico
-                    .as_deref()
-                    .map(|folio| {
-                        objeto_valor_texto(registro, "FolioFUD")
-                            .map(|valor| valor.trim().eq_ignore_ascii_case(folio))
-                            .unwrap_or(false)
-                    })
-                    .unwrap_or(false)
-        })
-        .max_by_key(|registro| {
-            (
-                objeto_a_i64(registro, "id") == Some(id),
-                objeto_a_i64(registro, "id_db").unwrap_or(0),
-            )
-        });
+        .filter(|registro| objeto_a_i64(registro, "id") == Some(id))
+        .max_by_key(|registro| objeto_a_i64(registro, "id_db").unwrap_or(0));
     objeto.insert(
         "registro".into(),
         registro

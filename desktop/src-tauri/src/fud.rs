@@ -12192,6 +12192,101 @@ fn fecha_recibo_dd_mm_yyyy(valor: &str) -> String {
     }
 }
 
+fn separar_miles(valor: i64) -> String {
+    let texto = valor.to_string();
+    let mut salida = String::new();
+    for (indice, caracter) in texto.chars().enumerate() {
+        if indice > 0 && (texto.len() - indice) % 3 == 0 {
+            salida.push(',');
+        }
+        salida.push(caracter);
+    }
+    salida
+}
+
+fn numero_a_letras(valor: i64) -> String {
+    const UNIDADES: [&str; 30] = [
+        "cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
+        "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete",
+        "dieciocho", "diecinueve", "veinte", "veintiuno", "veintidós", "veintitrés",
+        "veinticuatro", "veinticinco", "veintiséis", "veintisiete", "veintiocho",
+        "veintinueve",
+    ];
+    const DECENAS: [&str; 10] = [
+        "", "", "", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta",
+        "noventa",
+    ];
+    const CENTENAS: [&str; 10] = [
+        "", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos",
+        "seiscientos", "setecientos", "ochocientos", "novecientos",
+    ];
+    if valor < 0 {
+        return format!("menos {}", numero_a_letras(-valor));
+    }
+    if valor < 30 {
+        return UNIDADES[valor as usize].to_string();
+    }
+    if valor < 100 {
+        let decena = (valor / 10) as usize;
+        let unidad = valor % 10;
+        if unidad == 0 {
+            return DECENAS[decena].to_string();
+        }
+        return format!("{} y {}", DECENAS[decena], UNIDADES[unidad as usize]);
+    }
+    if valor < 1000 {
+        if valor == 100 {
+            return "cien".to_string();
+        }
+        let centena = (valor / 100) as usize;
+        let resto = valor % 100;
+        if resto == 0 {
+            return CENTENAS[centena].to_string();
+        }
+        return format!("{} {}", CENTENAS[centena], numero_a_letras(resto));
+    }
+    if valor < 1_000_000 {
+        let miles = valor / 1000;
+        let resto = valor % 1000;
+        let prefijo = if miles == 1 {
+            "mil".to_string()
+        } else {
+            format!("{} mil", numero_a_letras(miles))
+        };
+        if resto == 0 {
+            return prefijo;
+        }
+        return format!("{} {}", prefijo, numero_a_letras(resto));
+    }
+    let millones = valor / 1_000_000;
+    let resto = valor % 1_000_000;
+    let prefijo = if millones == 1 {
+        "un millón".to_string()
+    } else {
+        format!("{} millones", numero_a_letras(millones))
+    };
+    if resto == 0 {
+        return prefijo;
+    }
+    format!("{} {}", prefijo, numero_a_letras(resto))
+}
+
+fn monto_recibo(costo: f64) -> String {
+    let centavos = (costo.max(0.0) * 100.0).round() as i64;
+    let pesos = centavos / 100;
+    let resto = centavos % 100;
+    let importe = format!("${}.{:02}", separar_miles(pesos), resto);
+    let letra = if pesos == 0 {
+        "cero".to_string()
+    } else if pesos == 1 {
+        "un".to_string()
+    } else {
+        numero_a_letras(pesos)
+    };
+    let unidad = if pesos == 1 { "peso" } else { "pesos" };
+    format!("{importe} ({letra} {unidad} {resto:02}/100 M.N.)")
+}
+
 fn generar_docx_recibo(
     valores: &std::collections::HashMap<&'static str, String>,
 ) -> Result<Vec<u8>, FudError> {
@@ -12206,19 +12301,57 @@ async fn generar_recibo_histo_ayuda(
 ) -> Result<Value, FudError> {
     sesion.exigir("fud:leer")?;
     let pool = pool_fud(estado).await?;
-    let fila: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT fecha::text, ambito::text FROM histo_ayudas WHERE id = $1 AND estatus = 'Activo'",
+    let fila = sqlx::query(
+        "SELECT h.fecha::text AS fecha, \
+                h.tipo_ayuda::text AS tipo_ayuda, \
+                h.ambito::text AS ambito, \
+                h.folio::bigint AS folio, \
+                h.costo::double precision AS costo, \
+                COALESCE(NULLIF(btrim(h.delegacion), ''), btrim(COALESCE(h.del_otorga, ''))) AS lugar, \
+                COALESCE(to_char(h.created_at, 'HH24:MI'), '') AS hora, \
+                COALESCE(btrim(h.parentesco), '') AS parentesco, \
+                COALESCE(NULLIF(btrim(h.comentario), ''), NULLIF(btrim(h.observaciones), ''), '') AS descripcion, \
+                COALESCE(NULLIF(btrim(regexp_replace(COALESCE(h.nombre, ''), '\\s+', ' ', 'g')), ''), '') AS receptor, \
+                COALESCE( \
+                    NULLIF(btrim(h.nombre_victima), ''), \
+                    NULLIF(btrim(regexp_replace(concat_ws(' ', f.nombre_victima, f.apellido1_victima, f.apellido2_victima), '\\s+', ' ', 'g')), ''), \
+                    COALESCE(NULLIF(btrim(regexp_replace(COALESCE(h.nombre, ''), '\\s+', ' ', 'g')), ''), '') \
+                ) AS victima, \
+                COALESCE(NULLIF(btrim(f.unico), ''), '') AS expediente \
+         FROM histo_ayudas h \
+         LEFT JOIN fuds f ON f.id = h.fud_id \
+         WHERE h.id = $1 AND h.estatus = 'Activo'",
     )
     .bind(id)
     .fetch_optional(&pool)
     .await
     .map_err(error_datos)?;
-    let Some((fecha, ambito)) = fila else {
+    let Some(fila) = fila else {
         return Err(FudError::no_encontrado("Ayuda no encontrada"));
     };
-    let mut valores = std::collections::HashMap::new();
-    valores.insert("id", ambito.unwrap_or_default());
-    valores.insert("fecha", fecha_recibo_dd_mm_yyyy(&fecha.unwrap_or_default()));
+    let texto = |columna: &str| fila.get::<String, _>(columna);
+    let folio = fila.get::<i64, _>("folio");
+    let costo = fila.get::<f64, _>("costo");
+    let mut valores: HashMap<&'static str, String> = HashMap::new();
+    valores.insert("tipo", texto("tipo_ayuda"));
+    valores.insert("ambito", texto("ambito"));
+    valores.insert("victima", texto("victima"));
+    valores.insert("expediente", texto("expediente"));
+    valores.insert("lugar", texto("lugar"));
+    valores.insert("hora", texto("hora"));
+    valores.insert("fecha", fecha_recibo_dd_mm_yyyy(&texto("fecha")));
+    valores.insert("descripcion", texto("descripcion"));
+    valores.insert("receptor", texto("receptor"));
+    valores.insert("parentesco", texto("parentesco"));
+    valores.insert(
+        "folio",
+        if folio > 0 {
+            folio.to_string()
+        } else {
+            String::new()
+        },
+    );
+    valores.insert("costo", monto_recibo(costo));
     let bytes = generar_docx_recibo(&valores)?;
     let nombre = format!("reporte-{id}.docx");
     let Some(ruta) = crate::guardar_bytes_descarga(app, &nombre, &bytes)
@@ -13320,10 +13453,24 @@ mod pruebas_recibo {
     }
 
     #[test]
-    fn sustituye_id_por_ambito_y_fecha_en_recibo() {
-        let mut valores = std::collections::HashMap::new();
-        valores.insert("id", "CA IZM".to_string());
-        valores.insert("fecha", "09/02/2026".to_string());
+    fn genera_recibo_de_ayuda_mental_psicologica() {
+        let mut valores: HashMap<&'static str, String> = HashMap::new();
+        for (clave, valor) in [
+            ("tipo", "MENTAL"),
+            ("ambito", "Psicológico"),
+            ("victima", "XIMENA NICOLE REYES HERNANDEZ"),
+            ("expediente", "00005926/2026"),
+            ("lugar", "CA PUE"),
+            ("hora", "11:13"),
+            ("fecha", "24/12/2026"),
+            ("descripcion", "TERAPIA PSICOLÓGICA SIN COSTO"),
+            ("receptor", "MELISSA HERNANDEZ MARTINEZ"),
+            ("parentesco", "VÍCTIMA INDIRECTA/MADRE"),
+            ("folio", "1529"),
+            ("costo", "$0.00 (cero pesos 00/100 M.N.)"),
+        ] {
+            valores.insert(clave, valor.to_string());
+        }
         let bytes = generar_docx_recibo(&valores).expect("debe generar el recibo");
         let mut archivo =
             zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("docx válido");
@@ -13333,11 +13480,34 @@ mod pruebas_recibo {
             .expect("debe incluir document.xml")
             .read_to_string(&mut xml)
             .expect("debe leer document.xml");
-        assert!(xml.contains("CA IZM"));
-        assert!(xml.contains("09/02/2026"));
-        assert!(!xml.contains("${id}"));
-        assert!(!xml.contains("${fecha}"));
-        assert!(!xml.contains("2026-02-09"));
+        for esperado in [
+            "MENTAL",
+            "Psicológico",
+            "XIMENA NICOLE REYES HERNANDEZ",
+            "00005926/2026",
+            "CA PUE",
+            "11:13",
+            "24/12/2026",
+            "TERAPIA PSICOLÓGICA SIN COSTO",
+            "MELISSA HERNANDEZ MARTINEZ",
+            "VÍCTIMA INDIRECTA/MADRE",
+            "1529",
+            "$0.00 (cero pesos 00/100 M.N.)",
+        ] {
+            assert!(xml.contains(esperado), "falta {esperado}");
+        }
+        assert!(!xml.contains("${"), "quedaron marcadores sin sustituir");
+        assert!(!xml.contains("JULIO GASPAR HORTA"));
+        assert!(!xml.contains("DERECHOS SEXUALES Y REPRODUCTIVOS"));
+    }
+
+    #[test]
+    fn formatea_monto_recibo() {
+        assert_eq!(monto_recibo(0.0), "$0.00 (cero pesos 00/100 M.N.)");
+        assert_eq!(
+            monto_recibo(1234.56),
+            "$1,234.56 (mil doscientos treinta y cuatro pesos 56/100 M.N.)"
+        );
     }
 
     #[test]

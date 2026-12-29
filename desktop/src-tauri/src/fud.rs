@@ -1308,10 +1308,10 @@ const FUD_SELECT: &str = "SELECT (to_jsonb(f) || jsonb_build_object(\
     'asesor_actual', (SELECT a.nombre FROM designaciones d JOIN asesores a ON a.tempid = d.asesor_id \
         WHERE d.fud_id = f.id AND d.status = true ORDER BY d.id DESC LIMIT 1), \
     'total_documentos', (SELECT count(*) FROM documentos doc WHERE doc.fud_id = f.id), \
-    'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR b.\"FolioFUD\" = f.unico \
-        ORDER BY (b.\"id\" = f.id) DESC, b.\"id_db\" DESC LIMIT 1), \
-    'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR b.\"FolioFUD\" = f.unico \
-        ORDER BY (b.\"id\" = f.id) DESC, b.\"id_db\" DESC LIMIT 1)\
+    'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR (btrim(COALESCE(f.unico, '')) <> '' AND lower(btrim(COALESCE(b.\"FolioFUD\", ''))) = lower(btrim(f.unico))) \
+        ORDER BY CASE WHEN b.\"id\" = f.id THEN 0 ELSE 1 END, b.\"id_db\" DESC LIMIT 1), \
+    'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR (btrim(COALESCE(f.unico, '')) <> '' AND lower(btrim(COALESCE(b.\"FolioFUD\", ''))) = lower(btrim(f.unico))) \
+        ORDER BY CASE WHEN b.\"id\" = f.id THEN 0 ELSE 1 END, b.\"id_db\" DESC LIMIT 1)\
 ))::text FROM fuds f LEFT JOIN users u ON u.id = f.user_id";
 
 async fn listar_fuds(
@@ -1434,10 +1434,10 @@ async fn detalle_fud(estado: &EstadoApp, sesion: &Sesion, id: i64) -> Result<Val
             FROM documentos doc WHERE doc.fud_id = f.id), '[]'::jsonb), \
         'designacion_activa', (SELECT to_jsonb(d) FROM designaciones d \
             WHERE d.fud_id = f.id AND d.status = true ORDER BY d.id DESC LIMIT 1), \
-        'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR b.\"FolioFUD\" = f.unico \
-            ORDER BY (b.\"id\" = f.id) DESC, b.\"id_db\" DESC LIMIT 1), \
-        'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR b.\"FolioFUD\" = f.unico \
-            ORDER BY (b.\"id\" = f.id) DESC, b.\"id_db\" DESC LIMIT 1)\
+        'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR (btrim(COALESCE(f.unico, '')) <> '' AND lower(btrim(COALESCE(b.\"FolioFUD\", ''))) = lower(btrim(f.unico))) \
+            ORDER BY CASE WHEN b.\"id\" = f.id THEN 0 ELSE 1 END, b.\"id_db\" DESC LIMIT 1), \
+        'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR (btrim(COALESCE(f.unico, '')) <> '' AND lower(btrim(COALESCE(b.\"FolioFUD\", ''))) = lower(btrim(f.unico))) \
+            ORDER BY CASE WHEN b.\"id\" = f.id THEN 0 ELSE 1 END, b.\"id_db\" DESC LIMIT 1)\
     ))::text FROM fuds f LEFT JOIN users u ON u.id = f.user_id WHERE f.id = $1";
     let fila: Option<String> = sqlx::query_scalar(sql)
         .bind(id)
@@ -7021,7 +7021,8 @@ fn enriquecer_fud_offline(
         objeto.insert("usuario_nombre".into(), Value::Null);
     }
     let unico = objeto_valor_texto(&objeto, "unico")
-        .filter(|valor| !valor.trim().is_empty());
+        .map(|valor| valor.trim().to_string())
+        .filter(|valor| !valor.is_empty());
     let registro = leer_cache_registros(conexion)?
         .into_iter()
         .filter(|registro| {
@@ -7029,7 +7030,9 @@ fn enriquecer_fud_offline(
                 || unico
                     .as_deref()
                     .map(|folio| {
-                        objeto_valor_texto(registro, "FolioFUD").as_deref() == Some(folio)
+                        objeto_valor_texto(registro, "FolioFUD")
+                            .map(|valor| valor.trim().eq_ignore_ascii_case(folio))
+                            .unwrap_or(false)
                     })
                     .unwrap_or(false)
         })
@@ -18201,6 +18204,24 @@ mod pruebas {
         )
         .unwrap();
         assert_eq!(por_unico["fud_id"], fud_id);
+    }
+
+    #[test]
+    fn fud_sin_unico_no_toma_registro_de_folio_vacio() {
+        let conexion = conexion_prueba();
+        let mut fud = Map::new();
+        fud.insert("unico".into(), json!(""));
+        fud.insert("nombre_victima".into(), json!("Sin único"));
+        guardar_cache(&conexion, "fud", 99, None, &fud).unwrap();
+        let mut registro = Map::new();
+        registro.insert("id".into(), Value::Null);
+        registro.insert("FolioFUD".into(), json!(""));
+        registro.insert("REGISTRO".into(), json!(9));
+        registro.insert("DREGISTRO".into(), json!("2026"));
+        guardar_cache_registro(&conexion, 99, &registro).unwrap();
+        let enriquecido = enriquecer_fud_offline(&conexion, 99, fud).unwrap();
+        assert!(enriquecido.get("registro").map(Value::is_null).unwrap_or(false));
+        assert!(enriquecido.get("registro_clave").map(Value::is_null).unwrap_or(false));
     }
 }
 

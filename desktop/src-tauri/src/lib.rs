@@ -817,19 +817,14 @@ async fn guardar_documento_pa(
         .replace('/', "_")
         .replace('\\', "_");
     let bytes = respuesta.bytes().await.map_err(|error| error.to_string())?;
-    let directorio = app
-        .path()
-        .download_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&directorio).map_err(|error| error.to_string())?;
-    let ruta = directorio.join(if nombre.ends_with(".pdf") {
+    let nombre = if nombre.ends_with(".pdf") {
         nombre
     } else {
         format!("{nombre}.pdf")
-    });
-    std::fs::write(&ruta, &bytes).map_err(|error| error.to_string())?;
-    Ok(ruta.to_string_lossy().to_string())
+    };
+    Ok(guardar_bytes_descarga(&app, &nombre, &bytes)
+        .await?
+        .unwrap_or_default())
 }
 
 fn limpiar_nombre_descarga(nombre: &str) -> String {
@@ -842,20 +837,101 @@ fn limpiar_nombre_descarga(nombre: &str) -> String {
     }
 }
 
-pub(crate) fn guardar_bytes_descarga(
+#[cfg(target_os = "windows")]
+fn dialogo_guardar_archivo(
+    nombre: &str,
+    directorio_inicial: Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetSaveFileNameW, OFN_EXPLORER, OFN_NOCHANGEDIR,
+        OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+
+    const MAX_RUTA: usize = 32_768;
+    let mut buffer: Vec<u16> = vec![0; MAX_RUTA];
+    for (indice, caracter) in nombre.encode_utf16().take(MAX_RUTA - 1).enumerate() {
+        buffer[indice] = caracter;
+    }
+    let titulo: Vec<u16> = "Guardar documento"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let filtro: Vec<u16> = "Todos los archivos\0*.*\0\0".encode_utf16().collect();
+    let directorio = directorio_inicial.map(|ruta| {
+        ruta.to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    });
+    let mut dialogo: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    dialogo.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    dialogo.lpstrFilter = filtro.as_ptr();
+    dialogo.nFilterIndex = 1;
+    dialogo.lpstrFile = buffer.as_mut_ptr();
+    dialogo.nMaxFile = buffer.len() as u32;
+    dialogo.lpstrTitle = titulo.as_ptr();
+    dialogo.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    if let Some(ruta) = directorio.as_ref() {
+        dialogo.lpstrInitialDir = ruta.as_ptr();
+    }
+    let aceptado = unsafe { GetSaveFileNameW(&mut dialogo) };
+    if aceptado == 0 {
+        let error = unsafe { CommDlgExtendedError() };
+        if error == 0 {
+            return Ok(None);
+        }
+        return Err(format!(
+            "No se pudo abrir el diálogo para guardar el documento (código {error:#x})"
+        ));
+    }
+    let longitud = buffer
+        .iter()
+        .position(|&caracter| caracter == 0)
+        .unwrap_or(buffer.len());
+    let ruta = String::from_utf16_lossy(&buffer[..longitud]);
+    if ruta.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(PathBuf::from(ruta)))
+}
+
+pub(crate) async fn guardar_bytes_descarga(
     app: &tauri::AppHandle,
     nombre: &str,
     bytes: &[u8],
-) -> Result<String, String> {
-    let directorio = app
-        .path()
-        .download_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&directorio).map_err(|error| error.to_string())?;
-    let ruta = directorio.join(limpiar_nombre_descarga(nombre));
-    std::fs::write(&ruta, bytes).map_err(|error| error.to_string())?;
-    Ok(ruta.to_string_lossy().to_string())
+) -> Result<Option<String>, String> {
+    let nombre = limpiar_nombre_descarga(nombre);
+    #[cfg(target_os = "windows")]
+    let seleccion = {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let directorio_inicial = app.path().download_dir().ok();
+        std::thread::spawn(move || {
+            let _ = tx.send(dialogo_guardar_archivo(&nombre, directorio_inicial));
+        });
+        rx.await
+            .map_err(|_| "No se pudo abrir el diálogo para guardar el documento".to_string())??
+    };
+    #[cfg(not(target_os = "windows"))]
+    let seleccion = {
+        let directorio = app
+            .path()
+            .download_dir()
+            .or_else(|_| app.path().app_data_dir())
+            .map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(&directorio).map_err(|error| error.to_string())?;
+        Some(directorio.join(&nombre))
+    };
+    let Some(ruta) = seleccion else {
+        return Ok(None);
+    };
+    if let Some(padre) = ruta.parent() {
+        if !padre.as_os_str().is_empty() {
+            std::fs::create_dir_all(padre).map_err(|error| error.to_string())?;
+        }
+    }
+    std::fs::write(&ruta, bytes)
+        .map_err(|error| format!("No se pudo guardar el documento: {error}"))?;
+    Ok(Some(ruta.to_string_lossy().to_string()))
 }
 
 async fn guardar_descarga(
@@ -879,7 +955,9 @@ async fn guardar_descarga(
         .unwrap_or(nombre_predeterminado)
         .to_string();
     let bytes = respuesta.bytes().await.map_err(|error| error.to_string())?;
-    guardar_bytes_descarga(app, &nombre, &bytes)
+    Ok(guardar_bytes_descarga(app, &nombre, &bytes)
+        .await?
+        .unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -1293,7 +1371,9 @@ async fn guardar_archivo_documento(
         if !contenido.is_empty() {
             let predeterminado = format!("documento-{id}");
             let nombre = nombre.as_deref().unwrap_or(&predeterminado);
-            return guardar_bytes_descarga(&app, nombre, contenido);
+            return Ok(guardar_bytes_descarga(&app, nombre, contenido)
+                .await?
+                .unwrap_or_default());
         }
     }
 
@@ -1329,7 +1409,9 @@ async fn guardar_archivo_documento(
          WHERE id = ?1",
         params![&id, bytes.as_ref(), bytes.len() as i64],
     );
-    guardar_bytes_descarga(&app, &nombre, bytes.as_ref())
+    Ok(guardar_bytes_descarga(&app, &nombre, bytes.as_ref())
+        .await?
+        .unwrap_or_default())
 }
 
 #[tauri::command]

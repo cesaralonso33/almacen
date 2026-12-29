@@ -54,6 +54,9 @@ infra/updates/*
 infra/caddy-root.crt
 infra/raiz-interna.crt
 
+# App móvil Flutter (no versionar)
+flutter/
+
 # Sistema
 .DS_Store
 Thumbs.db

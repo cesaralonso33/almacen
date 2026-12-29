@@ -8,11 +8,10 @@
         oncerrar: () => void;
         ancho?: number;
         lateral?: boolean;
-        cerrarFondo?: boolean;
         children: any;
     }
 
-    let { titulo, oncerrar, ancho, lateral = false, cerrarFondo = true, children }: Props = $props();
+    let { titulo, oncerrar, ancho, lateral = false, children }: Props = $props();
 
     const clasePanel = $derived(
         cn(
@@ -32,11 +31,9 @@
 
 <Dialog.Root
     open={true}
-    closeOnEscape={true}
-    closeOnOutsideClick={cerrarFondo}
-    onOpenChange={(abierto) => {
-        if (!abierto) oncerrar();
-    }}
+    closeOnEscape={false}
+    closeOnOutsideClick={false}
+    onOpenChange={() => {}}
 >
     <Dialog.Content mostrarCerrar={false} class={clasePanel} style={estiloPanel}>
         <Dialog.Header

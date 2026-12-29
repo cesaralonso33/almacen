@@ -49,6 +49,8 @@
         id: number;
         unico: string | null;
         folioFUD: string | null;
+        registro: string | null;
+        registro_clave: string | null;
         fecha: string | null;
         nombre_completo: string | null;
         curp: string | null;
@@ -106,6 +108,7 @@
     const COLUMNAS_FUDS = [
         { clave: 'unico', etiqueta: 'Único' },
         { clave: 'folioFUD', etiqueta: 'Folio FUD' },
+        { clave: 'registro', etiqueta: 'Registro' },
         { clave: 'victima', etiqueta: 'Víctima' },
         { clave: 'sexo', etiqueta: 'Sexo' },
         { clave: 'edad', etiqueta: 'Edad' },
@@ -580,7 +583,12 @@
     type FiltrosReg = {
         buscar: string;
         con_registro: string;
-        year: string;
+        info_gob: string;
+        controlr: string;
+        municipio: string;
+        numeroexpediente_desde: string;
+        numeroexpediente_hasta: string;
+        anio_expediente: string;
         tipodevictima: string;
         sexo: string;
     };
@@ -1843,6 +1851,7 @@
     let desBuscar = $state('');
     let desFiltroFudId = $state('');
     let desCargando = $state(false);
+    let exportandoDes = $state(false);
     let desError = $state('');
     let desListo = $state(false);
     let desIniciado = false;
@@ -1873,6 +1882,7 @@
     let regTotal = $state(0);
     let regPagina = $state(1);
     let regCargando = $state(false);
+    let exportandoReg = $state(false);
     let regError = $state('');
     let regListo = $state(false);
     let regIniciado = false;
@@ -1917,8 +1927,10 @@
         app.esAdministrador() ||
             (app.usuario?.roles.some((rol) => rol.trim().toUpperCase() === 'REGISTRO') ?? false)
     );
+    const soloRegistro = $derived(app.esSoloRegistro());
 
     const pestanaVisible: Pestana = $derived.by(() => {
+        if (soloRegistro) return 'registro';
         if (pestanaActiva === 'designaciones' && !app.permiso('designaciones:leer')) return 'fuds';
         if (pestanaActiva === 'asesores' && !app.permiso('asesores:leer')) return 'fuds';
         if (
@@ -2056,7 +2068,21 @@
         const lista: string[] = [];
         if (filtros.con_registro === 'true') lista.push('Con registro');
         if (filtros.con_registro === 'false') lista.push('Sin registro');
-        if (filtros.year) lista.push(`Año: ${filtros.year}`);
+        if (filtros.info_gob) lista.push(`INFO_GOB: ${filtros.info_gob}`);
+        if (filtros.controlr) lista.push(`CONTROLR: ${filtros.controlr}`);
+        if (filtros.municipio) lista.push(`Municipio: ${filtros.municipio}`);
+        if (filtros.numeroexpediente_desde && filtros.numeroexpediente_hasta) {
+            lista.push(
+                `No. expediente: ${filtros.numeroexpediente_desde}–${filtros.numeroexpediente_hasta}`
+            );
+        } else if (filtros.numeroexpediente_desde) {
+            lista.push(`No. expediente desde: ${filtros.numeroexpediente_desde}`);
+        } else if (filtros.numeroexpediente_hasta) {
+            lista.push(`No. expediente hasta: ${filtros.numeroexpediente_hasta}`);
+        }
+        if (filtros.anio_expediente) {
+            lista.push(`Año de expediente: ${filtros.anio_expediente}`);
+        }
         if (filtros.tipodevictima) {
             const etiquetas: Record<string, string> = {
                 '1': 'Víctima Directa',
@@ -2207,6 +2233,13 @@
     onMount(() => {
         cargarColumnasGuardadas();
         cargarFiltrosGuardados();
+        if (soloRegistro) {
+            pestanaActiva = 'registro';
+            regIniciado = true;
+            void cargarEstadoFud();
+            void cargarRegistros();
+            return;
+        }
         fudIniciado = true;
         void cargarEstadoFud();
         void cargarFuds(false);
@@ -2661,7 +2694,18 @@
     }
 
     function filtrosRegVacios(): FiltrosReg {
-        return { buscar: '', con_registro: '', year: '', tipodevictima: '', sexo: '' };
+        return {
+            buscar: '',
+            con_registro: '',
+            info_gob: '',
+            controlr: '',
+            municipio: '',
+            numeroexpediente_desde: '',
+            numeroexpediente_hasta: '',
+            anio_expediente: '',
+            tipodevictima: '',
+            sexo: ''
+        };
     }
 
     function fechaFiltroValida(valor: string): boolean {
@@ -2735,9 +2779,16 @@
     }
 
     function normalizarFiltrosReg(filtros: FiltrosReg): FiltrosReg {
-        const year = filtros.year.trim();
-        const anio =
-            /^\d{4}$/.test(year) && Number(year) >= 2000 && Number(year) <= 2099 ? year : '';
+        const anioFiltro = (valor: string): string => {
+            const texto = valor.trim();
+            return /^\d{4}$/.test(texto) && Number(texto) >= 2000 && Number(texto) <= 2099
+                ? texto
+                : '';
+        };
+        const numeroFiltro = (valor: string): string => {
+            const texto = valor.trim();
+            return /^\d+$/.test(texto) ? String(Number(texto)) : '';
+        };
         const tipo = ['1', '2', '3'].includes(filtros.tipodevictima.trim())
             ? filtros.tipodevictima.trim()
             : '';
@@ -2745,7 +2796,12 @@
         return {
             buscar: filtros.buscar.trim(),
             con_registro: booleanoFiltro(filtros.con_registro),
-            year: anio,
+            info_gob: filtros.info_gob.trim(),
+            controlr: anioFiltro(filtros.controlr),
+            municipio: filtros.municipio.trim(),
+            numeroexpediente_desde: numeroFiltro(filtros.numeroexpediente_desde),
+            numeroexpediente_hasta: numeroFiltro(filtros.numeroexpediente_hasta),
+            anio_expediente: anioFiltro(filtros.anio_expediente),
             tipodevictima: tipo,
             sexo
         };
@@ -2902,14 +2958,33 @@
     }
 
     function validarFiltrosReg(): string | null {
-        const year = filtrosReg.year.trim();
-        if (!year) return null;
-        if (!/^\d{4}$/.test(year)) {
-            return 'Seleccione un año válido de 4 dígitos.';
+        for (const [etiqueta, valor] of [
+            ['CONTROLR', filtrosReg.controlr],
+            ['Año de expediente', filtrosReg.anio_expediente]
+        ]) {
+            const anio = valor.trim();
+            if (!anio) continue;
+            if (!/^\d{4}$/.test(anio)) {
+                return `Seleccione un ${etiqueta} válido de 4 dígitos.`;
+            }
+            const numero = Number(anio);
+            if (!Number.isInteger(numero) || numero < 2000 || numero > 2099) {
+                return `El ${etiqueta} debe estar entre 2000 y 2099.`;
+            }
         }
-        const numero = Number(year);
-        if (!Number.isInteger(numero) || numero < 2000 || numero > 2099) {
-            return 'El año debe estar entre 2000 y 2099.';
+        for (const [etiqueta, valor] of [
+            ['No. expediente desde', filtrosReg.numeroexpediente_desde],
+            ['No. expediente hasta', filtrosReg.numeroexpediente_hasta]
+        ]) {
+            const numero = valor.trim();
+            if (numero && !/^\d+$/.test(numero)) {
+                return `${etiqueta} debe ser un número entero mayor o igual a 0.`;
+            }
+        }
+        const desde = filtrosReg.numeroexpediente_desde.trim();
+        const hasta = filtrosReg.numeroexpediente_hasta.trim();
+        if (desde && hasta && Number(desde) > Number(hasta)) {
+            return 'El rango de No. expediente no es válido: el valor inicial supera al final.';
         }
         return null;
     }
@@ -2994,7 +3069,18 @@
         const filtros = normalizarFiltrosReg(filtrosReg);
         if (filtros.buscar) parametros.set('buscar', filtros.buscar);
         if (filtros.con_registro) parametros.set('con_registro', filtros.con_registro);
-        if (filtros.year) parametros.set('year', filtros.year);
+        if (filtros.info_gob) parametros.set('info_gob', filtros.info_gob);
+        if (filtros.controlr) parametros.set('controlr', filtros.controlr);
+        if (filtros.municipio) parametros.set('municipio', filtros.municipio);
+        if (filtros.numeroexpediente_desde) {
+            parametros.set('numeroexpediente_desde', filtros.numeroexpediente_desde);
+        }
+        if (filtros.numeroexpediente_hasta) {
+            parametros.set('numeroexpediente_hasta', filtros.numeroexpediente_hasta);
+        }
+        if (filtros.anio_expediente) {
+            parametros.set('anio_expediente', filtros.anio_expediente);
+        }
         if (filtros.tipodevictima) parametros.set('tipodevictima', filtros.tipodevictima);
         if (filtros.sexo) parametros.set('sexo', filtros.sexo);
         parametros.set('pagina', String(regPagina));
@@ -3099,10 +3185,13 @@
                 : typeof edadCruda === 'string' && edadCruda.trim()
                   ? edadCruda.trim()
                   : null;
+        const registro = texto('registro');
         return {
             id: Number(crudo.id),
             unico: texto('unico') || null,
             folioFUD: texto('folioFUD') || null,
+            registro: registro && registro !== '0' ? registro : null,
+            registro_clave: texto('registro_clave') || null,
             fecha: texto('fecha') || null,
             nombre_completo: nombre || null,
             curp: curp || null,
@@ -3255,11 +3344,8 @@
                 `/api/v1/fuds/${fila.id}/pdf`,
                 {}
             );
-            app.avisar(
-                respuesta.ruta
-                    ? `PDF guardado en ${respuesta.ruta}`
-                    : 'PDF del FUD generado'
-            );
+            if (!respuesta.ruta) return;
+            app.avisar(`PDF guardado en ${respuesta.ruta}`);
         } catch (error) {
             app.avisar(String(error), 'error');
         } finally {
@@ -4621,6 +4707,7 @@
                 .filter(Boolean)
                 .join(' ')
                 .trim();
+        formHist.nombre = nombre;
         formHist.nombre_victima = nombre;
         formHist.sexo = normalizarSexoHist(fud.sexo_victima);
         formHist.edad =
@@ -4795,11 +4882,8 @@
                 `/api/v1/histo-ayudas/${id}/recibo`,
                 {}
             );
-            app.avisar(
-                respuesta.ruta
-                    ? `Recibo guardado en ${respuesta.ruta}`
-                    : 'Recibo generado'
-            );
+            if (!respuesta.ruta) return;
+            app.avisar(`Recibo guardado en ${respuesta.ruta}`);
         } catch (error) {
             app.avisar(String(error), 'error');
         } finally {
@@ -4894,17 +4978,56 @@
                 `/api/v1/designaciones/${id}/word`,
                 {}
             );
-            app.avisar(
-                respuesta.ruta
-                    ? `Formato Word guardado en ${respuesta.ruta}`
-                    : 'Formato Word de la designación generado'
-            );
+            if (!respuesta.ruta) return;
+            app.avisar(`Formato Word guardado en ${respuesta.ruta}`);
             await cargarEstadoFud();
             await cargarDesignaciones(false);
         } catch (error) {
             app.avisar(String(error), 'error');
         } finally {
             generandoWordDesId = null;
+        }
+    }
+
+    async function exportarDesignaciones() {
+        if (exportandoDes) return;
+        exportandoDes = true;
+        try {
+            const parametros = construirParametrosDesignaciones();
+            parametros.delete('pagina');
+            parametros.delete('tamano');
+            const consulta = parametros.toString();
+            const respuesta = await api<{ ok: boolean; nombre: string; ruta: string }>(
+                'GET',
+                `/api/v1/designaciones/exportar${consulta ? `?${consulta}` : ''}`
+            );
+            if (!respuesta.ruta) return;
+            app.avisar(`Excel guardado en ${respuesta.ruta}`);
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            exportandoDes = false;
+        }
+    }
+
+    async function exportarRegistros() {
+        if (exportandoReg) return;
+        exportandoReg = true;
+        try {
+            const parametros = construirParametrosRegistros();
+            parametros.delete('pagina');
+            parametros.delete('tamano');
+            const consulta = parametros.toString();
+            const respuesta = await api<{ ok: boolean; nombre: string; ruta: string }>(
+                'GET',
+                `/api/v1/registros/exportar${consulta ? `?${consulta}` : ''}`
+            );
+            if (!respuesta.ruta) return;
+            app.avisar(`Excel guardado en ${respuesta.ruta}`);
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            exportandoReg = false;
         }
     }
 
@@ -4984,6 +5107,8 @@
         const hoy = fechaHoy();
         formDes.fecha = hoy;
         formDes.fecha_recepcion_saj = hoy;
+        formDes.autoridad_respuesta = 'SUBDIRECTORA DE ASESORÍA JURÍDICA';
+        formDes.firmado_por = 'SILVIA OLVERA DÍAZ';
         modalDes = true;
         void cargarEstadoFud();
         await cargarAsesoresActivos();
@@ -5110,6 +5235,14 @@
         const base = textoRegistro.padStart(5, '0');
         const dregistro = textoValor(fila.DREGISTRO).trim();
         return dregistro ? `${base}/${dregistro}` : base;
+    }
+
+    function formatearRegistroFud(fila: FilaFud): string {
+        const registro = (fila.registro ?? '').trim();
+        if (!registro || registro === '0') return '—';
+        const base = registro.padStart(5, '0');
+        const clave = (fila.registro_clave ?? '').trim();
+        return clave ? `${base}/${clave}` : base;
     }
 
     function formatearTipoVictima(valor: ValorRegistro): string {
@@ -5475,11 +5608,8 @@
                 `/api/v1/registros/${editandoRegId}/formato/${clave}`,
                 {}
             );
-            app.avisar(
-                respuesta.ruta
-                    ? `Formato "${formato.etiqueta}" guardado en ${respuesta.ruta}`
-                    : `Formato "${formato.etiqueta}" generado`
-            );
+            if (!respuesta.ruta) return;
+            app.avisar(`Formato "${formato.etiqueta}" guardado en ${respuesta.ruta}`);
         } catch (error) {
             errorFormularioReg = String(error);
             app.avisar(errorFormularioReg, 'error');
@@ -5633,22 +5763,24 @@
 
     <div class="border-b border-slate-200">
         <div class="-mb-px flex gap-1 overflow-x-auto" role="tablist" aria-label="Secciones de FUDs">
-            <button
-                type="button"
-                role="tab"
-                id="tab-fuds"
-                aria-selected={pestanaVisible === 'fuds'}
-                aria-controls="panel-fuds"
-                class="inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition {pestanaVisible ===
-                'fuds'
-                    ? 'border-institucional-500 text-institucional-700'
-                    : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'}"
-                onclick={() => cambiarPestana('fuds')}
-            >
-                <Icono nombre="documento" clase="h-4 w-4" />
-                FUDs
-            </button>
-            {#if app.permiso('designaciones:leer')}
+            {#if !soloRegistro}
+                <button
+                    type="button"
+                    role="tab"
+                    id="tab-fuds"
+                    aria-selected={pestanaVisible === 'fuds'}
+                    aria-controls="panel-fuds"
+                    class="inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition {pestanaVisible ===
+                    'fuds'
+                        ? 'border-institucional-500 text-institucional-700'
+                        : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'}"
+                    onclick={() => cambiarPestana('fuds')}
+                >
+                    <Icono nombre="documento" clase="h-4 w-4" />
+                    FUDs
+                </button>
+            {/if}
+            {#if !soloRegistro && app.permiso('designaciones:leer')}
                 <button
                     type="button"
                     role="tab"
@@ -5665,7 +5797,7 @@
                     Designaciones
                 </button>
             {/if}
-            {#if app.permiso('asesores:leer')}
+            {#if !soloRegistro && app.permiso('asesores:leer')}
                 <button
                     type="button"
                     role="tab"
@@ -5699,7 +5831,7 @@
                     Registro
                 </button>
             {/if}
-            {#if app.permiso('fud:leer')}
+            {#if !soloRegistro && app.permiso('fud:leer')}
                 <button
                     type="button"
                     role="tab"
@@ -6150,11 +6282,12 @@
                 </div>
             {:else}
                 <div class="hidden max-h-[64vh] overflow-auto md:block">
-                    <table class="tabla min-w-[1120px]">
+                    <table class="tabla min-w-[1180px]">
                         <thead>
                             <tr>
                                 {#if columnasFuds.unico}<th>Único</th>{/if}
                                 {#if columnasFuds.folioFUD}<th>Folio FUD</th>{/if}
+                                {#if columnasFuds.registro}<th>Registro</th>{/if}
                                 {#if columnasFuds.victima}<th>Víctima</th>{/if}
                                 {#if columnasFuds.sexo}<th>Sexo</th>{/if}
                                 {#if columnasFuds.edad}<th>Edad</th>{/if}
@@ -6193,6 +6326,13 @@
                                             class="whitespace-nowrap font-mono text-xs text-slate-700"
                                         >
                                             {fila.folioFUD || '—'}
+                                        </td>
+                                    {/if}
+                                    {#if columnasFuds.registro}
+                                        <td
+                                            class="whitespace-nowrap font-mono text-xs text-slate-700"
+                                        >
+                                            {formatearRegistroFud(fila)}
                                         </td>
                                     {/if}
                                     {#if columnasFuds.victima}
@@ -6353,6 +6493,10 @@
                                 <div>
                                     <dt class="text-slate-500">Fecha</dt>
                                     <dd class="text-slate-700">{formatearFechaCorta(fila.fecha)}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Registro</dt>
+                                    <dd class="text-slate-700">{formatearRegistroFud(fila)}</dd>
                                 </div>
                                 <div>
                                     <dt class="text-slate-500">Sexo</dt>
@@ -6589,6 +6733,17 @@
                         disabled={desCargando}
                         onclick={() => cargarDesignaciones()}
                     />
+                    {#if app.permiso('designaciones:leer')}
+                        <button
+                            class="btn-secundario px-2.5 py-1.5 text-xs"
+                            type="button"
+                            disabled={exportandoDes || desCargando}
+                            onclick={exportarDesignaciones}
+                        >
+                            <Icono nombre="descargar" clase="h-3.5 w-3.5" />
+                            Exportar
+                        </button>
+                    {/if}
                     {#if app.permiso('designaciones:crear')}
                         <button
                             class="btn-primario ml-1 px-3 py-1.5 text-xs"
@@ -7207,6 +7362,17 @@
                         disabled={regCargando}
                         onclick={() => cargarRegistros()}
                     />
+                    {#if perfilRegistro && app.permiso('registros:leer')}
+                        <button
+                            class="btn-secundario px-2.5 py-1.5 text-xs"
+                            type="button"
+                            disabled={exportandoReg || regCargando}
+                            onclick={exportarRegistros}
+                        >
+                            <Icono nombre="descargar" clase="h-3.5 w-3.5" />
+                            Exportar
+                        </button>
+                    {/if}
                 </div>
             </div>
 
@@ -7261,14 +7427,70 @@
                             </select>
                         </label>
                         <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
-                            Año
-                            <select class="campo py-1.5 text-sm" bind:value={filtrosReg.year}>
+                            INFO_GOB
+                            <input
+                                class="campo py-1.5 text-sm"
+                                type="text"
+                                placeholder="Ej. ENE"
+                                bind:value={filtrosReg.info_gob}
+                            />
+                        </label>
+                        <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                            CONTROLR
+                            <select class="campo py-1.5 text-sm" bind:value={filtrosReg.controlr}>
                                 <option value="">Todos</option>
                                 {#each ANIOS_REGISTRO as anio}
                                     <option value={anio}>{anio}</option>
                                 {/each}
-                                {#if filtrosReg.year && !ANIOS_REGISTRO.includes(filtrosReg.year)}
-                                    <option value={filtrosReg.year}>{filtrosReg.year}</option>
+                                {#if filtrosReg.controlr && !ANIOS_REGISTRO.includes(filtrosReg.controlr)}
+                                    <option value={filtrosReg.controlr}>{filtrosReg.controlr}</option>
+                                {/if}
+                            </select>
+                        </label>
+                        <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                            Municipio
+                            <input
+                                class="campo py-1.5 text-sm"
+                                type="text"
+                                bind:value={filtrosReg.municipio}
+                            />
+                        </label>
+                        <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                            No. expediente desde
+                            <input
+                                class="campo py-1.5 text-sm"
+                                type="number"
+                                min="0"
+                                step="1"
+                                inputmode="numeric"
+                                bind:value={filtrosReg.numeroexpediente_desde}
+                            />
+                        </label>
+                        <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                            No. expediente hasta
+                            <input
+                                class="campo py-1.5 text-sm"
+                                type="number"
+                                min="0"
+                                step="1"
+                                inputmode="numeric"
+                                bind:value={filtrosReg.numeroexpediente_hasta}
+                            />
+                        </label>
+                        <label class="flex flex-col gap-1 text-xs font-medium text-slate-700">
+                            Año de expediente
+                            <select
+                                class="campo py-1.5 text-sm"
+                                bind:value={filtrosReg.anio_expediente}
+                            >
+                                <option value="">Todos</option>
+                                {#each ANIOS_REGISTRO as anio}
+                                    <option value={anio}>{anio}</option>
+                                {/each}
+                                {#if filtrosReg.anio_expediente && !ANIOS_REGISTRO.includes(filtrosReg.anio_expediente)}
+                                    <option value={filtrosReg.anio_expediente}>
+                                        {filtrosReg.anio_expediente}
+                                    </option>
                                 {/if}
                             </select>
                         </label>

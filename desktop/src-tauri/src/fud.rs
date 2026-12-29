@@ -15,6 +15,7 @@ use base64::Engine as _;
 use chrono::{Datelike, Local, NaiveDate, Utc};
 use hmac::{Hmac, Mac};
 use rusqlite::{params, Connection, OptionalExtension};
+use rust_xlsxwriter::{Format, Workbook};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -131,6 +132,10 @@ fn error_datos(error: sqlx::Error) -> FudError {
         }
         _ => FudError::from(error),
     }
+}
+
+fn error_excel(error: rust_xlsxwriter::XlsxError) -> FudError {
+    FudError::interno(format!("No se pudo generar el Excel: {error}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -313,28 +318,65 @@ async fn siguiente_id(conn: &mut PgConnection, tabla: &str) -> Result<i64, sqlx:
         .await
 }
 
-async fn usuario_fud(pool: &PgPool, sesion: &Sesion) -> Result<i64, FudError> {
-    let correo = sesion
-        .correo
-        .trim()
-        .to_string();
+fn identidad_usuario_fud(sesion: &Sesion) -> Result<(String, String), FudError> {
+    let correo = sesion.correo.trim().to_lowercase();
     if correo.is_empty() {
         return Err(FudError::inprocesable(
             "El usuario de la sesión no tiene correo para identificarlo en la base FUD",
         ));
     }
-    let id: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM users WHERE lower(email) = lower($1) ORDER BY id LIMIT 1",
+    let nombre = sesion.nombre.trim();
+    let nombre = if nombre.is_empty() { &correo } else { nombre };
+    Ok((nombre.to_string(), correo))
+}
+
+async fn usuario_fud_conn(
+    conn: &mut PgConnection,
+    sesion: &Sesion,
+) -> Result<i64, FudError> {
+    let (nombre, correo) = identidad_usuario_fud(sesion)?;
+    if let Some(id) = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM users WHERE lower(email) = $1 ORDER BY id LIMIT 1",
     )
     .bind(&correo)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(error_datos)?
+    {
+        return Ok(id);
+    }
+
+    // Los usuarios de la app no siempre existen en la base FUD heredada. Se
+    // crea un registro inactivo con contraseña aleatoria para satisfacer la FK
+    // y conservar autoría sin habilitar el acceso a la aplicación FUD anterior.
+    let password = format!("desktop-{}", Uuid::new_v4());
+    let creado: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO users (name, email, password, adscripcion, status, created_at, updated_at) \
+         VALUES ($1, $2, $3, 1, 'Desactivo', now(), now()) \
+         ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(&nombre)
+    .bind(&correo)
+    .bind(password)
+    .fetch_optional(&mut *conn)
     .await
     .map_err(error_datos)?;
-    id.ok_or_else(|| {
-        FudError::inprocesable(format!(
-            "No existe un usuario en la base FUD con el correo {correo}"
-        ))
-    })
+    if let Some(id) = creado {
+        return Ok(id);
+    }
+    sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM users WHERE lower(email) = $1 ORDER BY id LIMIT 1",
+    )
+    .bind(&correo)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(error_datos)?
+    .ok_or_else(|| FudError::interno("No se pudo registrar el usuario en la base FUD"))
+}
+
+async fn usuario_fud(pool: &PgPool, sesion: &Sesion) -> Result<i64, FudError> {
+    let mut conn = pool.acquire().await.map_err(error_datos)?;
+    usuario_fud_conn(&mut conn, sesion).await
 }
 
 fn filtro_columnas<'a>(
@@ -1139,6 +1181,12 @@ struct FiltroRegistros {
     buscar: Option<String>,
     con_registro: Option<bool>,
     year: Option<i32>,
+    info_gob: Option<String>,
+    controlr: Option<i32>,
+    municipio: Option<String>,
+    numeroexpediente_desde: Option<i64>,
+    numeroexpediente_hasta: Option<i64>,
+    anio_expediente: Option<i32>,
     tipodevictima: Option<i32>,
     sexo: Option<String>,
     pagina: Option<i64>,
@@ -1155,7 +1203,11 @@ const FUD_SELECT: &str = "SELECT (to_jsonb(f) || jsonb_build_object(\
     'usuario_nombre', u.name, \
     'asesor_actual', (SELECT a.nombre FROM designaciones d JOIN asesores a ON a.tempid = d.asesor_id \
         WHERE d.fud_id = f.id AND d.status = true ORDER BY d.id DESC LIMIT 1), \
-    'total_documentos', (SELECT count(*) FROM documentos doc WHERE doc.fud_id = f.id)\
+    'total_documentos', (SELECT count(*) FROM documentos doc WHERE doc.fud_id = f.id), \
+    'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR b.\"FolioFUD\" = f.unico \
+        ORDER BY (b.\"id\" = f.id) DESC, b.\"id_db\" DESC LIMIT 1), \
+    'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR b.\"FolioFUD\" = f.unico \
+        ORDER BY (b.\"id\" = f.id) DESC, b.\"id_db\" DESC LIMIT 1)\
 ))::text FROM fuds f LEFT JOIN users u ON u.id = f.user_id";
 
 async fn listar_fuds(
@@ -1166,36 +1218,46 @@ async fn listar_fuds(
     sesion.exigir("fud:leer")?;
     let pool = pool_fud(estado).await?;
     let (pagina, tamano, offset) = metadatos_lista(&filtro);
-    let buscar = mensaje_buscar(filtro.buscar.as_deref());
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(normalizar_busqueda);
+    let municipio_hechos = filtro
+        .municipio_hechos
+        .as_deref()
+        .map(normalizar_busqueda);
+    let delito = filtro.delito.as_deref().map(normalizar_busqueda);
+    let asesor = filtro.asesor.as_deref().map(normalizar_busqueda);
     let fecha_desde = filtro
         .fecha_desde
         .map(|fecha| fecha.format("%Y-%m-%d").to_string());
     let fecha_hasta = filtro
         .fecha_hasta
         .map(|fecha| fecha.format("%Y-%m-%d").to_string());
-    let where_sql = "WHERE ($1::text IS NULL OR f.unico ILIKE '%' || $1 || '%' \
-        OR COALESCE(f.\"folioFUD\", '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(f.nombre_victima, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(f.apellido1_victima, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(f.apellido2_victima, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(f.curp_victima, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(f.carpeta_insti, '') ILIKE '%' || $1 || '%') \
+    let where_sql = "WHERE ($1::text IS NULL \
+        OR translate(lower(COALESCE(f.unico, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(f.\"folioFUD\", '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(f.nombre_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(f.apellido1_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(f.apellido2_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(btrim(regexp_replace(concat_ws(' ', COALESCE(f.nombre_victima, ''), \
+                COALESCE(f.apellido1_victima, ''), COALESCE(f.apellido2_victima, '')), \
+                '\\s+', ' ', 'g'))), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(f.curp_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(f.carpeta_insti, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%') \
         AND ($2::bool IS NULL OR f.status = $2) \
         AND ($3::int IS NULL OR f.year = $3) \
         AND ($4::text IS NULL \
             OR lower(COALESCE(f.sexo_victima::text, '')) = lower($4::text)) \
         AND ($5::text IS NULL \
-            OR COALESCE(f.municipio_hechos, '') ILIKE '%' || $5 || '%') \
+            OR translate(lower(COALESCE(f.municipio_hechos, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $5 || '%') \
         AND ($6::text IS NULL \
             OR COALESCE(f.tipovictima::text, '') = $6::text) \
         AND ($7::text IS NULL \
-            OR COALESCE(f.delito_insti, '') ILIKE '%' || $7 || '%' \
-            OR COALESCE(f.delito_proceso_pj, '') ILIKE '%' || $7 || '%') \
+            OR translate(lower(COALESCE(f.delito_insti, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $7 || '%' \
+            OR translate(lower(COALESCE(f.delito_proceso_pj, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $7 || '%') \
         AND ($8::text IS NULL OR EXISTS (SELECT 1 FROM designaciones d \
             JOIN asesores a ON a.tempid = d.asesor_id \
             WHERE d.fud_id = f.id AND d.status = true \
-            AND (COALESCE(a.nombre, '') ILIKE '%' || $8 || '%' \
-                OR COALESCE(d.servidor_publico_asignado, '') ILIKE '%' || $8 || '%'))) \
+            AND (translate(lower(COALESCE(a.nombre, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $8 || '%' \
+                OR translate(lower(COALESCE(d.servidor_publico_asignado, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $8 || '%'))) \
         AND ($9::date IS NULL OR f.fecha::date >= $9::date) \
         AND ($10::date IS NULL OR f.fecha::date <= $10::date) \
         AND ($11::bool IS NULL \
@@ -1210,14 +1272,14 @@ async fn listar_fuds(
             OR (CASE WHEN trim(COALESCE(f.edad_victima, '')) ~ '^[0-9]{1,3}$' \
                 THEN trim(f.edad_victima)::int ELSE NULL END) <= $14::int)";
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*)::bigint FROM fuds f {where_sql}"))
-        .bind(buscar)
+        .bind(buscar.as_deref())
         .bind(filtro.status)
         .bind(filtro.year)
         .bind(filtro.sexo_victima.as_deref())
-        .bind(filtro.municipio_hechos.as_deref())
+        .bind(municipio_hechos.as_deref())
         .bind(filtro.tipovictima.as_deref())
-        .bind(filtro.delito.as_deref())
-        .bind(filtro.asesor.as_deref())
+        .bind(delito.as_deref())
+        .bind(asesor.as_deref())
         .bind(fecha_desde.as_deref())
         .bind(fecha_hasta.as_deref())
         .bind(filtro.con_documentos)
@@ -1229,14 +1291,14 @@ async fn listar_fuds(
         .map_err(error_datos)?;
     let sql = format!("{FUD_SELECT} {where_sql} ORDER BY f.id DESC LIMIT $15 OFFSET $16");
     let filas: Vec<String> = sqlx::query_scalar(&sql)
-        .bind(buscar)
+        .bind(buscar.as_deref())
         .bind(filtro.status)
         .bind(filtro.year)
         .bind(filtro.sexo_victima.as_deref())
-        .bind(filtro.municipio_hechos.as_deref())
+        .bind(municipio_hechos.as_deref())
         .bind(filtro.tipovictima.as_deref())
-        .bind(filtro.delito.as_deref())
-        .bind(filtro.asesor.as_deref())
+        .bind(delito.as_deref())
+        .bind(asesor.as_deref())
         .bind(fecha_desde.as_deref())
         .bind(fecha_hasta.as_deref())
         .bind(filtro.con_documentos)
@@ -1267,7 +1329,11 @@ async fn detalle_fud(estado: &EstadoApp, sesion: &Sesion, id: i64) -> Result<Val
         'documentos', COALESCE((SELECT jsonb_agg(to_jsonb(doc) ORDER BY doc.id DESC) \
             FROM documentos doc WHERE doc.fud_id = f.id), '[]'::jsonb), \
         'designacion_activa', (SELECT to_jsonb(d) FROM designaciones d \
-            WHERE d.fud_id = f.id AND d.status = true ORDER BY d.id DESC LIMIT 1)\
+            WHERE d.fud_id = f.id AND d.status = true ORDER BY d.id DESC LIMIT 1), \
+        'registro', (SELECT b.\"REGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR b.\"FolioFUD\" = f.unico \
+            ORDER BY (b.\"id\" = f.id) DESC, b.\"id_db\" DESC LIMIT 1), \
+        'registro_clave', (SELECT b.\"DREGISTRO\" FROM \"BD_\" b WHERE b.\"id\" = f.id OR b.\"FolioFUD\" = f.unico \
+            ORDER BY (b.\"id\" = f.id) DESC, b.\"id_db\" DESC LIMIT 1)\
     ))::text FROM fuds f LEFT JOIN users u ON u.id = f.user_id WHERE f.id = $1";
     let fila: Option<String> = sqlx::query_scalar(sql)
         .bind(id)
@@ -2687,11 +2753,12 @@ async fn listar_asesores(
     sesion.exigir("asesores:leer")?;
     let pool = pool_fud(estado).await?;
     let (pagina, tamano, offset) = metadatos_lista(&filtro);
-    let buscar = mensaje_buscar(filtro.buscar.as_deref());
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(normalizar_busqueda);
     let sexo_modo = filtro.sexo.map(SexoAsesorFiltro::como_sql);
-    let where_sql = "WHERE ($1::text IS NULL OR COALESCE(a.nombre, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(a.correo, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(a.telefono, '') ILIKE '%' || $1 || '%') \
+    let where_sql = "WHERE ($1::text IS NULL \
+        OR translate(lower(COALESCE(a.nombre, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(a.correo, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(a.telefono, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%') \
         AND ($2::bool IS NULL OR (CASE WHEN $2 THEN a.status = 1 ELSE a.status = 0 END)) \
         AND ($3::text IS NULL \
             OR ($3::text = 'true' AND a.sexo = true) \
@@ -2700,7 +2767,7 @@ async fn listar_asesores(
         AND ($4::bool IS NULL OR EXISTS (SELECT 1 FROM designaciones d \
             WHERE d.asesor_id = a.tempid AND d.status = true) = $4::bool)";
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*)::bigint FROM asesores a {where_sql}"))
-        .bind(buscar)
+        .bind(buscar.as_deref())
         .bind(filtro.status)
         .bind(sexo_modo)
         .bind(filtro.con_designaciones)
@@ -2710,7 +2777,7 @@ async fn listar_asesores(
     let filas: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT to_jsonb(a)::text FROM asesores a {where_sql} ORDER BY a.id DESC LIMIT $5 OFFSET $6"
     ))
-    .bind(buscar)
+    .bind(buscar.as_deref())
     .bind(filtro.status)
     .bind(sexo_modo)
     .bind(filtro.con_designaciones)
@@ -2913,8 +2980,21 @@ async fn listar_histo_ayudas(
     sesion.exigir("fud:leer")?;
     let pool = pool_fud(estado).await?;
     let (pagina, tamano, offset) = metadatos_lista(&filtro);
-    let patron = mensaje_buscar(filtro.buscar.as_deref()).map(|texto| format!("%{texto}%"));
-    let filtro_sql = "($1::text IS NULL OR COALESCE(f.unico, '') ILIKE $1 OR COALESCE(f.\"folioFUD\", '') ILIKE $1 OR COALESCE(f.nombre_victima, '') ILIKE $1 OR COALESCE(f.apellido1_victima, '') ILIKE $1 OR COALESCE(f.apellido2_victima, '') ILIKE $1 OR COALESCE(h.tipo_ayuda, '') ILIKE $1 OR COALESCE(h.ambito, '') ILIKE $1 OR COALESCE(h.observaciones, '') ILIKE $1 OR COALESCE(u.name, '') ILIKE $1)";
+    let patron = mensaje_buscar(filtro.buscar.as_deref())
+        .map(|texto| format!("%{}%", normalizar_busqueda(texto)));
+    let filtro_sql = "($1::text IS NULL \
+        OR translate(lower(COALESCE(f.unico, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+        OR translate(lower(COALESCE(f.\"folioFUD\", '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+        OR translate(lower(COALESCE(f.nombre_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+        OR translate(lower(COALESCE(f.apellido1_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+        OR translate(lower(COALESCE(f.apellido2_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+        OR translate(lower(btrim(regexp_replace(concat_ws(' ', COALESCE(f.nombre_victima, ''), \
+                COALESCE(f.apellido1_victima, ''), COALESCE(f.apellido2_victima, '')), \
+                '\\s+', ' ', 'g'))), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+        OR translate(lower(COALESCE(h.tipo_ayuda, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+        OR translate(lower(COALESCE(h.ambito, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+        OR translate(lower(COALESCE(h.observaciones, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+        OR translate(lower(COALESCE(u.name, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1)";
     let total: i64 = sqlx::query_scalar(&format!(
         "SELECT count(*)::bigint FROM histo_ayudas h LEFT JOIN fuds f ON f.id = h.fud_id LEFT JOIN users u ON u.id = h.user_id WHERE h.estatus = 'Activo' AND {filtro_sql}"
     ))
@@ -2988,9 +3068,15 @@ async fn buscar_fuds_histo_ayudas(
 ) -> Result<Value, FudError> {
     sesion.exigir("fud:leer")?;
     let pool = pool_fud(estado).await?;
-    let patron = mensaje_buscar(filtro.buscar.as_deref()).map(|texto| format!("%{texto}%"));
+    let patron = mensaje_buscar(filtro.buscar.as_deref())
+        .map(|texto| format!("%{}%", normalizar_busqueda(texto)));
     let filas: Vec<String> = sqlx::query_scalar(
-        "SELECT (to_jsonb(f) || jsonb_build_object('nombre_completo', trim(concat_ws(' ', f.nombre_victima, f.apellido1_victima, f.apellido2_victima))))::text FROM fuds f WHERE f.status = true AND ($1::text IS NULL OR COALESCE(f.unico, '') ILIKE $1 OR COALESCE(f.nombre_victima, '') ILIKE $1 OR COALESCE(f.apellido1_victima, '') ILIKE $1 OR COALESCE(f.apellido2_victima, '') ILIKE $1) ORDER BY f.id DESC LIMIT 10",
+        "SELECT (to_jsonb(f) || jsonb_build_object('nombre_completo', trim(concat_ws(' ', f.nombre_victima, f.apellido1_victima, f.apellido2_victima))))::text FROM fuds f WHERE f.status = true AND ($1::text IS NULL \
+         OR translate(lower(COALESCE(f.unico, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+         OR translate(lower(COALESCE(f.nombre_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+         OR translate(lower(COALESCE(f.apellido1_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+         OR translate(lower(COALESCE(f.apellido2_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1 \
+         OR translate(lower(btrim(regexp_replace(concat_ws(' ', COALESCE(f.nombre_victima, ''), COALESCE(f.apellido1_victima, ''), COALESCE(f.apellido2_victima, '')), '\\s+', ' ', 'g'))), 'áéíóúüñ', 'aeiouun') ILIKE $1) ORDER BY f.id DESC LIMIT 10",
     )
     .bind(patron.as_deref())
     .fetch_all(&pool)
@@ -3180,6 +3266,24 @@ LEFT JOIN fuds f ON f.id = d.fud_id \
 LEFT JOIN asesores a ON a.tempid = d.asesor_id \
 LEFT JOIN users u ON u.id = d.user_id";
 
+const DESIGNACION_WHERE_SQL: &str = "WHERE ($1::text IS NULL \
+        OR translate(lower(COALESCE(f.unico, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(f.nombre_victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(d.victima, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(btrim(regexp_replace(concat_ws(' ', COALESCE(f.nombre_victima, ''), \
+                COALESCE(f.apellido1_victima, ''), COALESCE(f.apellido2_victima, '')), \
+                '\\s+', ' ', 'g'))), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(a.nombre, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%' \
+        OR translate(lower(COALESCE(d.servidor_publico_asignado, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $1 || '%') \
+        AND ($2::bool IS NULL OR d.status = $2) \
+        AND ($3::bigint IS NULL OR d.fud_id = $3) \
+        AND ($4::text IS NULL OR UPPER(COALESCE(d.asunto::text, '')) = $4::text) \
+        AND ($5::text IS NULL \
+            OR translate(lower(COALESCE(a.nombre, d.servidor_publico_asignado, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $5 || '%') \
+        AND ($6::date IS NULL OR d.fecha::date >= $6::date) \
+        AND ($7::date IS NULL OR d.fecha::date <= $7::date) \
+        AND ($8::bool IS NULL OR d.enviado = $8::bool)";
+
 async fn listar_designaciones(
     estado: &EstadoApp,
     sesion: &Sesion,
@@ -3188,36 +3292,25 @@ async fn listar_designaciones(
     sesion.exigir("designaciones:leer")?;
     let pool = pool_fud(estado).await?;
     let (pagina, tamano, offset) = metadatos_lista(&filtro);
-    let buscar = mensaje_buscar(filtro.buscar.as_deref());
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(normalizar_busqueda);
+    let asesor = filtro.asesor.as_deref().map(normalizar_busqueda);
     let fecha_desde = filtro
         .fecha_desde
         .map(|fecha| fecha.format("%Y-%m-%d").to_string());
     let fecha_hasta = filtro
         .fecha_hasta
         .map(|fecha| fecha.format("%Y-%m-%d").to_string());
-    let where_sql = "WHERE ($1::text IS NULL OR COALESCE(f.unico, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(f.nombre_victima, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(d.victima, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(a.nombre, '') ILIKE '%' || $1 || '%' \
-        OR COALESCE(d.servidor_publico_asignado, '') ILIKE '%' || $1 || '%') \
-        AND ($2::bool IS NULL OR d.status = $2) \
-        AND ($3::bigint IS NULL OR d.fud_id = $3) \
-        AND ($4::text IS NULL OR UPPER(COALESCE(d.asunto::text, '')) = $4::text) \
-        AND ($5::text IS NULL \
-            OR COALESCE(a.nombre, d.servidor_publico_asignado, '') ILIKE '%' || $5 || '%') \
-        AND ($6::date IS NULL OR d.fecha::date >= $6::date) \
-        AND ($7::date IS NULL OR d.fecha::date <= $7::date) \
-        AND ($8::bool IS NULL OR d.enviado = $8::bool)";
+    let where_sql = DESIGNACION_WHERE_SQL;
     let total: i64 = sqlx::query_scalar(&format!(
         "SELECT count(*)::bigint FROM designaciones d \
          LEFT JOIN fuds f ON f.id = d.fud_id \
          LEFT JOIN asesores a ON a.tempid = d.asesor_id {where_sql}"
     ))
-    .bind(buscar)
+    .bind(buscar.as_deref())
     .bind(filtro.status)
     .bind(filtro.fud_id)
     .bind(filtro.asunto.as_deref())
-    .bind(filtro.asesor.as_deref())
+    .bind(asesor.as_deref())
     .bind(fecha_desde.as_deref())
     .bind(fecha_hasta.as_deref())
     .bind(filtro.enviado)
@@ -3226,11 +3319,11 @@ async fn listar_designaciones(
     .map_err(error_datos)?;
     let sql = format!("{DESIGNACION_SELECT} {where_sql} ORDER BY d.id DESC LIMIT $9 OFFSET $10");
     let filas: Vec<String> = sqlx::query_scalar(&sql)
-        .bind(buscar)
+        .bind(buscar.as_deref())
         .bind(filtro.status)
         .bind(filtro.fud_id)
         .bind(filtro.asunto.as_deref())
-        .bind(filtro.asesor.as_deref())
+        .bind(asesor.as_deref())
         .bind(fecha_desde.as_deref())
         .bind(fecha_hasta.as_deref())
         .bind(filtro.enviado)
@@ -3244,6 +3337,154 @@ async fn listar_designaciones(
         "pagina": pagina,
         "tamano": tamano,
         "elementos": filas.into_iter().map(parsear_json).collect::<Vec<_>>(),
+    }))
+}
+
+async fn exportar_designaciones(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    filtro: &FiltroLista,
+    app: &tauri::AppHandle,
+) -> Result<Value, FudError> {
+    sesion.exigir("designaciones:leer")?;
+    let pool = pool_fud(estado).await?;
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(normalizar_busqueda);
+    let asesor = filtro.asesor.as_deref().map(normalizar_busqueda);
+    let fecha_desde = filtro
+        .fecha_desde
+        .map(|fecha| fecha.format("%Y-%m-%d").to_string());
+    let fecha_hasta = filtro
+        .fecha_hasta
+        .map(|fecha| fecha.format("%Y-%m-%d").to_string());
+    let sql = format!("{DESIGNACION_SELECT} {DESIGNACION_WHERE_SQL} ORDER BY d.id DESC");
+    let filas: Vec<String> = sqlx::query_scalar(&sql)
+        .bind(buscar.as_deref())
+        .bind(filtro.status)
+        .bind(filtro.fud_id)
+        .bind(filtro.asunto.as_deref())
+        .bind(asesor.as_deref())
+        .bind(fecha_desde.as_deref())
+        .bind(fecha_hasta.as_deref())
+        .bind(filtro.enviado)
+        .fetch_all(&pool)
+        .await
+        .map_err(error_datos)?;
+
+    let mut libro = Workbook::new();
+    let hoja = libro.add_worksheet();
+    hoja.set_name("Designaciones").map_err(error_excel)?;
+    let encabezado = Format::new().set_bold();
+    let columnas = [
+        "FUD",
+        "FOLIO FUD",
+        "VÍCTIMA",
+        "ASESOR",
+        "FECHA",
+        "FECHA RECEPCIÓN SAJ",
+        "ASUNTO",
+        "OFICIO SAJ",
+        "NO. OFICIO AUTORIDAD",
+        "INSTITUCIÓN DIRIGE",
+        "CDI / NUAT / CJA / TOCA",
+        "MUNICIPIO",
+        "AUTORIDAD QUE RESPONDE",
+        "FIRMADO POR",
+        "REG. OFICIALÍA",
+        "SERVIDOR PÚBLICO ASIGNADO",
+        "ESTATUS",
+        "ENVIADO",
+        "OBSERVACIÓN",
+        "REGISTRADO POR",
+    ];
+    for (indice, titulo) in columnas.iter().enumerate() {
+        hoja.write_string_with_format(0, indice as u16, *titulo, &encabezado)
+            .map_err(error_excel)?;
+        hoja.set_column_width(indice as u16, 20)
+            .map_err(error_excel)?;
+    }
+
+    let total = filas.len();
+    for (indice, fila) in filas.into_iter().enumerate() {
+        let objeto = parsear_json(fila);
+        let Some(mapa) = objeto.as_object() else {
+            continue;
+        };
+        let texto = |clave: &str| -> String {
+            objeto_valor_texto(mapa, clave)
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let victima = {
+            let nombre = texto("victima_nombre");
+            if nombre.is_empty() {
+                texto("victima")
+            } else {
+                nombre
+            }
+        };
+        let estatus = match objeto_a_bool(mapa, "status") {
+            Some(true) => "Activa",
+            Some(false) => "Inactiva",
+            None => "",
+        };
+        let enviado = match objeto_a_bool(mapa, "enviado") {
+            Some(true) => "Sí",
+            Some(false) => "No",
+            None => "",
+        };
+        let valores = [
+            texto("fud_unico"),
+            texto("fud_folio"),
+            victima,
+            texto("asesor_nombre"),
+            fecha_recibo_dd_mm_yyyy(&texto("fecha")),
+            fecha_recibo_dd_mm_yyyy(&texto("fecha_recepcion_saj")),
+            texto("asunto"),
+            texto("num_oficio_saj"),
+            texto("num_oficio_autoridad"),
+            texto("inst_dirige"),
+            texto("cdi_nuat_cja_toca"),
+            texto("municipio"),
+            texto("autoridad_respuesta"),
+            texto("firmado_por"),
+            texto("reg_oficialia"),
+            texto("servidor_publico_asignado"),
+            estatus.to_string(),
+            enviado.to_string(),
+            texto("observacion"),
+            texto("usuario_nombre"),
+        ];
+        let renglon = (indice + 1) as u32;
+        for (columna, valor) in valores.iter().enumerate() {
+            hoja.write_string(renglon, columna as u16, valor.as_str())
+                .map_err(error_excel)?;
+        }
+    }
+
+    let bytes = libro.save_to_buffer().map_err(error_excel)?;
+    let nombre = format!(
+        "Designaciones-{}.xlsx",
+        Local::now().format("%Y%m%d-%H%M%S")
+    );
+    let Some(ruta) = crate::guardar_bytes_descarga(app, &nombre, &bytes)
+        .await
+        .map_err(FudError::interno)?
+    else {
+        return Ok(json!({ "ok": true, "nombre": nombre, "ruta": "" }));
+    };
+    auditar(
+        estado,
+        sesion,
+        "EXPORTAR",
+        "designacion",
+        0,
+        json!({ "archivo": &nombre, "total": total }),
+    );
+    Ok(json!({
+        "ok": true,
+        "nombre": nombre,
+        "ruta": ruta,
     }))
 }
 
@@ -3570,40 +3811,64 @@ async fn listar_registros(
     let pool = pool_fud(estado).await?;
     asegurar_tabla_registros(&pool).await?;
     let (pagina, tamano, offset) = metadatos_registros(&filtro);
-    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(|valor| format!("%{valor}%"));
+    let buscar = mensaje_buscar(filtro.buscar.as_deref())
+        .map(|valor| format!("%{}%", normalizar_busqueda(valor)));
     let busqueda_sql = REGISTRO_BUSQUEDA
         .iter()
-        .map(|columna| format!("COALESCE(b.{}::text, '') ILIKE $1", ident(columna)))
+        .map(|columna| {
+            format!(
+                "translate(lower(COALESCE(b.{}::text, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1",
+                ident(columna)
+            )
+        })
         .collect::<Vec<_>>()
         .join(" OR ");
+    let info_gob = mensaje_buscar(filtro.info_gob.as_deref()).map(normalizar_busqueda);
+    let municipio = mensaje_buscar(filtro.municipio.as_deref()).map(normalizar_busqueda);
+    let controlr = filtro.controlr.or(filtro.year);
     let where_sql = format!(
         "WHERE ($1::text IS NULL OR ({busqueda_sql})) \
          AND ($2::bool IS NULL OR (($2::bool = true AND b.\"REGISTRO\" IS NOT NULL AND b.\"REGISTRO\" > 0) \
               OR ($2::bool = false AND (b.\"REGISTRO\" IS NULL OR b.\"REGISTRO\" = 0)))) \
          AND ($3::int IS NULL OR b.\"CONTROLR\" = $3) \
          AND ($4::int IS NULL OR b.\"tipodevictima\" = $4) \
-         AND ($5::text IS NULL OR lower(COALESCE(b.\"sexocol2\", '')) = lower($5::text))"
+         AND ($5::text IS NULL OR lower(COALESCE(b.\"sexocol2\", '')) = lower($5::text)) \
+         AND ($6::text IS NULL OR translate(lower(COALESCE(b.\"info_gob\"::text, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $6 || '%') \
+         AND ($7::text IS NULL OR translate(lower(COALESCE(b.\"MUNICIPIO\"::text, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $7 || '%') \
+         AND ($8::bigint IS NULL OR b.\"numeroexpediente\" >= $8) \
+         AND ($9::bigint IS NULL OR b.\"numeroexpediente\" <= $9) \
+         AND ($10::int IS NULL OR b.\"AnioExpediente\" = $10)"
     );
     let sql_conteo = format!("SELECT count(*)::bigint FROM \"BD_\" b {where_sql}");
     let total: i64 = sqlx::query_scalar(&sql_conteo)
         .bind(buscar.as_deref())
         .bind(filtro.con_registro)
-        .bind(filtro.year)
+        .bind(controlr)
         .bind(filtro.tipodevictima)
         .bind(filtro.sexo.as_deref())
+        .bind(info_gob.as_deref())
+        .bind(municipio.as_deref())
+        .bind(filtro.numeroexpediente_desde)
+        .bind(filtro.numeroexpediente_hasta)
+        .bind(filtro.anio_expediente)
         .fetch_one(&pool)
         .await
         .map_err(error_datos)?;
     let sql = format!(
         "SELECT to_jsonb(b)::text FROM \"BD_\" b {where_sql} \
-         ORDER BY b.\"id_db\" DESC LIMIT $6 OFFSET $7"
+         ORDER BY b.\"id_db\" DESC LIMIT $11 OFFSET $12"
     );
     let filas: Vec<String> = sqlx::query_scalar(&sql)
         .bind(buscar.as_deref())
         .bind(filtro.con_registro)
-        .bind(filtro.year)
+        .bind(controlr)
         .bind(filtro.tipodevictima)
         .bind(filtro.sexo.as_deref())
+        .bind(info_gob.as_deref())
+        .bind(municipio.as_deref())
+        .bind(filtro.numeroexpediente_desde)
+        .bind(filtro.numeroexpediente_hasta)
+        .bind(filtro.anio_expediente)
         .bind(tamano)
         .bind(offset)
         .fetch_all(&pool)
@@ -3614,6 +3879,178 @@ async fn listar_registros(
         "pagina": pagina,
         "tamano": tamano,
         "elementos": filas.into_iter().map(parsear_json).collect::<Vec<_>>(),
+    }))
+}
+
+async fn exportar_registros(
+    estado: &EstadoApp,
+    sesion: &Sesion,
+    filtro: &FiltroRegistros,
+    app: &tauri::AppHandle,
+) -> Result<Value, FudError> {
+    sesion.exigir_modulo_registro("registros:leer")?;
+    let pool = pool_fud(estado).await?;
+    asegurar_tabla_registros(&pool).await?;
+    let buscar = mensaje_buscar(filtro.buscar.as_deref())
+        .map(|valor| format!("%{}%", normalizar_busqueda(valor)));
+    let busqueda_sql = REGISTRO_BUSQUEDA
+        .iter()
+        .map(|columna| {
+            format!(
+                "translate(lower(COALESCE(b.{}::text, '')), 'áéíóúüñ', 'aeiouun') ILIKE $1",
+                ident(columna)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let info_gob = mensaje_buscar(filtro.info_gob.as_deref()).map(normalizar_busqueda);
+    let municipio = mensaje_buscar(filtro.municipio.as_deref()).map(normalizar_busqueda);
+    let controlr = filtro.controlr.or(filtro.year);
+    let where_sql = format!(
+        "WHERE ($1::text IS NULL OR ({busqueda_sql})) \
+         AND ($2::bool IS NULL OR (($2::bool = true AND b.\"REGISTRO\" IS NOT NULL AND b.\"REGISTRO\" > 0) \
+              OR ($2::bool = false AND (b.\"REGISTRO\" IS NULL OR b.\"REGISTRO\" = 0)))) \
+         AND ($3::int IS NULL OR b.\"CONTROLR\" = $3) \
+         AND ($4::int IS NULL OR b.\"tipodevictima\" = $4) \
+         AND ($5::text IS NULL OR lower(COALESCE(b.\"sexocol2\", '')) = lower($5::text)) \
+         AND ($6::text IS NULL OR translate(lower(COALESCE(b.\"info_gob\"::text, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $6 || '%') \
+         AND ($7::text IS NULL OR translate(lower(COALESCE(b.\"MUNICIPIO\"::text, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $7 || '%') \
+         AND ($8::bigint IS NULL OR b.\"numeroexpediente\" >= $8) \
+         AND ($9::bigint IS NULL OR b.\"numeroexpediente\" <= $9) \
+         AND ($10::int IS NULL OR b.\"AnioExpediente\" = $10)"
+    );
+    let sql = format!(
+        "SELECT to_jsonb(b)::text FROM \"BD_\" b {where_sql} ORDER BY b.\"id_db\" DESC"
+    );
+    let filas: Vec<String> = sqlx::query_scalar(&sql)
+        .bind(buscar.as_deref())
+        .bind(filtro.con_registro)
+        .bind(controlr)
+        .bind(filtro.tipodevictima)
+        .bind(filtro.sexo.as_deref())
+        .bind(info_gob.as_deref())
+        .bind(municipio.as_deref())
+        .bind(filtro.numeroexpediente_desde)
+        .bind(filtro.numeroexpediente_hasta)
+        .bind(filtro.anio_expediente)
+        .fetch_all(&pool)
+        .await
+        .map_err(error_datos)?;
+    let mut libro = Workbook::new();
+    let hoja = libro.add_worksheet();
+    hoja.set_name("Registro").map_err(error_excel)?;
+    let encabezado = Format::new().set_bold();
+    let columnas = [
+        "ID",
+        "Registro",
+        "Folio FUD",
+        "Víctima",
+        "Control R",
+        "Hojas",
+        "RENAVI",
+        "BANAVIM",
+        "CURP",
+        "Sexo",
+        "Tipo de víctima",
+        "Delito",
+        "Solicitante",
+        "Registro (clave)",
+        "Info. gobierno",
+        "Dependencia",
+        "Sem",
+        "Municipio",
+        "ID FUD",
+        "No. expediente",
+        "Año expediente",
+        "DH",
+        "Edad",
+    ];
+    for (indice, titulo) in columnas.iter().enumerate() {
+        hoja.write_string_with_format(0, indice as u16, *titulo, &encabezado)
+            .map_err(error_excel)?;
+        hoja.set_column_width(indice as u16, 20)
+            .map_err(error_excel)?;
+    }
+    let total = filas.len();
+    for (indice, fila) in filas.into_iter().enumerate() {
+        let objeto = parsear_json(fila);
+        let Some(mapa) = objeto.as_object() else {
+            continue;
+        };
+        let texto = |clave: &str| -> String {
+            objeto_valor_texto(mapa, clave)
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let registro = objeto_a_i64(mapa, "REGISTRO").unwrap_or(0);
+        let dregistro = texto("DREGISTRO");
+        let registro_texto = if registro > 0 {
+            if dregistro.is_empty() {
+                format!("{registro:05}")
+            } else {
+                format!("{registro:05}/{dregistro}")
+            }
+        } else {
+            String::new()
+        };
+        let tipo_victima = match objeto_a_i64(mapa, "tipodevictima") {
+            Some(1) => "Víctima Directa",
+            Some(2) => "Víctima Indirecta",
+            Some(3) => "Víctima Potencial",
+            _ => "",
+        };
+        let valores = [
+            texto("id_db"),
+            registro_texto,
+            texto("FolioFUD"),
+            texto("nombrevictima"),
+            texto("CONTROLR"),
+            texto("HOJAS"),
+            texto("RENAVI"),
+            texto("CEDAVIM"),
+            texto("tt"),
+            texto("sexocol2"),
+            tipo_victima.to_string(),
+            texto("delitovictima"),
+            texto("nombredelfamiliar"),
+            dregistro,
+            texto("info_gob"),
+            texto("DEPENDENCIA"),
+            texto("sem"),
+            texto("MUNICIPIO"),
+            texto("id"),
+            texto("numeroexpediente"),
+            texto("AnioExpediente"),
+            texto("DH"),
+            texto("EDAD"),
+        ];
+        let renglon = (indice + 1) as u32;
+        for (columna, valor) in valores.iter().enumerate() {
+            hoja.write_string(renglon, columna as u16, valor.as_str())
+                .map_err(error_excel)?;
+        }
+    }
+    let bytes = libro.save_to_buffer().map_err(error_excel)?;
+    let nombre = format!("Registros-{}.xlsx", Local::now().format("%Y%m%d-%H%M%S"));
+    let Some(ruta) = crate::guardar_bytes_descarga(app, &nombre, &bytes)
+        .await
+        .map_err(FudError::interno)?
+    else {
+        return Ok(json!({ "ok": true, "nombre": nombre, "ruta": "" }));
+    };
+    auditar(
+        estado,
+        sesion,
+        "EXPORTAR",
+        "registro",
+        0,
+        json!({"archivo": &nombre, "total": total}),
+    );
+    Ok(json!({
+        "ok": true,
+        "nombre": nombre,
+        "ruta": ruta,
     }))
 }
 
@@ -4086,25 +4523,12 @@ async fn generar_registro(
     let destinatario_id = destinatario_id.ok_or_else(|| {
         FudError::inprocesable("No existe un destinatario configurado para el área DAIV.")
     })?;
-    let correo = sesion.correo.trim();
-    if correo.is_empty() {
-        return Err(FudError::inprocesable(
-            "La sesión no tiene correo registrado",
-        ));
-    }
-    let usuario = sqlx::query(
-        "SELECT id, name, adscripcion FROM users WHERE lower(email) = lower($1) ORDER BY id LIMIT 1",
-    )
-    .bind(correo)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(error_datos)?;
-    let usuario = usuario.ok_or_else(|| {
-        FudError::inprocesable(format!(
-            "No existe un usuario en la base FUD con el correo {correo}"
-        ))
-    })?;
-    let usuario_id: i64 = usuario.try_get("id").map_err(error_datos)?;
+    let usuario_id = usuario_fud_conn(&mut tx, sesion).await?;
+    let usuario = sqlx::query("SELECT name, adscripcion FROM users WHERE id = $1")
+        .bind(usuario_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error_datos)?;
     let realizo: String = usuario.try_get("name").map_err(error_datos)?;
     let adscrip: i32 = usuario.try_get("adscripcion").map_err(error_datos)?;
     let ahora = Local::now();
@@ -5426,9 +5850,11 @@ enum RutaFud {
     Designaciones(FiltroLista),
     Designacion(i64),
     DesignacionWord(i64),
+    DesignacionesExportar(FiltroLista),
     Registros(FiltroRegistros),
     Registro(i64),
     RegistrosResumen,
+    RegistrosExportar(FiltroRegistros),
     GenerarRegistro(i64),
     RegistroFormato(i64, FormatoRegistro),
     Configuracion,
@@ -5656,6 +6082,60 @@ fn parsear_filtro_registros(consulta: Option<&str>) -> Result<FiltroRegistros, F
                     filtro.year = Some(year);
                 }
             }
+            "info_gob" => filtro.info_gob = texto_filtro(valor),
+            "municipio" => filtro.municipio = texto_filtro(valor),
+            "controlr" => {
+                filtro.controlr = if valor.is_empty() {
+                    None
+                } else {
+                    let controlr: i32 = parsear_numero("controlr", valor)?;
+                    if !(1900..=9999).contains(&controlr) {
+                        return Err(FudError::solicitud_invalida(
+                            "Parámetros inválidos: controlr",
+                        ));
+                    }
+                    Some(controlr)
+                };
+            }
+            "anio_expediente" => {
+                filtro.anio_expediente = if valor.is_empty() {
+                    None
+                } else {
+                    let anio: i32 = parsear_numero("anio_expediente", valor)?;
+                    if !(1900..=9999).contains(&anio) {
+                        return Err(FudError::solicitud_invalida(
+                            "Parámetros inválidos: anio_expediente",
+                        ));
+                    }
+                    Some(anio)
+                };
+            }
+            "numeroexpediente_desde" => {
+                filtro.numeroexpediente_desde = if valor.is_empty() {
+                    None
+                } else {
+                    let numero: i64 = parsear_numero("numeroexpediente_desde", valor)?;
+                    if numero < 0 {
+                        return Err(FudError::solicitud_invalida(
+                            "Parámetros inválidos: numeroexpediente_desde",
+                        ));
+                    }
+                    Some(numero)
+                };
+            }
+            "numeroexpediente_hasta" => {
+                filtro.numeroexpediente_hasta = if valor.is_empty() {
+                    None
+                } else {
+                    let numero: i64 = parsear_numero("numeroexpediente_hasta", valor)?;
+                    if numero < 0 {
+                        return Err(FudError::solicitud_invalida(
+                            "Parámetros inválidos: numeroexpediente_hasta",
+                        ));
+                    }
+                    Some(numero)
+                };
+            }
             "tipodevictima" => {
                 if valor.is_empty() {
                     filtro.tipodevictima = None;
@@ -5699,6 +6179,16 @@ fn parsear_filtro_registros(consulta: Option<&str>) -> Result<FiltroRegistros, F
                 }
             }
             _ => {}
+        }
+    }
+    if let (Some(desde), Some(hasta)) = (
+        filtro.numeroexpediente_desde,
+        filtro.numeroexpediente_hasta,
+    ) {
+        if desde > hasta {
+            return Err(FudError::solicitud_invalida(
+                "Parámetros inválidos: rango de número de expediente",
+            ));
         }
     }
     Ok(filtro)
@@ -5746,6 +6236,9 @@ fn interpretar_ruta(ruta: &str) -> Result<RutaFud, FudError> {
         ["api", "v1", "designaciones"] => {
             Ok(RutaFud::Designaciones(parsear_filtro(consulta)?))
         }
+        ["api", "v1", "designaciones", "exportar"] => {
+            Ok(RutaFud::DesignacionesExportar(parsear_filtro(consulta)?))
+        }
         ["api", "v1", "designaciones", id] => Ok(RutaFud::Designacion(parsear_id(id)?)),
         ["api", "v1", "designaciones", id, "word"] => {
             Ok(RutaFud::DesignacionWord(parsear_id(id)?))
@@ -5754,6 +6247,9 @@ fn interpretar_ruta(ruta: &str) -> Result<RutaFud, FudError> {
             Ok(RutaFud::Registros(parsear_filtro_registros(consulta)?))
         }
         ["api", "v1", "registros", "resumen"] => Ok(RutaFud::RegistrosResumen),
+        ["api", "v1", "registros", "exportar"] => Ok(RutaFud::RegistrosExportar(
+            parsear_filtro_registros(consulta)?,
+        )),
         ["api", "v1", "registros", id, "generar"] => {
             Ok(RutaFud::GenerarRegistro(parsear_id(id)?))
         }
@@ -6218,6 +6714,42 @@ fn enriquecer_fud_offline(
     if !objeto.contains_key("usuario_nombre") {
         objeto.insert("usuario_nombre".into(), Value::Null);
     }
+    let unico = objeto_valor_texto(&objeto, "unico")
+        .filter(|valor| !valor.trim().is_empty());
+    let registro = leer_cache_registros(conexion)?
+        .into_iter()
+        .filter(|registro| {
+            objeto_a_i64(registro, "id") == Some(id)
+                || unico
+                    .as_deref()
+                    .map(|folio| {
+                        objeto_valor_texto(registro, "FolioFUD").as_deref() == Some(folio)
+                    })
+                    .unwrap_or(false)
+        })
+        .max_by_key(|registro| {
+            (
+                objeto_a_i64(registro, "id") == Some(id),
+                objeto_a_i64(registro, "id_db").unwrap_or(0),
+            )
+        });
+    objeto.insert(
+        "registro".into(),
+        registro
+            .as_ref()
+            .and_then(|fila| objeto_a_i64(fila, "REGISTRO"))
+            .filter(|valor| *valor > 0)
+            .map(|valor| json!(valor))
+            .unwrap_or(Value::Null),
+    );
+    objeto.insert(
+        "registro_clave".into(),
+        registro
+            .as_ref()
+            .and_then(|fila| objeto_texto(fila, "DREGISTRO"))
+            .map(|valor| Value::String(valor.to_string()))
+            .unwrap_or(Value::Null),
+    );
     Ok(objeto)
 }
 
@@ -6274,7 +6806,7 @@ fn objeto_valor_texto(mapa: &Map<String, Value>, campo: &str) -> Option<String> 
 }
 
 fn contiene_parcial(texto: &str, aguja: &str) -> bool {
-    texto.to_lowercase().contains(aguja)
+    normalizar_busqueda(texto).contains(&normalizar_busqueda(aguja))
 }
 
 fn fecha_iso_cache(mapa: &Map<String, Value>, campo: &str) -> Option<NaiveDate> {
@@ -6334,7 +6866,7 @@ fn listar_fuds_offline(
 ) -> Result<Value, FudError> {
     sesion.exigir("fud:leer")?;
     let (pagina, tamano, offset) = metadatos_lista(filtro);
-    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(|valor| valor.to_lowercase());
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(normalizar_busqueda);
     let sexo_victima = filtro
         .sexo_victima
         .as_deref()
@@ -6366,9 +6898,9 @@ fn listar_fuds_offline(
         if let Some(aguja) = &buscar {
             let coincide = campos.iter().any(|campo| {
                 objeto_texto(&objeto, campo)
-                    .map(|texto| texto.to_lowercase().contains(aguja))
+                    .map(|texto| contiene_parcial(&texto, aguja))
                     .unwrap_or(false)
-            });
+            }) || normalizar_busqueda(&nombre_victima_fud(&objeto)).contains(aguja);
             if !coincide {
                 continue;
             }
@@ -6536,7 +7068,7 @@ fn listar_asesores_offline(
 ) -> Result<Value, FudError> {
     sesion.exigir("asesores:leer")?;
     let (pagina, tamano, offset) = metadatos_lista(filtro);
-    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(|valor| valor.to_lowercase());
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(normalizar_busqueda);
     let designaciones = if filtro.con_designaciones.is_some() {
         leer_cache_entidad(conexion, "designacion")?
     } else {
@@ -6547,7 +7079,7 @@ fn listar_asesores_offline(
         if let Some(aguja) = &buscar {
             let coincide = ["nombre", "correo", "telefono"].iter().any(|campo| {
                 objeto_texto(&objeto, campo)
-                    .map(|texto| texto.to_lowercase().contains(aguja))
+                    .map(|texto| contiene_parcial(&texto, aguja))
                     .unwrap_or(false)
             });
             if !coincide {
@@ -6623,11 +7155,11 @@ fn listar_designaciones_offline(
 ) -> Result<Value, FudError> {
     sesion.exigir("designaciones:leer")?;
     let (pagina, tamano, offset) = metadatos_lista(filtro);
-    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(|valor| valor.to_lowercase());
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(normalizar_busqueda);
     let asesor = filtro
         .asesor
         .as_deref()
-        .map(|valor| valor.trim().to_lowercase());
+        .map(normalizar_busqueda);
     let mut elementos = Vec::new();
     for (_id, _padre, objeto) in leer_cache_entidad(conexion, "designacion")? {
         let objeto = enriquecer_designacion_offline(conexion, objeto)?;
@@ -6642,7 +7174,7 @@ fn listar_designaciones_offline(
             .iter()
             .any(|campo| {
                 objeto_texto(&objeto, campo)
-                    .map(|texto| texto.to_lowercase().contains(aguja))
+                    .map(|texto| contiene_parcial(&texto, aguja))
                     .unwrap_or(false)
             });
             if !coincide {
@@ -6734,11 +7266,22 @@ fn listar_registros_offline(
 ) -> Result<Value, FudError> {
     sesion.exigir_modulo_registro("registros:leer")?;
     let (pagina, tamano, offset) = metadatos_registros(filtro);
-    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(|valor| valor.to_lowercase());
+    let buscar = mensaje_buscar(filtro.buscar.as_deref()).map(normalizar_busqueda);
     let sexo = filtro
         .sexo
         .as_deref()
         .map(|valor| valor.trim().to_lowercase());
+    let info_gob = filtro
+        .info_gob
+        .as_deref()
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty());
+    let municipio = filtro
+        .municipio
+        .as_deref()
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty());
+    let controlr = filtro.controlr.or(filtro.year);
     let mut elementos = Vec::new();
     for objeto in leer_cache_registros(conexion)? {
         if let Some(aguja) = &buscar {
@@ -6754,9 +7297,38 @@ fn listar_registros_offline(
                 continue;
             }
         }
-        if let Some(year) = filtro.year {
+        if let Some(year) = controlr {
             if objeto_a_i64(&objeto, "CONTROLR") != Some(year as i64) {
                 continue;
+            }
+        }
+        if let Some(aguja) = info_gob {
+            let actual = objeto_valor_texto(&objeto, "info_gob").unwrap_or_default();
+            if !contiene_parcial(&actual, aguja) {
+                continue;
+            }
+        }
+        if let Some(aguja) = municipio {
+            let actual = objeto_valor_texto(&objeto, "MUNICIPIO").unwrap_or_default();
+            if !contiene_parcial(&actual, aguja) {
+                continue;
+            }
+        }
+        if let Some(anio) = filtro.anio_expediente {
+            if objeto_a_i64(&objeto, "AnioExpediente") != Some(anio as i64) {
+                continue;
+            }
+        }
+        if let Some(desde) = filtro.numeroexpediente_desde {
+            match objeto_a_i64(&objeto, "numeroexpediente") {
+                Some(valor) if valor >= desde => {}
+                _ => continue,
+            }
+        }
+        if let Some(hasta) = filtro.numeroexpediente_hasta {
+            match objeto_a_i64(&objeto, "numeroexpediente") {
+                Some(valor) if valor <= hasta => {}
+                _ => continue,
             }
         }
         if let Some(tipo) = filtro.tipodevictima {
@@ -7825,6 +8397,9 @@ fn atender_offline(
         (_, RutaFud::FudDuplicar(_)) => Err(FudError::inprocesable(
             "Duplicar expediente requiere conexión con la base FUD",
         )),
+        (_, RutaFud::DesignacionesExportar(_)) => Err(FudError::inprocesable(
+            "La exportación de designaciones requiere conexión con la base FUD",
+        )),
         ("GET", RutaFud::FudDocumentos(fud_id)) => {
             listar_documentos_fud_offline(&conexion, sesion, *fud_id)
         }
@@ -7878,6 +8453,9 @@ fn atender_offline(
         }),
         ("GET", RutaFud::RegistrosResumen) => Err(FudError::inprocesable(
             "El resumen de registros requiere conexión con la base FUD",
+        )),
+        (_, RutaFud::RegistrosExportar(_)) => Err(FudError::inprocesable(
+            "La exportación de registros requiere conexión con la base FUD",
         )),
         ("POST", RutaFud::GenerarRegistro(_)) => Err(FudError::inprocesable(
             "Generar registro requiere conexión con la base FUD",
@@ -9155,6 +9733,36 @@ async fn atender_con_app(
             ));
         };
         return generar_word_designacion(estado, &sesion, *id, app).await;
+    }
+
+    if let RutaFud::DesignacionesExportar(filtro) = &ruta_fud {
+        if metodo != "POST" && metodo != "GET" {
+            return Err(FudError::solicitud_invalida(
+                "Método no permitido para esta ruta",
+            ));
+        }
+        sesion.exigir("designaciones:leer")?;
+        let Some(app) = app else {
+            return Err(FudError::interno(
+                "La exportación de designaciones requiere el escritorio Tauri",
+            ));
+        };
+        return exportar_designaciones(estado, &sesion, filtro, app).await;
+    }
+
+    if let RutaFud::RegistrosExportar(filtro) = &ruta_fud {
+        if metodo != "POST" && metodo != "GET" {
+            return Err(FudError::solicitud_invalida(
+                "Método no permitido para esta ruta",
+            ));
+        }
+        sesion.exigir_modulo_registro("registros:leer")?;
+        let Some(app) = app else {
+            return Err(FudError::interno(
+                "La exportación de registros requiere el escritorio Tauri",
+            ));
+        };
+        return exportar_registros(estado, &sesion, filtro, app).await;
     }
 
     if let RutaFud::HistoAyudaRecibo(id) = &ruta_fud {
@@ -10915,8 +11523,16 @@ async fn generar_pdf_fud(
     let html = renderizar_html_fud(&fud);
     let bytes = generar_pdf_con_edge(&html)?;
     let nombre = format!("formulario_{id}.pdf");
-    let ruta = crate::guardar_bytes_descarga(app, &nombre, &bytes)
-        .map_err(FudError::interno)?;
+    let Some(ruta) = crate::guardar_bytes_descarga(app, &nombre, &bytes)
+        .await
+        .map_err(FudError::interno)?
+    else {
+        return Ok(json!({
+            "ok": true,
+            "nombre": nombre,
+            "ruta": "",
+        }));
+    };
     Ok(json!({
         "ok": true,
         "nombre": nombre,
@@ -10958,7 +11574,7 @@ fn reemplazar_marcadores_xml(
         texto_global.push_str(contenido);
         rangos.push((inicio, texto_global.len()));
     }
-    let marca_re = regex::Regex::new(r"\$\{([A-Za-z0-9_]+)\}").expect("regex de marcas");
+    let marca_re = regex::Regex::new(r"\$\{([^{}]+)\}").expect("regex de marcas");
     let mut ediciones: Vec<Vec<(usize, usize, String)>> = vec![Vec::new(); nodos.len()];
     for captura in marca_re.captures_iter(&texto_global) {
         let Some(completa) = captura.get(0) else { continue };
@@ -11287,7 +11903,12 @@ async fn generar_recibo_histo_ayuda(
     valores.insert("fecha", fecha_recibo_dd_mm_yyyy(&fecha.unwrap_or_default()));
     let bytes = generar_docx_recibo(&valores)?;
     let nombre = format!("reporte-{id}.docx");
-    let ruta = crate::guardar_bytes_descarga(app, &nombre, &bytes).map_err(FudError::interno)?;
+    let Some(ruta) = crate::guardar_bytes_descarga(app, &nombre, &bytes)
+        .await
+        .map_err(FudError::interno)?
+    else {
+        return Ok(json!({ "ok": true, "nombre": nombre, "ruta": "" }));
+    };
     auditar(
         estado,
         sesion,
@@ -11511,7 +12132,12 @@ async fn generar_word_designacion(
             }
         })
         .collect();
-    let ruta = crate::guardar_bytes_descarga(app, &nombre, &bytes).map_err(FudError::interno)?;
+    let Some(ruta) = crate::guardar_bytes_descarga(app, &nombre, &bytes)
+        .await
+        .map_err(FudError::interno)?
+    else {
+        return Ok(json!({ "ok": true, "nombre": nombre, "ruta": "" }));
+    };
     sqlx::query("UPDATE designaciones SET \"NameFile\" = $1, updated_at = NOW() WHERE id = $2")
         .bind(&nombre)
         .bind(id)
@@ -11793,7 +12419,12 @@ async fn generar_formato_registro(
             .map(|png| ("QR_CRAD", png.as_slice())),
     )?;
     let nombre = format!("{}_{}.docx", id_db, formato.slug());
-    let ruta = crate::guardar_bytes_descarga(app, &nombre, &bytes).map_err(FudError::interno)?;
+    let Some(ruta) = crate::guardar_bytes_descarga(app, &nombre, &bytes)
+        .await
+        .map_err(FudError::interno)?
+    else {
+        return Ok(json!({ "ok": true, "nombre": nombre, "ruta": "" }));
+    };
     auditar(
         estado,
         sesion,
@@ -11846,6 +12477,23 @@ impl Sesion {
 
 fn normalizar_espacios_curp(texto: &str) -> String {
     texto.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn normalizar_busqueda(texto: &str) -> String {
+    normalizar_espacios_curp(texto)
+        .to_lowercase()
+        .chars()
+        .map(|caracter| match caracter {
+            'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            otro => otro,
+        })
+        .collect()
 }
 
 fn es_etiqueta_curp(linea: &str) -> bool {
@@ -12372,6 +13020,46 @@ mod pruebas_recibo {
         assert!(!xml.contains("${id}"));
         assert!(!xml.contains("${fecha}"));
         assert!(!xml.contains("2026-02-09"));
+    }
+
+    #[test]
+    fn genera_designacion_con_plantilla_actualizada() {
+        let mut valores = std::collections::HashMap::new();
+        for (clave, valor) in [
+            ("FECHA", "1 de diciembre de 2026"),
+            ("carpeta", "CARPETA DE INVESTIGACIÓN: NUC-1"),
+            ("OFICIO", "123"),
+            ("nY", "2026"),
+            ("mp", "Agente del Ministerio Público"),
+            ("unidad", "Unidad de Investigación"),
+            ("oficiom", "OF-1"),
+            ("fechadeloficio", "30 de noviembre de 2026"),
+            ("lalicenciada", "a la licenciada"),
+            ("ASESOR", "Ana Pérez"),
+            ("AsesoraJurídica", "Asesora Jurídica"),
+            ("NOMBREVICTIMA", "Luis Aquino"),
+            ("asesorla", "la"),
+            ("femmas", "Asesora Jurídica Asignada"),
+            ("MAIL", "ana@ejemplo.mx"),
+            ("TELEFONO", "2221234567"),
+            ("licla", "Licda"),
+            ("unico", "00000001/2026"),
+        ] {
+            valores.insert(clave, valor.to_string());
+        }
+        let bytes = generar_docx_designacion(&valores).expect("debe generar la designación");
+        let mut archivo =
+            zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("docx válido");
+        let mut xml = String::new();
+        archivo
+            .by_name("word/document.xml")
+            .expect("debe incluir document.xml")
+            .read_to_string(&mut xml)
+            .expect("debe leer document.xml");
+        assert!(xml.contains("LIC. SILVIA OLVERA DÍAZ"));
+        assert!(!xml.contains("PATRICIA PROAL"));
+        assert!(xml.contains("00000001/2026"));
+        assert!(!xml.contains("${"));
     }
 }
 
@@ -13482,6 +14170,19 @@ mod pruebas {
             RutaFud::Designacion(3)
         ));
         let ruta = interpretar_ruta(
+            "/api/v1/designaciones/exportar?buscar=Ana&status=true&fud_id=9&enviado=false",
+        )
+        .unwrap();
+        match ruta {
+            RutaFud::DesignacionesExportar(filtro) => {
+                assert_eq!(filtro.buscar.as_deref(), Some("Ana"));
+                assert_eq!(filtro.status, Some(true));
+                assert_eq!(filtro.fud_id, Some(9));
+                assert_eq!(filtro.enviado, Some(false));
+            }
+            otra => panic!("ruta inesperada: {otra:?}"),
+        }
+        let ruta = interpretar_ruta(
             "/api/v1/registros?buscar=Ana&con_registro=true&year=2026&tipodevictima=2&sexo=mujer&pagina=3&tamano=10",
         )
         .unwrap();
@@ -13494,6 +14195,34 @@ mod pruebas {
                 assert_eq!(filtro.sexo.as_deref(), Some("Mujer"));
                 assert_eq!(filtro.pagina, Some(3));
                 assert_eq!(filtro.tamano, Some(10));
+            }
+            otra => panic!("ruta inesperada: {otra:?}"),
+        }
+        let ruta = interpretar_ruta(
+            "/api/v1/registros?info_gob=ENE&controlr=2025&municipio=Puebla&numeroexpediente_desde=10&numeroexpediente_hasta=20&anio_expediente=2024",
+        )
+        .unwrap();
+        match ruta {
+            RutaFud::Registros(filtro) => {
+                assert_eq!(filtro.info_gob.as_deref(), Some("ENE"));
+                assert_eq!(filtro.controlr, Some(2025));
+                assert_eq!(filtro.municipio.as_deref(), Some("Puebla"));
+                assert_eq!(filtro.numeroexpediente_desde, Some(10));
+                assert_eq!(filtro.numeroexpediente_hasta, Some(20));
+                assert_eq!(filtro.anio_expediente, Some(2024));
+            }
+            otra => panic!("ruta inesperada: {otra:?}"),
+        }
+        let ruta = interpretar_ruta(
+            "/api/v1/registros/exportar?buscar=Ana&controlr=2025&info_gob=ENE&municipio=Puebla",
+        )
+        .unwrap();
+        match ruta {
+            RutaFud::RegistrosExportar(filtro) => {
+                assert_eq!(filtro.buscar.as_deref(), Some("Ana"));
+                assert_eq!(filtro.controlr, Some(2025));
+                assert_eq!(filtro.info_gob.as_deref(), Some("ENE"));
+                assert_eq!(filtro.municipio.as_deref(), Some("Puebla"));
             }
             otra => panic!("ruta inesperada: {otra:?}"),
         }
@@ -13534,6 +14263,15 @@ mod pruebas {
         assert!(interpretar_ruta("/api/v1/registros?year=2026.5").is_err());
         assert!(interpretar_ruta("/api/v1/registros?tipodevictima=4").is_err());
         assert!(interpretar_ruta("/api/v1/registros?sexo=otro").is_err());
+        assert!(interpretar_ruta("/api/v1/registros?controlr=1800").is_err());
+        assert!(interpretar_ruta("/api/v1/registros?anio_expediente=abc").is_err());
+        assert!(interpretar_ruta("/api/v1/registros?numeroexpediente_desde=-1").is_err());
+        assert!(
+            interpretar_ruta(
+                "/api/v1/registros?numeroexpediente_desde=20&numeroexpediente_hasta=10"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -13748,6 +14486,24 @@ mod pruebas {
         };
         assert_eq!(
             listar_registros_offline(&conexion, &sesion, &con_registro).unwrap()["total"],
+            0
+        );
+        let nuevos_filtros = FiltroRegistros {
+            municipio: Some("centro".into()),
+            controlr: Some(2026),
+            anio_expediente: Some(2026),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &nuevos_filtros).unwrap()["total"],
+            1
+        );
+        let municipio_distinto = FiltroRegistros {
+            municipio: Some("otro".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &municipio_distinto).unwrap()["total"],
             0
         );
         let por_year = FiltroRegistros {
@@ -14038,6 +14794,23 @@ mod pruebas {
         assert!(!no_encontrado.sin_conexion);
         assert!(no_encontrado.es_no_encontrado);
         assert!(!FudError::inprocesable("dato inválido").es_no_encontrado);
+    }
+
+    #[test]
+    fn identidad_usuario_fud_normaliza_correo_y_usa_correo_sin_nombre() {
+        let mut sesion = sesion_prueba();
+        sesion.correo = "  Usuario@Ejemplo.MX ".to_string();
+        sesion.nombre = "  ".to_string();
+        let (nombre, correo) = identidad_usuario_fud(&sesion).unwrap();
+        assert_eq!(nombre, "usuario@ejemplo.mx");
+        assert_eq!(correo, "usuario@ejemplo.mx");
+
+        sesion.nombre = "  Ana Pérez  ".to_string();
+        let (nombre, _) = identidad_usuario_fud(&sesion).unwrap();
+        assert_eq!(nombre, "Ana Pérez");
+
+        sesion.correo = "   ".to_string();
+        assert!(identidad_usuario_fud(&sesion).is_err());
     }
 
     #[test]
@@ -14541,6 +15314,14 @@ mod pruebas {
     fn lecturas_offline_filtran_paginan_y_enriquecen() {
         let conexion = conexion_prueba();
         let sesion = sesion_prueba();
+        assert_eq!(
+            normalizar_busqueda("  CATALINA   GARCÍA "),
+            "catalina garcia"
+        );
+        assert_eq!(
+            normalizar_busqueda("CATALINA GARCIA"),
+            "catalina garcia"
+        );
         guardar_cache(
             &conexion,
             "fud",
@@ -14570,7 +15351,8 @@ mod pruebas {
                 "unico": "00000020/2026",
                 "year": 2026,
                 "status": false,
-                "nombre_victima": "Luis"
+                "nombre_victima": "Luis",
+                "apellido1_victima": "Aquino"
             })
             .as_object()
             .unwrap()
@@ -14662,6 +15444,42 @@ mod pruebas {
         assert_eq!(por_buscar["total"], 2);
         assert_eq!(por_buscar["elementos"][0]["id"], 30);
         assert_eq!(por_buscar["elementos"][1]["id"], 10);
+
+        let por_nombre_completo = listar_fuds_offline(
+            &conexion,
+            &sesion,
+            &FiltroLista {
+                buscar: Some("LUIS AQUINO".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(por_nombre_completo["total"], 1);
+        assert_eq!(por_nombre_completo["elementos"][0]["id"], 20);
+
+        let por_nombre_sin_acentos = listar_fuds_offline(
+            &conexion,
+            &sesion,
+            &FiltroLista {
+                buscar: Some("ANA MARIA".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(por_nombre_sin_acentos["total"], 1);
+        assert_eq!(por_nombre_sin_acentos["elementos"][0]["id"], 30);
+
+        let por_nombre_con_acentos = listar_fuds_offline(
+            &conexion,
+            &sesion,
+            &FiltroLista {
+                buscar: Some("ANA MARÍA".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(por_nombre_con_acentos["total"], 1);
+        assert_eq!(por_nombre_con_acentos["elementos"][0]["id"], 30);
 
         let por_curp = listar_fuds_offline(
             &conexion,

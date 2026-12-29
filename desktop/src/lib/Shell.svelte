@@ -136,20 +136,25 @@
         </header>
 
         <main class="flex-1 overflow-y-auto p-3 sm:p-6">
-            {#if app.panel === 'inicio'}<Inicio />{/if}
-            {#if app.panel === 'expedientes'}<Expedientes />{/if}
-            {#if app.panel === 'pa'}<Pa />{/if}
-            {#if app.panel === 'darfes'}<Darfes />{/if}
-            {#if app.panel === 'fuds'}<Fuds />{/if}
-            {#if app.panel === 'pedidos'}<Pedidos />{/if}
-            {#if app.panel === 'asignaciones'}<Asignaciones />{/if}
-            {#if app.panel === 'almacen'}<Almacen />{/if}
-            {#if app.panel === 'entregas'}<Entregas />{/if}
-            {#if app.panel === 'custodias'}<Custodias />{/if}
-            {#if app.panel === 'devoluciones'}<Devoluciones />{/if}
-            {#if app.panel === 'reportes'}<Reportes />{/if}
-            {#if app.panel === 'admin'}<Admin />{/if}
-            {#if app.panel === 'configuracion' && app.esAdministrador()}<Configuracion />{/if}
+            {#if app.esSoloRegistro()}
+                {#if app.panel === 'inicio'}<Inicio />{/if}
+                {#if app.panel === 'fuds'}<Fuds />{/if}
+            {:else}
+                {#if app.panel === 'inicio'}<Inicio />{/if}
+                {#if app.panel === 'expedientes'}<Expedientes />{/if}
+                {#if app.panel === 'pa'}<Pa />{/if}
+                {#if app.panel === 'darfes'}<Darfes />{/if}
+                {#if app.panel === 'fuds'}<Fuds />{/if}
+                {#if app.panel === 'pedidos'}<Pedidos />{/if}
+                {#if app.panel === 'asignaciones'}<Asignaciones />{/if}
+                {#if app.panel === 'almacen'}<Almacen />{/if}
+                {#if app.panel === 'entregas'}<Entregas />{/if}
+                {#if app.panel === 'custodias'}<Custodias />{/if}
+                {#if app.panel === 'devoluciones'}<Devoluciones />{/if}
+                {#if app.panel === 'reportes'}<Reportes />{/if}
+                {#if app.panel === 'admin'}<Admin />{/if}
+                {#if app.panel === 'configuracion' && app.esAdministrador()}<Configuracion />{/if}
+            {/if}
         </main>
     </div>
 </Sidebar.Provider>

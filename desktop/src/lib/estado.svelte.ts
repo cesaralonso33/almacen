@@ -38,6 +38,16 @@ class EstadoApp {
         return this.usuario?.roles.includes('ADMINISTRADOR') ?? false;
     }
 
+    esPerfilRegistro(): boolean {
+        return (
+            this.usuario?.roles.some((rol) => rol.trim().toUpperCase() === 'REGISTRO') ?? false
+        );
+    }
+
+    esSoloRegistro(): boolean {
+        return this.esPerfilRegistro() && !this.esAdministrador();
+    }
+
     avisar(texto: string, tipo: 'ok' | 'error' = 'ok') {
         this.mensaje = { tipo, texto };
         window.setTimeout(() => {

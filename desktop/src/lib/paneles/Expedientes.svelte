@@ -148,6 +148,7 @@
             const ruta = await invoke<string>('guardar_exportacion_expedientes', {
                 consulta: consulta.toString() ? `?${consulta.toString()}` : ''
             });
+            if (!ruta) return;
             app.avisar(`Exportación guardada en ${ruta}`);
         } catch (error) {
             app.avisar(String(error), 'error');

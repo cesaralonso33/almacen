@@ -157,6 +157,7 @@
         respaldoRuta = '';
         try {
             const ruta = await invoke<string>('guardar_respaldo_base');
+            if (!ruta) return;
             respaldoRuta = ruta;
             app.avisar('Respaldo de la base de datos generado');
         } catch (error) {

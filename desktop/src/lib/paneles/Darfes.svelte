@@ -1039,6 +1039,7 @@
             if (!id) throw new Error('No se pudo guardar el DARFE para generar el formato');
 
             const ruta = await invoke<string>('guardar_formato_darfe', { id });
+            if (!ruta) return;
             app.avisar(`Formato DOCX guardado en ${ruta}`);
             if (esNuevo) {
                 modal = false;
@@ -1123,6 +1124,7 @@
                 id: registro.id,
                 campo
             });
+            if (!ruta) return;
             app.avisar(`Documento guardado en ${ruta}`);
         } catch (fallo) {
             app.avisar(String(fallo), 'error');
@@ -1166,6 +1168,7 @@
             const ruta = await invoke<string>('guardar_exportacion_darfes', {
                 consulta: consulta.toString() ? `?${consulta.toString()}` : ''
             });
+            if (!ruta) return;
             app.avisar(`Excel guardado en ${ruta}`);
         } catch (fallo) {
             app.avisar(String(fallo), 'error');
@@ -2247,7 +2250,6 @@
     <Modal
         titulo={editandoId ? 'Editar DARFE' : 'Nuevo DARFE'}
         ancho={85}
-        cerrarFondo={false}
         oncerrar={cerrarModal}
     >
         <form

@@ -228,6 +228,7 @@
     async function descargar(registro: any) {
         try {
             const ruta = await invoke<string>('guardar_documento_pa', { id: registro.id });
+            if (!ruta) return;
             app.avisar(`Constancia guardada en ${ruta}`);
         } catch (fallo) {
             app.avisar(String(fallo), 'error');

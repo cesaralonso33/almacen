@@ -1769,6 +1769,8 @@
 
     type FormDesignacion = {
         fud_id: string;
+        crear_expediente: '' | 'nuevo' | 'existente';
+        numero_expediente: string;
         asesor_id: string;
         asunto: string;
         fecha: string;
@@ -2599,6 +2601,8 @@
     function vacioFormDesignacion(): FormDesignacion {
         return {
             fud_id: '',
+            crear_expediente: '',
+            numero_expediente: '',
             asesor_id: '',
             asunto: '',
             fecha: '',
@@ -5144,6 +5148,8 @@
         const asesorId = detalle.asesor_id;
         formDes = {
             fud_id: textoValor(detalle.fud_id),
+            crear_expediente: '',
+            numero_expediente: '',
             asesor_id: textoValor(asesorId),
             asunto: textoValor(detalle.asunto),
             fecha: valorFecha(detalle.fecha),
@@ -5237,6 +5243,8 @@
         const cuerpo: Record<string, unknown> = {
             asesor_id: valorAsesorPayload(formDes.asesor_id)
         };
+        const usaExpedienteExistente =
+            formDes.asunto === 'RA' && formDes.crear_expediente === 'existente';
         if (editandoDesId !== null) {
             const fudTexto = formDes.fud_id.trim();
             const fudNumero = Number(fudTexto);
@@ -5244,6 +5252,14 @@
                 return { error: 'Capture un ID de FUD numérico válido.' };
             }
             cuerpo.fud_id = fudNumero;
+        } else if (formDes.asunto === 'RA' && !formDes.crear_expediente) {
+            return { error: 'Indique si la RA creará un nuevo expediente o usará uno existente.' };
+        } else if (usaExpedienteExistente) {
+            const numero = formDes.numero_expediente.trim();
+            if (!numero) {
+                return { error: 'Capture el número de expediente para la RA.' };
+            }
+            cuerpo.numero_expediente = numero;
         } else {
             if (!formDes.victima.trim()) {
                 return { error: 'Capture el nombre de la víctima para crear el expediente.' };
@@ -11263,7 +11279,9 @@
                         <h3 class="text-sm font-semibold text-slate-800">Expediente y asesor</h3>
                         <p class="mt-0.5 text-xs text-slate-500">
                             {editandoDesId === null
-                                ? 'Se creará un expediente nuevo en FUDs y se asignará el asesor.'
+                                ? formDes.asunto === 'RA' && formDes.crear_expediente === 'existente'
+                                    ? 'Se vinculará la RA a un expediente existente y se asignará el asesor.'
+                                    : 'Se creará un expediente nuevo en FUDs y se asignará el asesor.'
                                 : 'Identifique el FUD y el asesor asignado.'}
                         </p>
                     </header>
@@ -11342,6 +11360,37 @@
                                 {/if}
                             </select>
                         </label>
+                        {#if editandoDesId === null && formDes.asunto === 'RA'}
+                            <label class="block text-sm sm:col-span-2">
+                                <span class="mb-1 block text-xs font-medium text-slate-600">
+                                    ¿Se creará un nuevo expediente?
+                                </span>
+                                <select class="campo" required bind:value={formDes.crear_expediente}>
+                                    <option value="">Seleccione una opción</option>
+                                    <option value="nuevo">Sí, crear nuevo expediente</option>
+                                    <option value="existente">No, usar expediente existente</option>
+                                </select>
+                            </label>
+                            {#if formDes.crear_expediente === 'existente'}
+                                <label class="block text-sm sm:col-span-2">
+                                    <span class="mb-1 block text-xs font-medium text-slate-600">
+                                        Número de expediente
+                                    </span>
+                                    <input
+                                        class="campo font-mono"
+                                        type="text"
+                                        autocomplete="off"
+                                        required
+                                        placeholder="Ej. 00006174/2026"
+                                        bind:value={formDes.numero_expediente}
+                                    />
+                                    <span class="mt-1 block text-[11px] text-slate-500">
+                                        Escriba el número único del FUD al que se realizará la RA;
+                                        también puede usar el número de expediente numérico.
+                                    </span>
+                                </label>
+                            {/if}
+                        {/if}
                         <label class="block text-sm">
                             <span class="mb-1 block text-xs font-medium text-slate-600">Fecha</span>
                             <input class="campo" type="date" bind:value={formDes.fecha} />
@@ -11419,7 +11468,7 @@
                                 class="campo"
                                 type="text"
                                 autocomplete="off"
-                                required={editandoDesId === null}
+                                required={editandoDesId === null && !(formDes.asunto === 'RA' && formDes.crear_expediente === 'existente')}
                                 bind:value={formDes.cdi_nuat_cja_toca}
                             />
                         </label>
@@ -11453,7 +11502,7 @@
                                 class="campo"
                                 type="text"
                                 autocomplete="off"
-                                required={editandoDesId === null}
+                                required={editandoDesId === null && !(formDes.asunto === 'RA' && formDes.crear_expediente === 'existente')}
                                 bind:value={formDes.victima}
                             />
                         </label>

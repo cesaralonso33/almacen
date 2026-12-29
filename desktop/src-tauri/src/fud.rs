@@ -3637,6 +3637,181 @@ async fn buscar_fud_duplicado_designacion(
     Ok(existente)
 }
 
+fn completar_designacion_desde_fud(
+    datos: &mut Map<String, Value>,
+    fud: &Map<String, Value>,
+) {
+    let victima = [
+        objeto_valor_texto(fud, "nombre_victima").unwrap_or_default(),
+        objeto_valor_texto(fud, "apellido1_victima").unwrap_or_default(),
+        objeto_valor_texto(fud, "apellido2_victima").unwrap_or_default(),
+    ]
+    .into_iter()
+    .map(|parte| parte.trim().to_string())
+    .filter(|parte| !parte.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    let victima_vacia = datos
+        .get("victima")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty();
+    if victima_vacia && !victima.is_empty() {
+        datos.insert("victima".into(), json!(victima));
+    }
+
+    let cdi = objeto_valor_texto(fud, "carpeta_insti")
+        .filter(|valor| !valor.trim().is_empty())
+        .or_else(|| objeto_valor_texto(fud, "proceso_pj"))
+        .unwrap_or_default();
+    let cdi_vacio = datos
+        .get("cdi_nuat_cja_toca")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty();
+    if cdi_vacio && !cdi.trim().is_empty() {
+        datos.insert("cdi_nuat_cja_toca".into(), json!(cdi.trim()));
+    }
+
+    let municipio = objeto_valor_texto(fud, "municipio_hechos")
+        .filter(|valor| !valor.trim().is_empty())
+        .or_else(|| objeto_valor_texto(fud, "municipio_victima"))
+        .unwrap_or_default();
+    let municipio_vacio = datos
+        .get("municipio")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty();
+    if municipio_vacio && !municipio.trim().is_empty() {
+        datos.insert("municipio".into(), json!(municipio.trim()));
+    }
+}
+
+async fn buscar_fud_por_numero(
+    conn: &mut PgConnection,
+    numero: &str,
+) -> Result<Option<Value>, FudError> {
+    let texto = numero.trim();
+    if texto.is_empty() {
+        return Ok(None);
+    }
+    let exacta: Option<String> = sqlx::query_scalar(
+        "SELECT to_jsonb(f)::text FROM fuds f \
+         WHERE lower(btrim(COALESCE(f.unico, ''))) = lower(btrim($1)) \
+         ORDER BY f.status DESC, f.id DESC LIMIT 1",
+    )
+    .bind(texto)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(error_datos)?;
+    if let Some(fila) = exacta {
+        return Ok(Some(parsear_json(fila)));
+    }
+
+    let solo_digitos = texto.chars().all(|caracter| caracter.is_ascii_digit());
+    let partes: Vec<&str> = texto.split('/').collect();
+    let con_anio = partes.len() == 2
+        && !partes[0].is_empty()
+        && !partes[1].is_empty()
+        && partes
+            .iter()
+            .all(|parte| parte.chars().all(|caracter| caracter.is_ascii_digit()));
+
+    let coincidencias: Vec<String> = if solo_digitos {
+        if let Ok(expediente) = texto.parse::<i32>() {
+            sqlx::query_scalar(
+                "SELECT to_jsonb(f)::text FROM fuds f WHERE f.expediente = $1 \
+                 ORDER BY f.status DESC, f.id DESC LIMIT 2",
+            )
+            .bind(expediente)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(error_datos)?
+        } else {
+            Vec::new()
+        }
+    } else if con_anio {
+        sqlx::query_scalar(
+            "SELECT to_jsonb(f)::text FROM fuds f \
+             WHERE btrim(split_part(COALESCE(f.unico, ''), '/', 1)) ~ '^[0-9]+$' \
+               AND ltrim(btrim(split_part(f.unico, '/', 1)), '0') = ltrim($1, '0') \
+               AND btrim(split_part(f.unico, '/', 2)) = $2 \
+             ORDER BY f.status DESC, f.id DESC LIMIT 2",
+        )
+        .bind(partes[0])
+        .bind(partes[1])
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(error_datos)?
+    } else {
+        Vec::new()
+    };
+
+    match coincidencias.len() {
+        0 => Ok(None),
+        1 => Ok(Some(parsear_json(coincidencias.into_iter().next().unwrap()))),
+        _ => Err(FudError::conflicto(format!(
+            "Hay varios expedientes con el número {texto}; capture el número único completo (por ejemplo, 00006174/2026)."
+        ))),
+    }
+}
+
+fn buscar_fud_por_numero_offline(
+    conexion: &Connection,
+    numero: &str,
+) -> Result<Option<Map<String, Value>>, FudError> {
+    let texto = numero.trim();
+    if texto.is_empty() {
+        return Ok(None);
+    }
+    let buscado = texto.to_lowercase();
+    let solo_digitos = buscado.chars().all(|caracter| caracter.is_ascii_digit());
+    let partes: Vec<&str> = buscado.split('/').collect();
+    let con_anio = partes.len() == 2
+        && !partes[0].is_empty()
+        && !partes[1].is_empty()
+        && partes
+            .iter()
+            .all(|parte| parte.chars().all(|caracter| caracter.is_ascii_digit()));
+    let mut por_expediente = Vec::new();
+    for (_, _, fud) in leer_cache_entidad(conexion, "fud")? {
+        let unico = objeto_valor_texto(&fud, "unico").unwrap_or_default();
+        let unico_limpio = unico.trim().to_lowercase();
+        if !unico_limpio.is_empty() && unico_limpio == buscado {
+            return Ok(Some(fud));
+        }
+        if con_anio {
+            let segmentos: Vec<&str> = unico_limpio.split('/').collect();
+            if segmentos.len() >= 2
+                && !segmentos[0].is_empty()
+                && segmentos[0].chars().all(|caracter| caracter.is_ascii_digit())
+                && segmentos[0].trim_start_matches('0') == partes[0].trim_start_matches('0')
+                && segmentos[1] == partes[1]
+            {
+                por_expediente.push(fud);
+                continue;
+            }
+        }
+        if solo_digitos {
+            if let Ok(expediente) = buscado.parse::<i64>() {
+                if objeto_a_i64(&fud, "expediente") == Some(expediente) {
+                    por_expediente.push(fud);
+                }
+            }
+        }
+    }
+    match por_expediente.len() {
+        0 => Ok(None),
+        1 => Ok(por_expediente.pop()),
+        _ => Err(FudError::conflicto(format!(
+            "Hay varios expedientes con el número {texto}; capture el número único completo (por ejemplo, 00006174/2026)."
+        ))),
+    }
+}
+
 async fn crear_fud_desde_designacion(
     conn: &mut PgConnection,
     user_id: i64,
@@ -3745,6 +3920,13 @@ async fn crear_designacion(
     let pool = pool_fud(estado).await?;
     let mut datos = cuerpo_objeto(cuerpo)?;
     normalizar_entrada(&mut datos, &[]);
+    let numero_expediente = datos
+        .get("numero_expediente")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .map(str::to_string);
+    datos.remove("numero_expediente");
     let user_id = usuario_fud(&pool, sesion).await?;
     let fud_id_existente = datos
         .get("fud_id")
@@ -3773,8 +3955,24 @@ async fn crear_designacion(
             (fud_id, None)
         }
         None => {
-            let (fud_id, unico) = crear_fud_desde_designacion(&mut tx, user_id, &datos).await?;
-            (fud_id, Some(unico))
+            if let Some(numero) = numero_expediente.as_deref() {
+                let Some(fud) = buscar_fud_por_numero(&mut tx, numero).await? else {
+                    return Err(FudError::no_encontrado(format!(
+                        "No se encontró un expediente con el número {numero}"
+                    )));
+                };
+                let fud_id = fud
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| FudError::interno("El expediente encontrado no tiene identificador"))?;
+                if let Some(mapa) = fud.as_object() {
+                    completar_designacion_desde_fud(&mut datos, mapa);
+                }
+                (fud_id, None)
+            } else {
+                let (fud_id, unico) = crear_fud_desde_designacion(&mut tx, user_id, &datos).await?;
+                (fud_id, Some(unico))
+            }
         }
     };
     let (asesor_id, asesor_nombre) = resolver_asesor(&mut tx, asesor_candidato).await?;
@@ -8120,6 +8318,24 @@ fn crear_designacion_offline(
     sesion.exigir("designaciones:crear")?;
     let mut datos = cuerpo_objeto(cuerpo)?;
     normalizar_entrada(&mut datos, &[]);
+    let numero_expediente = datos
+        .get("numero_expediente")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .map(str::to_string);
+    datos.remove("numero_expediente");
+    let fud_por_numero = if let Some(numero) = numero_expediente.as_deref() {
+        let Some(fud) = buscar_fud_por_numero_offline(conexion, numero)? else {
+            return Err(FudError::no_encontrado(format!(
+                "No se encontró un expediente con el número {numero}"
+            )));
+        };
+        completar_designacion_desde_fud(&mut datos, &fud);
+        Some(fud)
+    } else {
+        None
+    };
     let original = datos.clone();
 
     let fud_id = match original
@@ -8134,10 +8350,17 @@ fn crear_designacion_offline(
             }
             fud_id
         }
-        None => crear_fud_offline_desde_designacion(conexion, sesion, &datos)?.0,
+        None => match fud_por_numero.as_ref() {
+            Some(fud) => objeto_a_i64(fud, "id")
+                .ok_or_else(|| FudError::interno("El expediente local no tiene identificador"))?,
+            None => crear_fud_offline_desde_designacion(conexion, sesion, &datos)?.0,
+        },
     };
-    let fud = leer_cache_entidad_id(conexion, "fud", fud_id)?
-        .ok_or_else(|| FudError::inprocesable("El FUD seleccionado no existe"))?;
+    let fud = match fud_por_numero {
+        Some(fud) => fud,
+        None => leer_cache_entidad_id(conexion, "fud", fud_id)?
+            .ok_or_else(|| FudError::inprocesable("El FUD seleccionado no existe"))?,
+    };
     let asesor_candidato = original
         .get("asesor_id")
         .and_then(valor_a_i64)
@@ -17924,6 +18147,60 @@ mod pruebas {
             .await
             .unwrap_err();
         assert_eq!(metodo.mensaje, "Método no permitido para esta ruta");
+    }
+
+    #[test]
+    fn designacion_ra_offline_vincula_fud_existente_por_numero_de_expediente() {
+        let conexion = conexion_prueba();
+        let sesion = sesion_prueba();
+        let fud = crear_fud_offline(
+            &conexion,
+            &sesion,
+            Some(json!({
+                "nombre_victima": "Ana",
+                "apellido1_victima": "Pérez",
+                "unico": "00001234/2026",
+                "expediente": 1234,
+                "year": 2026,
+                "carpeta_insti": "CDI: 55/2026"
+            })),
+        )
+        .unwrap();
+        let fud_id = fud["id"].as_i64().unwrap();
+        let asesor = crear_asesor_offline(
+            &conexion,
+            &sesion,
+            Some(json!({ "nombre": "Asesor RA" })),
+        )
+        .unwrap();
+        let asesor_id = asesor["id"].as_i64().unwrap();
+
+        let designacion = crear_designacion_offline(
+            &conexion,
+            &sesion,
+            Some(json!({
+                "asesor_id": asesor_id,
+                "asunto": "RA",
+                "numero_expediente": "1234/2026"
+            })),
+        )
+        .unwrap();
+        assert_eq!(designacion["fud_id"], fud_id);
+        assert_eq!(designacion["victima"], "Ana Pérez");
+        assert_eq!(designacion["cdi_nuat_cja_toca"], "CDI: 55/2026");
+        assert!(designacion.get("numero_expediente").is_none());
+
+        let por_unico = crear_designacion_offline(
+            &conexion,
+            &sesion,
+            Some(json!({
+                "asesor_id": asesor_id,
+                "asunto": "RA",
+                "numero_expediente": "00001234/2026"
+            })),
+        )
+        .unwrap();
+        assert_eq!(por_unico["fud_id"], fud_id);
     }
 }
 

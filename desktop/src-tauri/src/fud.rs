@@ -125,10 +125,17 @@ impl From<sqlx::Error> for FudError {
 fn error_datos(error: sqlx::Error) -> FudError {
     match &error {
         sqlx::Error::Database(db) if db.code().is_some() => {
-            eprintln!("[FUD] datos rechazados por la base FUD");
-            FudError::inprocesable(
-                "Los datos no coinciden con el formato esperado de la tabla FUD",
-            )
+            eprintln!("[FUD] datos rechazados por la base FUD: {error}");
+            let detalle = db.message().trim();
+            if detalle.is_empty() {
+                FudError::inprocesable(
+                    "Los datos no coinciden con el formato esperado de la tabla FUD",
+                )
+            } else {
+                FudError::inprocesable(format!(
+                    "Los datos no coinciden con el formato esperado de la tabla FUD: {detalle}"
+                ))
+            }
         }
         _ => FudError::from(error),
     }
@@ -224,6 +231,21 @@ fn normalizar_entrada(mapa: &mut Map<String, Value>, json_campos: &[&str]) {
                 if parsed.is_object() || parsed.is_array() {
                     mapa.insert((*campo).to_string(), parsed);
                 }
+            }
+        }
+    }
+}
+
+fn truncar_textos_fud(mapa: &mut Map<String, Value>) {
+    for (campo, maximo) in FUD_LIMITES {
+        if let Some(Value::String(texto)) = mapa.get_mut(*campo) {
+            let longitud = texto.chars().count();
+            if longitud > *maximo {
+                let recortado: String = texto.chars().take(*maximo).collect();
+                eprintln!(
+                    "[FUD] el campo {campo} excede {maximo} caracteres ({longitud}); se truncó para guardar en la base FUD"
+                );
+                *texto = recortado;
             }
         }
     }
@@ -921,6 +943,88 @@ const FUD_JSON: &[&str] = &[
     "plan_indi",
 ];
 
+const FUD_LIMITES: &[(&str, usize)] = &[
+    ("folioFUD", 191),
+    ("unico", 40),
+    ("parentesco", 150),
+    ("cargo", 150),
+    ("dependencia", 191),
+    ("nombre_solicitante", 50),
+    ("apellido1_solicitante", 50),
+    ("apellido2_solicitante", 50),
+    ("correo_solicitante", 50),
+    ("movil_solicitante", 100),
+    ("fijo_solicitante", 50),
+    ("CURP_solicitante", 50),
+    ("otro_solicitante", 200),
+    ("tipovictima", 50),
+    ("nombre_victima", 200),
+    ("apellido1_victima", 150),
+    ("apellido2_victima", 150),
+    ("correo_victima", 100),
+    ("movil_victima", 10),
+    ("fijo_victima", 10),
+    ("curp_victima", 50),
+    ("qr_victima", 255),
+    ("estadocivil_victima", 50),
+    ("sexo_victima", 50),
+    ("edad_victima", 10),
+    ("rfc_victima", 50),
+    ("expedientedir_victima", 60),
+    ("nomvictimadir_victima", 150),
+    ("parentesco_victima", 60),
+    ("especifique_victima", 80),
+    ("pais_victima", 50),
+    ("entidad_victima", 50),
+    ("municipio_victima", 50),
+    ("poblacion_victima", 50),
+    ("calle_domi", 100),
+    ("numInt_domi", 80),
+    ("numExt_domi", 50),
+    ("colonia_domi", 80),
+    ("municipio_domi", 50),
+    ("entidad_domi", 100),
+    ("cp_domi", 5),
+    ("tiempo_domi", 100),
+    ("obs_domi", 600),
+    ("dom_hechos", 100),
+    ("calle_hechos", 50),
+    ("numInt_hechos", 10),
+    ("numExt_hechos", 10),
+    ("colonia_hechos", 150),
+    ("municipio_hechos", 50),
+    ("entidad_hechos", 50),
+    ("cp_hechos", 10),
+    ("carpeta_insti", 200),
+    ("investigacion_insti", 150),
+    ("ministeriopublico_insti", 200),
+    ("delito_insti", 150),
+    ("adscripcion_insti", 150),
+    ("competencia_insti", 150),
+    ("estinvestigacion_insti", 150),
+    ("oficio_insti", 150),
+    ("estatus_insti", 150),
+    ("tipo_proceso_pj", 150),
+    ("delito_proceso_pj", 150),
+    ("juez_pj", 150),
+    ("adscripcion_proceso_pj", 200),
+    ("competencia_pj", 200),
+    ("entidad_competencia_pj", 150),
+    ("proceso_pj", 150),
+    ("estado_gestion_pj", 150),
+    ("oficio_pj", 150),
+    ("procedimiento_dh", 150),
+    ("autoridad_responsable_dh", 150),
+    ("adscripcion_dh", 200),
+    ("solicitante_dh", 150),
+    ("organismo_solicitante_dh", 150),
+    ("competencia_dh", 150),
+    ("expediente_dh", 150),
+    ("tipo_resolucion_dh", 150),
+    ("oficio_dh", 255),
+    ("estado_gestion_dh", 255),
+];
+
 const FUD_CREATE: &[&str] = &[
     "id",
     "user_id",
@@ -1363,6 +1467,7 @@ async fn crear_fud(
     let pool = pool_fud(estado).await?;
     let mut datos = cuerpo_objeto(cuerpo)?;
     normalizar_entrada(&mut datos, FUD_JSON);
+    truncar_textos_fud(&mut datos);
     let user_id = usuario_fud(&pool, sesion).await?;
 
     let mut tx = pool.begin().await.map_err(error_datos)?;
@@ -1524,6 +1629,7 @@ async fn duplicar_fud(
     }
     let nuevo_id = siguiente_id(&mut tx, "fuds").await.map_err(error_datos)?;
     let mut datos = mapa.clone();
+    truncar_textos_fud(&mut datos);
     datos.insert("id".into(), json!(nuevo_id));
     datos.insert("user_id".into(), json!(user_id));
     datos.insert("expediente".into(), json!(nuevo_expediente));
@@ -1570,6 +1676,7 @@ async fn actualizar_fud(
     let pool = pool_fud(estado).await?;
     let mut datos = cuerpo_objeto(cuerpo)?;
     normalizar_entrada(&mut datos, FUD_JSON);
+    truncar_textos_fud(&mut datos);
 
     let mut tx = pool.begin().await.map_err(error_datos)?;
     if let Some(unico) = datos.get("unico").and_then(Value::as_str) {
@@ -3619,6 +3726,7 @@ async fn crear_fud_desde_designacion(
     if let Some(oficio) = texto("num_oficio_autoridad") {
         fud.insert("oficio_insti".into(), json!(oficio));
     }
+    truncar_textos_fud(&mut fud);
     let fila = insertar_dinamico(&mut *conn, "fuds", FUD_CREATE, &fud).await?;
     let unico_creado = fila
         .get("unico")
@@ -7561,6 +7669,7 @@ fn crear_fud_offline(
     sesion.exigir("fud:crear")?;
     let mut datos = cuerpo_objeto(cuerpo)?;
     normalizar_entrada(&mut datos, FUD_JSON);
+    truncar_textos_fud(&mut datos);
     let original = datos.clone();
 
     let unico_explicito = original
@@ -7679,6 +7788,7 @@ fn actualizar_fud_offline(
     sesion.exigir("fud:editar")?;
     let mut datos = cuerpo_objeto(cuerpo)?;
     normalizar_entrada(&mut datos, FUD_JSON);
+    truncar_textos_fud(&mut datos);
     let mut objeto = leer_cache_entidad_id(conexion, "fud", id)?
         .ok_or_else(|| FudError::no_encontrado("FUD no encontrado"))?;
 
@@ -17814,5 +17924,23 @@ mod pruebas {
             .await
             .unwrap_err();
         assert_eq!(metodo.mensaje, "Método no permitido para esta ruta");
+    }
+}
+
+#[cfg(test)]
+mod pruebas_limites_fud {
+    use super::*;
+    use serde_json::{json, Map};
+
+    #[test]
+    fn trunca_campos_de_texto_de_fud_a_la_longitud_de_columna() {
+        let mut datos = Map::new();
+        datos.insert("adscripcion_insti".into(), json!("á".repeat(200)));
+        datos.insert("nombre_victima".into(), json!("ANA"));
+        truncar_textos_fud(&mut datos);
+        let adscripcion = datos["adscripcion_insti"].as_str().unwrap();
+        assert_eq!(adscripcion.chars().count(), 150);
+        assert!(adscripcion.chars().all(|caracter| caracter == 'á'));
+        assert_eq!(datos["nombre_victima"], json!("ANA"));
     }
 }

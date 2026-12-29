@@ -1022,6 +1022,90 @@
         { clave: 'plan_indi', etiqueta: 'Plan individual' }
     ];
 
+    // Límites varchar de la tabla fuds; evita que PostgreSQL rechace el guardado.
+    const LONGITUDES_TEXTO_FUD: Partial<Record<CampoFud, number>> = {
+        folioFUD: 191,
+        unico: 40,
+        nombre_solicitante: 50,
+        apellido1_solicitante: 50,
+        apellido2_solicitante: 50,
+        correo_solicitante: 50,
+        movil_solicitante: 100,
+        fijo_solicitante: 50,
+        CURP_solicitante: 50,
+        otro_solicitante: 200,
+        parentesco: 150,
+        cargo: 150,
+        dependencia: 191,
+        tipovictima: 50,
+        nombre_victima: 200,
+        apellido1_victima: 150,
+        apellido2_victima: 150,
+        correo_victima: 100,
+        movil_victima: 10,
+        fijo_victima: 10,
+        curp_victima: 50,
+        sexo_victima: 50,
+        edad_victima: 10,
+        rfc_victima: 50,
+        estadocivil_victima: 50,
+        pais_victima: 50,
+        entidad_victima: 50,
+        municipio_victima: 50,
+        poblacion_victima: 50,
+        calle_domi: 100,
+        numExt_domi: 50,
+        numInt_domi: 80,
+        colonia_domi: 80,
+        municipio_domi: 50,
+        entidad_domi: 100,
+        cp_domi: 5,
+        tiempo_domi: 100,
+        obs_domi: 600,
+        dom_hechos: 100,
+        calle_hechos: 50,
+        numExt_hechos: 10,
+        numInt_hechos: 10,
+        colonia_hechos: 150,
+        municipio_hechos: 50,
+        entidad_hechos: 50,
+        cp_hechos: 10,
+        carpeta_insti: 200,
+        investigacion_insti: 150,
+        ministeriopublico_insti: 200,
+        delito_insti: 150,
+        adscripcion_insti: 150,
+        competencia_insti: 150,
+        estinvestigacion_insti: 150,
+        oficio_insti: 150,
+        estatus_insti: 150,
+        tipo_proceso_pj: 150,
+        delito_proceso_pj: 150,
+        juez_pj: 150,
+        adscripcion_proceso_pj: 200,
+        competencia_pj: 200,
+        entidad_competencia_pj: 150,
+        proceso_pj: 150,
+        estado_gestion_pj: 150,
+        oficio_pj: 150,
+        procedimiento_dh: 150,
+        autoridad_responsable_dh: 150,
+        adscripcion_dh: 200,
+        solicitante_dh: 150,
+        organismo_solicitante_dh: 150,
+        competencia_dh: 150,
+        expediente_dh: 150,
+        tipo_resolucion_dh: 150,
+        oficio_dh: 255,
+        estado_gestion_dh: 255
+    };
+
+    const ETIQUETAS_TEXTO_FUD = Object.fromEntries(
+        SECCIONES_FUD.flatMap((seccion) =>
+            seccion.campos.map((campo) => [campo.clave, campo.etiqueta])
+        )
+    ) as Record<CampoFud, string>;
+
     const SERVICIOS_MEDICOS: { clave: string; etiqueta: string }[] = [
         { clave: 'gobierno', etiqueta: 'Gobierno estatal' },
         { clave: 'imss', etiqueta: 'IMSS' },
@@ -3891,14 +3975,21 @@
         | { cuerpo: Record<string, unknown> }
         | { error: string } {
         const cuerpo: Record<string, unknown> = {};
+        const invalidos: string[] = [];
         for (const campo of CAMPOS_TEXTO) {
             // El número único no se modifica durante la edición.
             if (editandoFudId !== null && campo === 'unico') continue;
             const valor = formFud[campo].trim();
+            const maximo = LONGITUDES_TEXTO_FUD[campo];
+            if (maximo && valor.length > maximo) {
+                invalidos.push(
+                    `${ETIQUETAS_TEXTO_FUD[campo] ?? campo}: máximo ${maximo} caracteres (actual ${valor.length})`
+                );
+                continue;
+            }
             if (valor) cuerpo[campo] = valor;
         }
 
-        const invalidos: string[] = [];
         for (const campo of CAMPOS_JSON) {
             const texto = jsonForm[campo.clave].trim();
             if (!texto) {
@@ -3914,7 +4005,7 @@
         }
 
         if (invalidos.length > 0) {
-            return { error: `Corrija los campos JSON antes de guardar. ${invalidos.join('; ')}.` };
+            return { error: `Corrija los campos antes de guardar. ${invalidos.join('; ')}.` };
         }
         return { cuerpo };
     }

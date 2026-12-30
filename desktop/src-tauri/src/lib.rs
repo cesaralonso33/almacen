@@ -210,7 +210,7 @@ async fn login(
         && !roles.iter().any(|rol| rol.trim().eq_ignore_ascii_case("ADMINISTRADOR"))
         && roles.iter().all(|rol| {
             let rol = rol.trim().to_ascii_uppercase();
-            matches!(rol.as_str(), "FUDS" | "REGISTRO" | "DAJ")
+            matches!(rol.as_str(), "FUDS" | "REGISTRO" | "DAJ" | "AYUDAS")
         });
     if !solo_administrativo && !solo_modulo_fuds {
         let conexion = abrir(&estado)?;

@@ -65,7 +65,10 @@ class EstadoApp {
             .filter(Boolean);
         return (
             roles.length > 0 &&
-            roles.every((rol) => rol === 'FUDS' || rol === 'REGISTRO' || rol === 'DAJ')
+            roles.every(
+                (rol) =>
+                    rol === 'FUDS' || rol === 'REGISTRO' || rol === 'DAJ' || rol === 'AYUDAS'
+            )
         );
     }
 

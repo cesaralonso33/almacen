@@ -41,8 +41,9 @@
 - En el módulo FUDs cada rol tiene acceso solo a sus pestañas: `FUDS` a **FUDs**
   (`fud:*` y `fud_documentos:*`), `REGISTRO` a **Registro** (`registros:leer/crear/editar`
   y `fud:leer` para abrir el FUD vinculado) y `DAJ` a **Designaciones** y **Asesores**
-  (`designaciones:*` y `asesores:*`). El escritorio calcula las pestañas visibles por rol
-  (migración `0032_roles_fuds_pestanas.sql`); `ADMINISTRADOR` conserva todas las pestañas.
+  (`designaciones:*` y `asesores:*`); `AYUDAS` a **Historial De Ayudas** (`fud:leer`, `fud:crear`,
+  `fud:editar`, `fud:eliminar`). El escritorio calcula las pestañas visibles por rol
+  (migraciones `0032_roles_fuds_pestanas.sql` y `0033_rol_ayudas.sql`); `ADMINISTRADOR` conserva todas las pestañas.
   `ADMINISTRADOR`).
 - El PDF de depósito se procesa en el servidor: extrae número de cuenta, monto y nombre, compara
   contra lo capturado y guarda `coincide` y las diferencias. La falta de coincidencia no descarta

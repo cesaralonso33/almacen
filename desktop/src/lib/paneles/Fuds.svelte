@@ -2021,6 +2021,7 @@
         const esRolFuds = roles.includes('FUDS');
         const esRolRegistro = roles.includes('REGISTRO');
         const esRolDaj = roles.includes('DAJ');
+        const esRolAyudas = roles.includes('AYUDAS');
         const permitidas: Pestana[] = [];
         if (esRolFuds && app.permiso('fud:leer')) permitidas.push('fuds');
         if (esRolDaj) {
@@ -2028,7 +2029,8 @@
             if (app.permiso('asesores:leer')) permitidas.push('asesores');
         }
         if (esRolRegistro && app.permiso('registros:leer')) permitidas.push('registro');
-        if (!esRolFuds && !esRolRegistro && !esRolDaj) {
+        if (esRolAyudas && app.permiso('fud:leer')) permitidas.push('historial');
+        if (!esRolFuds && !esRolRegistro && !esRolDaj && !esRolAyudas) {
             // Roles personalizados con permisos explícitos del módulo.
             if (app.permiso('fud:leer')) permitidas.push('fuds', 'historial');
             if (app.permiso('designaciones:leer')) permitidas.push('designaciones');

@@ -295,6 +295,17 @@ async fn roles_fuds_registro_daj_tienen_solo_los_permisos_de_sus_pestanas() {
         ]
     );
 
+    let ayudas = permisos_rol(&t.db, "AYUDAS").await;
+    assert_eq!(
+        ayudas,
+        vec![
+            "fud:crear".to_string(),
+            "fud:editar".to_string(),
+            "fud:eliminar".to_string(),
+            "fud:leer".to_string(),
+        ]
+    );
+
     crear_usuario(&t.db, "daj@test.mx", "DAJ").await;
     let (estado, cuerpo) = pedir(
         &t.app,

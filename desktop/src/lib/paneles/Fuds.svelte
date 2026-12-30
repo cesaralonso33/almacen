@@ -1776,6 +1776,7 @@
         fecha: string;
         reg_oficialia: string;
         fecha_recepcion_saj: string;
+        fecha_oficio: string;
         num_oficio_autoridad: string;
         num_oficio_saj: string;
         inst_dirige: string;
@@ -1789,6 +1790,7 @@
 
     const CAMPOS_DES_TEXTO: (keyof FormDesignacion)[] = [
         'reg_oficialia',
+        'fecha_oficio',
         'num_oficio_autoridad',
         'num_oficio_saj',
         'inst_dirige',
@@ -2634,6 +2636,7 @@
             fecha: '',
             reg_oficialia: '',
             fecha_recepcion_saj: '',
+            fecha_oficio: '',
             num_oficio_autoridad: '',
             num_oficio_saj: '',
             inst_dirige: '',
@@ -5182,6 +5185,7 @@
             fecha: valorFecha(detalle.fecha),
             reg_oficialia: textoValor(detalle.reg_oficialia),
             fecha_recepcion_saj: valorFecha(detalle.fecha_recepcion_saj),
+            fecha_oficio: textoValor(detalle.fecha_oficio),
             num_oficio_autoridad: textoValor(detalle.num_oficio_autoridad),
             num_oficio_saj: textoValor(detalle.num_oficio_saj),
             inst_dirige: textoValor(detalle.inst_dirige),
@@ -11422,6 +11426,16 @@
                             <span class="mb-1 block text-xs font-medium text-slate-600">Fecha</span>
                             <input class="campo" type="date" bind:value={formDes.fecha} />
                         </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                                Fecha de recepción SAJ
+                            </span>
+                            <input
+                                class="campo"
+                                type="date"
+                                bind:value={formDes.fecha_recepcion_saj}
+                            />
+                        </label>
                         <label class="block text-sm sm:col-span-2">
                             <span class="mb-1 block text-xs font-medium text-slate-600">
                                 Registro de oficialía
@@ -11446,6 +11460,17 @@
                     <div class="grid gap-3 sm:grid-cols-2">
                         <label class="block text-sm">
                             <span class="mb-1 block text-xs font-medium text-slate-600">
+                                Fecha del Oficio
+                            </span>
+                            <input
+                                class="campo"
+                                type="text"
+                                autocomplete="off"
+                                bind:value={formDes.fecha_oficio}
+                            />
+                        </label>
+                        <label class="block text-sm">
+                            <span class="mb-1 block text-xs font-medium text-slate-600">
                                 No. de oficio de autoridad
                             </span>
                             <input
@@ -11453,16 +11478,6 @@
                                 type="text"
                                 autocomplete="off"
                                 bind:value={formDes.num_oficio_autoridad}
-                            />
-                        </label>
-                        <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
-                                Fecha de recepción SAJ
-                            </span>
-                            <input
-                                class="campo"
-                                type="date"
-                                bind:value={formDes.fecha_recepcion_saj}
                             />
                         </label>
                         <label class="block text-sm">

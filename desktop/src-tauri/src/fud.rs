@@ -3304,6 +3304,7 @@ const DESIGNACION_CREATE: &[&str] = &[
     "NameFile",
     "reg_oficialia",
     "fecha_recepcion_saj",
+    "fecha_oficio",
     "num_oficio_autoridad",
     "num_oficio_saj",
     "inst_dirige",
@@ -3325,6 +3326,7 @@ const DESIGNACION_UPDATE: &[&str] = &[
     "NameFile",
     "reg_oficialia",
     "fecha_recepcion_saj",
+    "fecha_oficio",
     "num_oficio_autoridad",
     "num_oficio_saj",
     "inst_dirige",
@@ -5178,6 +5180,14 @@ async fn conectar_url_fud(url: &str) -> Result<PgPool, FudError> {
                     ))
                 }
             })?;
+    }
+    if let Err(error) = sqlx::query(
+        "ALTER TABLE designaciones ADD COLUMN IF NOT EXISTS fecha_oficio TEXT",
+    )
+    .execute(&pool)
+    .await
+    {
+        eprintln!("[FUD] no se pudo asegurar la columna fecha_oficio en designaciones: {error}");
     }
     Ok(pool)
 }
@@ -12453,7 +12463,10 @@ async fn generar_word_designacion(
     .map(parsear_json);
 
     let usa_proceso = !texto_designacion(proceso.as_ref(), "juez").trim().is_empty();
-    let mp = if usa_proceso {
+    let instancia_dirige = texto_designacion(Some(&objeto), "inst_dirige");
+    let mp = if !instancia_dirige.trim().is_empty() {
+        instancia_dirige.trim().to_string()
+    } else if usa_proceso {
         texto_designacion(proceso.as_ref(), "juez")
     } else {
         texto_designacion(institucion.as_ref(), "ministeriopublico")
@@ -12468,7 +12481,12 @@ async fn generar_word_designacion(
     } else {
         texto_designacion(institucion.as_ref(), "fecha")
     };
-    let fechadeloficio = fecha_en_letra_designacion(&fecha_origen);
+    let fecha_oficio = texto_designacion(Some(&objeto), "fecha_oficio");
+    let fechadeloficio = if !fecha_oficio.trim().is_empty() {
+        fecha_oficio.trim().to_string()
+    } else {
+        fecha_en_letra_designacion(&fecha_origen)
+    };
 
     let carpeta_institucion = texto_designacion(institucion.as_ref(), "carpeta");
     let proceso_judicial = texto_designacion(proceso.as_ref(), "procesojudicial");
@@ -13546,6 +13564,8 @@ mod pruebas_recibo {
             .expect("debe leer document.xml");
         assert!(xml.contains("LIC. SILVIA OLVERA DÍAZ"));
         assert!(!xml.contains("PATRICIA PROAL"));
+        assert!(xml.contains("Agente del Ministerio Público"));
+        assert!(xml.contains("30 de noviembre de 2026"));
         assert!(xml.contains("00000001/2026"));
         assert!(!xml.contains("${"));
     }
@@ -15668,12 +15688,21 @@ mod pruebas {
         let designacion = crear_designacion_offline(
             &conexion,
             &sesion,
-            Some(json!({ "fud_id": fud_id, "asesor_id": asesor_id })),
+            Some(json!({
+                "fud_id": fud_id,
+                "asesor_id": asesor_id,
+                "fecha_recepcion_saj": "2026-11-30",
+                "fecha_oficio": "30 de noviembre de 2026",
+                "inst_dirige": "Jueza de Control"
+            })),
         )
         .unwrap();
         assert_eq!(designacion["id"], -1);
         assert_eq!(designacion["fud_id"], fud_id);
         assert_eq!(designacion["asesor_id"], asesor_id);
+        assert_eq!(designacion["fecha_recepcion_saj"], "2026-11-30");
+        assert_eq!(designacion["fecha_oficio"], "30 de noviembre de 2026");
+        assert_eq!(designacion["inst_dirige"], "Jueza de Control");
         assert_eq!(designacion["status"], true);
         assert_eq!(designacion["enviado"], false);
         assert_eq!(designacion["NameFile"], "0");
@@ -15697,6 +15726,7 @@ mod pruebas {
         .unwrap();
         assert_eq!(payload["fud_id"], fud_id);
         assert_eq!(payload["asesor_id"], asesor_id);
+        assert_eq!(payload["fecha_oficio"], "30 de noviembre de 2026");
         assert!(payload.get("id").is_none());
 
         let otro_asesor = crear_asesor_offline(
@@ -15710,12 +15740,17 @@ mod pruebas {
             &conexion,
             &sesion,
             -1,
-            Some(json!({ "asesor_id": otro_id, "observacion": "Cambio" })),
+            Some(json!({
+                "asesor_id": otro_id,
+                "observacion": "Cambio",
+                "fecha_oficio": "1 de diciembre de 2026"
+            })),
         )
         .unwrap();
         assert_eq!(actualizada["asesor_id"], otro_id);
         assert_eq!(actualizada["asesor_nombre"], "María");
         assert_eq!(actualizada["observacion"], "Cambio");
+        assert_eq!(actualizada["fecha_oficio"], "1 de diciembre de 2026");
         assert_eq!(actualizada["fud_id"], fud_id);
         assert_eq!(actualizada["fud_unico"], fud["unico"]);
 

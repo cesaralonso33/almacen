@@ -676,6 +676,32 @@ const REGISTRO_BUSQUEDA: &[&str] = &[
     "CURPSOLI",
 ];
 
+const REGISTRO_FILTRO_COLUMNAS: &[&str] = &[
+    "id_db",
+    "registro",
+    "FolioFUD",
+    "nombrevictima",
+    "CONTROLR",
+    "HOJAS",
+    "RENAVI",
+    "CEDAVIM",
+    "tt",
+    "sexocol2",
+    "tipodevictima",
+    "delitovictima",
+    "nombredelfamiliar",
+    "DREGISTRO",
+    "info_gob",
+    "DEPENDENCIA",
+    "sem",
+    "MUNICIPIO",
+    "id",
+    "numeroexpediente",
+    "AnioExpediente",
+    "DH",
+    "EDAD",
+];
+
 fn tipo_victima_texto(valor: i64) -> Option<&'static str> {
     match valor {
         1 => Some("Víctima Directa"),
@@ -1293,6 +1319,7 @@ struct FiltroRegistros {
     anio_expediente: Option<i32>,
     tipodevictima: Option<i32>,
     sexo: Option<String>,
+    columnas: std::collections::HashMap<String, String>,
     pagina: Option<i64>,
     tamano: Option<i64>,
 }
@@ -4110,6 +4137,52 @@ async fn asegurar_tabla_registros(pool: &PgPool) -> Result<(), FudError> {
     Ok(())
 }
 
+fn expresion_filtro_columna_registro(columna: &str) -> Option<String> {
+    if !REGISTRO_FILTRO_COLUMNAS.contains(&columna) {
+        return None;
+    }
+    Some(match columna {
+        "registro" => "CASE WHEN b.\"REGISTRO\" IS NOT NULL AND b.\"REGISTRO\" > 0 \
+            THEN lpad(b.\"REGISTRO\"::text, 5, '0') || CASE WHEN COALESCE(b.\"DREGISTRO\", '') = '' \
+                THEN '' ELSE '/' || b.\"DREGISTRO\" END ELSE '' END"
+            .to_string(),
+        "tipodevictima" => "CASE b.\"tipodevictima\" WHEN 1 THEN 'Víctima Directa' \
+            WHEN 2 THEN 'Víctima Indirecta' WHEN 3 THEN 'Víctima Potencial' \
+            ELSE COALESCE(b.\"tipodevictima\"::text, '') END || ' ' || COALESCE(b.\"tipodevictima\"::text, '')"
+            .to_string(),
+        otra => format!("COALESCE(b.{}::text, '')", ident(otra)),
+    })
+}
+
+fn condiciones_columnas_registro(
+    filtro: &FiltroRegistros,
+    indice_inicial: usize,
+) -> (String, Vec<String>) {
+    let mut claves: Vec<&String> = filtro.columnas.keys().collect();
+    claves.sort();
+    let mut sql = String::new();
+    let mut valores = Vec::new();
+    for clave in claves {
+        let Some(expresion) = expresion_filtro_columna_registro(clave) else {
+            continue;
+        };
+        let valor = filtro
+            .columnas
+            .get(clave)
+            .map(|texto| texto.trim())
+            .unwrap_or("");
+        if valor.is_empty() {
+            continue;
+        }
+        let posicion = indice_inicial + valores.len();
+        sql.push_str(&format!(
+            " AND translate(lower(COALESCE({expresion}, '')), 'áéíóúüñ', 'aeiouun') ILIKE ${posicion}"
+        ));
+        valores.push(format!("%{}%", normalizar_busqueda(valor)));
+    }
+    (sql, valores)
+}
+
 async fn listar_registros(
     estado: &EstadoApp,
     sesion: &Sesion,
@@ -4134,6 +4207,7 @@ async fn listar_registros(
     let info_gob = mensaje_buscar(filtro.info_gob.as_deref()).map(normalizar_busqueda);
     let municipio = mensaje_buscar(filtro.municipio.as_deref()).map(normalizar_busqueda);
     let controlr = filtro.controlr.or(filtro.year);
+    let (extra_sql, extra_valores) = condiciones_columnas_registro(&filtro, 11);
     let where_sql = format!(
         "WHERE ($1::text IS NULL OR ({busqueda_sql})) \
          AND ($2::bool IS NULL OR (($2::bool = true AND b.\"REGISTRO\" IS NOT NULL AND b.\"REGISTRO\" > 0) \
@@ -4145,10 +4219,11 @@ async fn listar_registros(
          AND ($7::text IS NULL OR translate(lower(COALESCE(b.\"MUNICIPIO\"::text, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $7 || '%') \
          AND ($8::bigint IS NULL OR b.\"numeroexpediente\" >= $8) \
          AND ($9::bigint IS NULL OR b.\"numeroexpediente\" <= $9) \
-         AND ($10::int IS NULL OR b.\"AnioExpediente\" = $10)"
+         AND ($10::int IS NULL OR b.\"AnioExpediente\" = $10){extra_sql}"
     );
     let sql_conteo = format!("SELECT count(*)::bigint FROM \"BD_\" b {where_sql}");
-    let total: i64 = sqlx::query_scalar(&sql_conteo)
+    let mut consulta_conteo = sqlx::query_scalar(&sql_conteo);
+    consulta_conteo = consulta_conteo
         .bind(buscar.as_deref())
         .bind(filtro.con_registro)
         .bind(controlr)
@@ -4158,15 +4233,22 @@ async fn listar_registros(
         .bind(municipio.as_deref())
         .bind(filtro.numeroexpediente_desde)
         .bind(filtro.numeroexpediente_hasta)
-        .bind(filtro.anio_expediente)
+        .bind(filtro.anio_expediente);
+    for valor in &extra_valores {
+        consulta_conteo = consulta_conteo.bind(valor.as_str());
+    }
+    let total: i64 = consulta_conteo
         .fetch_one(&pool)
         .await
         .map_err(error_datos)?;
+    let posicion_limite = 11 + extra_valores.len();
+    let posicion_offset = posicion_limite + 1;
     let sql = format!(
         "SELECT to_jsonb(b)::text FROM \"BD_\" b {where_sql} \
-         ORDER BY b.\"id_db\" DESC LIMIT $11 OFFSET $12"
+         ORDER BY b.\"id_db\" DESC LIMIT ${posicion_limite} OFFSET ${posicion_offset}"
     );
-    let filas: Vec<String> = sqlx::query_scalar(&sql)
+    let mut consulta = sqlx::query_scalar(&sql);
+    consulta = consulta
         .bind(buscar.as_deref())
         .bind(filtro.con_registro)
         .bind(controlr)
@@ -4176,7 +4258,11 @@ async fn listar_registros(
         .bind(municipio.as_deref())
         .bind(filtro.numeroexpediente_desde)
         .bind(filtro.numeroexpediente_hasta)
-        .bind(filtro.anio_expediente)
+        .bind(filtro.anio_expediente);
+    for valor in &extra_valores {
+        consulta = consulta.bind(valor.as_str());
+    }
+    let filas: Vec<String> = consulta
         .bind(tamano)
         .bind(offset)
         .fetch_all(&pool)
@@ -4214,6 +4300,7 @@ async fn exportar_registros(
     let info_gob = mensaje_buscar(filtro.info_gob.as_deref()).map(normalizar_busqueda);
     let municipio = mensaje_buscar(filtro.municipio.as_deref()).map(normalizar_busqueda);
     let controlr = filtro.controlr.or(filtro.year);
+    let (extra_sql, extra_valores) = condiciones_columnas_registro(filtro, 11);
     let where_sql = format!(
         "WHERE ($1::text IS NULL OR ({busqueda_sql})) \
          AND ($2::bool IS NULL OR (($2::bool = true AND b.\"REGISTRO\" IS NOT NULL AND b.\"REGISTRO\" > 0) \
@@ -4225,12 +4312,13 @@ async fn exportar_registros(
          AND ($7::text IS NULL OR translate(lower(COALESCE(b.\"MUNICIPIO\"::text, '')), 'áéíóúüñ', 'aeiouun') ILIKE '%' || $7 || '%') \
          AND ($8::bigint IS NULL OR b.\"numeroexpediente\" >= $8) \
          AND ($9::bigint IS NULL OR b.\"numeroexpediente\" <= $9) \
-         AND ($10::int IS NULL OR b.\"AnioExpediente\" = $10)"
+         AND ($10::int IS NULL OR b.\"AnioExpediente\" = $10){extra_sql}"
     );
     let sql = format!(
         "SELECT to_jsonb(b)::text FROM \"BD_\" b {where_sql} ORDER BY b.\"id_db\" DESC"
     );
-    let filas: Vec<String> = sqlx::query_scalar(&sql)
+    let mut consulta = sqlx::query_scalar(&sql);
+    consulta = consulta
         .bind(buscar.as_deref())
         .bind(filtro.con_registro)
         .bind(controlr)
@@ -4240,7 +4328,11 @@ async fn exportar_registros(
         .bind(municipio.as_deref())
         .bind(filtro.numeroexpediente_desde)
         .bind(filtro.numeroexpediente_hasta)
-        .bind(filtro.anio_expediente)
+        .bind(filtro.anio_expediente);
+    for valor in &extra_valores {
+        consulta = consulta.bind(valor.as_str());
+    }
+    let filas: Vec<String> = consulta
         .fetch_all(&pool)
         .await
         .map_err(error_datos)?;
@@ -6494,6 +6586,19 @@ fn parsear_filtro_registros(consulta: Option<&str>) -> Result<FiltroRegistros, F
                     Some(parsear_numero("tamano", valor)?)
                 }
             }
+            otra if otra.starts_with("col_") => {
+                let columna = &otra[4..];
+                if !REGISTRO_FILTRO_COLUMNAS.contains(&columna) {
+                    return Err(FudError::solicitud_invalida(format!(
+                        "Parámetros inválidos: {otra}"
+                    )));
+                }
+                if let Some(texto) = texto_filtro(valor) {
+                    filtro.columnas.insert(columna.to_string(), texto);
+                } else {
+                    filtro.columnas.remove(columna);
+                }
+            }
             _ => {}
         }
     }
@@ -7560,6 +7665,40 @@ fn registro_coincide_busqueda(objeto: &Map<String, Value>, aguja: &str) -> bool 
     })
 }
 
+fn valor_columna_registro_offline(objeto: &Map<String, Value>, columna: &str) -> String {
+    match columna {
+        "registro" => {
+            let registro = objeto_a_i64(objeto, "REGISTRO").unwrap_or(0);
+            if registro <= 0 {
+                return String::new();
+            }
+            let base = format!("{registro:05}");
+            let clave = objeto_valor_texto(objeto, "DREGISTRO").unwrap_or_default();
+            let clave = clave.trim();
+            if clave.is_empty() {
+                base
+            } else {
+                format!("{base}/{clave}")
+            }
+        }
+        "tipodevictima" => {
+            let texto = objeto_valor_texto(objeto, "tipodevictima").unwrap_or_default();
+            let truncado = texto.trim();
+            let etiqueta = truncado
+                .parse::<i64>()
+                .ok()
+                .and_then(tipo_victima_texto)
+                .unwrap_or("");
+            if etiqueta.is_empty() {
+                texto
+            } else {
+                format!("{etiqueta} {truncado}")
+            }
+        }
+        otra => objeto_valor_texto(objeto, otra).unwrap_or_default(),
+    }
+}
+
 fn listar_registros_offline(
     conexion: &Connection,
     sesion: &Sesion,
@@ -7643,6 +7782,24 @@ fn listar_registros_offline(
             if actual.as_deref() != Some(aguja.as_str()) {
                 continue;
             }
+        }
+        let mut coincide_columnas = true;
+        for (columna, esperado) in &filtro.columnas {
+            if !REGISTRO_FILTRO_COLUMNAS.contains(&columna.as_str()) {
+                continue;
+            }
+            let esperado = esperado.trim();
+            if esperado.is_empty() {
+                continue;
+            }
+            let actual = valor_columna_registro_offline(&objeto, columna);
+            if !contiene_parcial(&actual, esperado) {
+                coincide_columnas = false;
+                break;
+            }
+        }
+        if !coincide_columnas {
+            continue;
         }
         elementos.push(Value::Object(objeto));
     }
@@ -14979,6 +15136,39 @@ mod pruebas {
             listar_registros_offline(&conexion, &sesion, &sin_match).unwrap()["total"],
             0
         );
+        let por_nombre_columna = FiltroRegistros {
+            columnas: std::collections::HashMap::from([(
+                "nombrevictima".to_string(),
+                "ana".to_string(),
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &por_nombre_columna).unwrap()["total"],
+            1
+        );
+        let por_tipo_columna = FiltroRegistros {
+            columnas: std::collections::HashMap::from([(
+                "tipodevictima".to_string(),
+                "directa".to_string(),
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &por_tipo_columna).unwrap()["total"],
+            1
+        );
+        let sin_columna = FiltroRegistros {
+            columnas: std::collections::HashMap::from([(
+                "nombrevictima".to_string(),
+                "inexistente".to_string(),
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &sin_columna).unwrap()["total"],
+            0
+        );
 
         let sin_registro = FiltroRegistros {
             con_registro: Some(false),
@@ -15105,6 +15295,17 @@ mod pruebas {
         };
         assert_eq!(
             listar_registros_offline(&conexion, &sesion, &por_tipo2).unwrap()["total"],
+            1
+        );
+        let por_registro_columna = FiltroRegistros {
+            columnas: std::collections::HashMap::from([(
+                "registro".to_string(),
+                "00005".to_string(),
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(
+            listar_registros_offline(&conexion, &sesion, &por_registro_columna).unwrap()["total"],
             1
         );
 
@@ -15319,6 +15520,31 @@ mod pruebas {
 
         sesion.correo = "   ".to_string();
         assert!(identidad_usuario_fud(&sesion).is_err());
+    }
+
+    #[test]
+    fn parsea_filtros_por_columna_de_registros() {
+        let filtro = parsear_filtro_registros(Some(
+            "col_nombrevictima=ana&col_tipodevictima=directa&col_registro=00005",
+        ))
+        .unwrap();
+        assert_eq!(
+            filtro.columnas.get("nombrevictima").map(String::as_str),
+            Some("ana")
+        );
+        assert_eq!(
+            filtro.columnas.get("tipodevictima").map(String::as_str),
+            Some("directa")
+        );
+        assert_eq!(
+            filtro.columnas.get("registro").map(String::as_str),
+            Some("00005")
+        );
+        assert!(parsear_filtro_registros(Some("col_inexistente=x")).is_err());
+        assert!(parsear_filtro_registros(Some("col_nombrevictima=%20%20"))
+            .unwrap()
+            .columnas
+            .is_empty());
     }
 
     #[test]

@@ -575,6 +575,7 @@
 
     const CLAVE_COLUMNAS_REG = 'custodia.fud.columnas.registros';
     const CLAVE_FILTROS_REG = 'custodia.fud.filtros.registros';
+    const CLAVE_FILTROS_REG_COLUMNAS = 'custodia.fud.filtros.registros.columnas';
     const ANIOS_REGISTRO: readonly string[] = Array.from(
         { length: Math.max(1, new Date().getFullYear() - 2021 + 1) },
         (_, indice) => String(2021 + indice)
@@ -1828,6 +1829,7 @@
     let filtrosDes = $state<FiltrosDes>(filtrosDesVacios());
     let filtrosAses = $state<FiltrosAses>(filtrosAsesVacios());
     let filtrosReg = $state<FiltrosReg>(filtrosRegVacios());
+    let filtrosColumnasReg = $state<Record<string, string>>(filtrosColumnasRegVacios());
     let filtrosAbiertos = $state<Pestana | null>(null);
 
     // Estado de sincronización offline del módulo FUD
@@ -2167,7 +2169,7 @@
     });
     const filtrosAsesActivos = $derived(resumenFiltrosAses.length);
 
-    const resumenFiltrosReg: string[] = $derived.by(() => {
+    const resumenFiltrosRegAvanzados: string[] = $derived.by(() => {
         const filtros = normalizarFiltrosReg(filtrosReg);
         const lista: string[] = [];
         if (filtros.con_registro === 'true') lista.push('Con registro');
@@ -2200,7 +2202,18 @@
         if (filtros.sexo) lista.push(`Sexo: ${filtros.sexo}`);
         return lista;
     });
+    const resumenFiltrosRegColumnas: string[] = $derived.by(() =>
+        COLUMNAS_REG.flatMap((columna) => {
+            const valor = (filtrosColumnasReg[columna.clave] ?? '').trim();
+            return valor ? [`${columna.etiqueta}: ${valor}`] : [];
+        })
+    );
+    const resumenFiltrosReg = $derived([
+        ...resumenFiltrosRegAvanzados,
+        ...resumenFiltrosRegColumnas
+    ]);
     const filtrosRegActivos = $derived(resumenFiltrosReg.length);
+    const filtrosRegAvanzadosActivos = $derived(resumenFiltrosRegAvanzados.length);
 
     const seccionesRegVisibles: { id: SeccionRegId; titulo: string; corto: string }[] =
         $derived.by(() => {
@@ -2825,6 +2838,12 @@
         };
     }
 
+    function filtrosColumnasRegVacios(): Record<string, string> {
+        const resultado: Record<string, string> = {};
+        for (const clave of CLAVES_COLUMNAS_REG) resultado[clave] = '';
+        return resultado;
+    }
+
     function fechaFiltroValida(valor: string): boolean {
         return /^\d{4}-\d{2}-\d{2}$/.test(valor);
     }
@@ -2961,6 +2980,10 @@
         );
         filtrosReg = normalizarFiltrosReg(
             leerFiltrosGuardados(CLAVE_FILTROS_REG, filtrosRegVacios())
+        );
+        filtrosColumnasReg = leerFiltrosGuardados(
+            CLAVE_FILTROS_REG_COLUMNAS,
+            filtrosColumnasRegVacios()
         );
     }
 
@@ -3121,7 +3144,9 @@
 
     function limpiarFiltrosReg() {
         filtrosReg = { ...filtrosRegVacios(), buscar: filtrosReg.buscar };
+        filtrosColumnasReg = filtrosColumnasRegVacios();
         guardarFiltros(CLAVE_FILTROS_REG, filtrosReg);
+        guardarFiltros(CLAVE_FILTROS_REG_COLUMNAS, filtrosColumnasReg);
         regPagina = 1;
         void cargarRegistros();
     }
@@ -3200,6 +3225,10 @@
         }
         if (filtros.tipodevictima) parametros.set('tipodevictima', filtros.tipodevictima);
         if (filtros.sexo) parametros.set('sexo', filtros.sexo);
+        for (const columna of COLUMNAS_REG) {
+            const valor = (filtrosColumnasReg[columna.clave] ?? '').trim();
+            if (valor) parametros.set(`col_${columna.clave}`, valor);
+        }
         parametros.set('pagina', String(regPagina));
         parametros.set('tamano', String(TAMANO));
         return parametros;
@@ -3259,6 +3288,11 @@
             temporizadorReg = null;
             buscarReg();
         }, 350);
+    }
+
+    function actualizarFiltroColumnaReg(clave: string, valor: string) {
+        filtrosColumnasReg = { ...filtrosColumnasReg, [clave]: valor };
+        programarBusquedaReg();
     }
 
     function programarBusquedaHist() {
@@ -5466,6 +5500,7 @@
             temporizadorReg = null;
         }
         guardarFiltros(CLAVE_FILTROS_REG, filtrosReg);
+        guardarFiltros(CLAVE_FILTROS_REG_COLUMNAS, filtrosColumnasReg);
         regPagina = 1;
         void cargarRegistros();
     }
@@ -7434,8 +7469,8 @@
                     onclick={() => alternarPanelFiltros('registro')}
                 >
                     <Icono nombre="filtros" clase="h-4 w-4" />
-                    {filtrosRegActivos > 0
-                        ? `Filtros avanzados (${filtrosRegActivos})`
+                    {filtrosRegAvanzadosActivos > 0
+                        ? `Filtros avanzados (${filtrosRegAvanzadosActivos})`
                         : 'Filtros avanzados'}
                 </button>
                 <div class="ml-auto flex items-center gap-1">
@@ -7753,6 +7788,34 @@
                                     {/if}
                                 {/each}
                                 <th class="text-right">Acciones</th>
+                            </tr>
+                            <tr>
+                                {#each COLUMNAS_REG as columna (columna.clave)}
+                                    {#if columnasReg[columna.clave]}
+                                        <th class="p-1 align-top">
+                                            <input
+                                                class="campo h-7 min-w-[96px] px-2 py-1 text-xs font-normal"
+                                                type="text"
+                                                placeholder="Filtrar..."
+                                                aria-label={`Filtrar por ${columna.etiqueta}`}
+                                                title={`Filtrar por ${columna.etiqueta} (contiene)`}
+                                                value={filtrosColumnasReg[columna.clave] ?? ''}
+                                                oninput={(evento) =>
+                                                    actualizarFiltroColumnaReg(
+                                                        columna.clave,
+                                                        evento.currentTarget.value
+                                                    )}
+                                                onkeydown={(evento) => {
+                                                    if (evento.key === 'Enter') {
+                                                        evento.preventDefault();
+                                                        buscarReg();
+                                                    }
+                                                }}
+                                            />
+                                        </th>
+                                    {/if}
+                                {/each}
+                                <th></th>
                             </tr>
                         </thead>
                         <tbody>

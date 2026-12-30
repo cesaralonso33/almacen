@@ -237,6 +237,80 @@ async fn administrativo_solo_accede_a_darfes() {
     t.cerrar().await;
 }
 
+async fn permisos_rol(db: &PgPool, rol: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(array_agg(p.clave ORDER BY p.clave)
+                         FILTER (WHERE p.clave IS NOT NULL), ARRAY[]::text[])
+         FROM roles r
+         LEFT JOIN rol_permisos rp ON rp.rol_id = r.id
+         LEFT JOIN permisos p ON p.id = rp.permiso_id
+         WHERE r.clave = $1",
+    )
+    .bind(rol)
+    .fetch_one(db)
+    .await
+    .expect("permisos del rol")
+}
+
+#[tokio::test]
+async fn roles_fuds_registro_daj_tienen_solo_los_permisos_de_sus_pestanas() {
+    let t = setup().await;
+
+    let fuds = permisos_rol(&t.db, "FUDS").await;
+    assert!(fuds.iter().all(|p| p.starts_with("fud:") || p.starts_with("fud_documentos:")));
+    for permiso in [
+        "fud:leer",
+        "fud:crear",
+        "fud:editar",
+        "fud:imprimir",
+        "fud_documentos:leer",
+    ] {
+        assert!(fuds.iter().any(|p| p == permiso), "FUDS debe conservar {permiso}: {fuds:?}");
+    }
+    assert!(!fuds.iter().any(|p| p.starts_with("asesores:") || p.starts_with("designaciones:")));
+
+    let registro = permisos_rol(&t.db, "REGISTRO").await;
+    assert_eq!(
+        registro,
+        vec![
+            "fud:leer".to_string(),
+            "registros:crear".to_string(),
+            "registros:editar".to_string(),
+            "registros:leer".to_string(),
+        ]
+    );
+
+    let daj = permisos_rol(&t.db, "DAJ").await;
+    assert_eq!(
+        daj,
+        vec![
+            "asesores:crear".to_string(),
+            "asesores:editar".to_string(),
+            "asesores:eliminar".to_string(),
+            "asesores:leer".to_string(),
+            "designaciones:crear".to_string(),
+            "designaciones:editar".to_string(),
+            "designaciones:eliminar".to_string(),
+            "designaciones:leer".to_string(),
+        ]
+    );
+
+    crear_usuario(&t.db, "daj@test.mx", "DAJ").await;
+    let (estado, cuerpo) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "correo": "daj@test.mx", "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{cuerpo}");
+    assert_eq!(cuerpo["roles"], json!(["DAJ"]));
+    assert_eq!(cuerpo["permisos"], json!(daj));
+
+    t.cerrar().await;
+}
+
 #[tokio::test]
 async fn credenciales_incorrectas_devuelven_401_sin_filtrar_detalle() {
     let t = setup().await;

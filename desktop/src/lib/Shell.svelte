@@ -49,7 +49,9 @@
     const titulo = $derived(
         app.esSoloAdministrativo()
             ? 'DARFES'
-            : (items.find((item) => item.id === app.panel)?.etiqueta ?? 'Inicio')
+            : app.esSoloModuloFuds()
+              ? 'FUDs'
+              : (items.find((item) => item.id === app.panel)?.etiqueta ?? 'Inicio')
     );
     const estadoSync = $derived(app.sync?.estado ?? 'SIN_CONEXION');
     const claseSync = $derived(
@@ -106,7 +108,7 @@
                         Sin cifrado
                     </Badge>
                 {/if}
-                {#if !app.esSoloAdministrativo()}
+                {#if !app.esSoloAdministrativo() && !app.esSoloModuloFuds()}
                     <Badge
                         variant="outline"
                         class={cn('insignia inline-flex items-center gap-1.5 border-0', claseSync)}
@@ -144,9 +146,8 @@
         <main class="flex-1 overflow-y-auto p-3 sm:p-6">
             {#if app.esSoloAdministrativo()}
                 <Darfes />
-            {:else if app.esSoloRegistro()}
-                {#if app.panel === 'inicio'}<Inicio />{/if}
-                {#if app.panel === 'fuds'}<Fuds />{/if}
+            {:else if app.esSoloModuloFuds()}
+                <Fuds />
             {:else}
                 {#if app.panel === 'inicio'}<Inicio />{/if}
                 {#if app.panel === 'expedientes'}<Expedientes />{/if}

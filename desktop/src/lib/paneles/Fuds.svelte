@@ -2013,20 +2013,34 @@
         app.esAdministrador() ||
             (app.usuario?.roles.some((rol) => rol.trim().toUpperCase() === 'REGISTRO') ?? false)
     );
-    const soloRegistro = $derived(app.esSoloRegistro());
+    const pestanasPermitidas = $derived.by((): Pestana[] => {
+        if (app.esAdministrador()) {
+            return ['fuds', 'designaciones', 'asesores', 'registro', 'historial'];
+        }
+        const roles = (app.usuario?.roles ?? []).map((rol) => rol.trim().toUpperCase());
+        const esRolFuds = roles.includes('FUDS');
+        const esRolRegistro = roles.includes('REGISTRO');
+        const esRolDaj = roles.includes('DAJ');
+        const permitidas: Pestana[] = [];
+        if (esRolFuds && app.permiso('fud:leer')) permitidas.push('fuds');
+        if (esRolDaj) {
+            if (app.permiso('designaciones:leer')) permitidas.push('designaciones');
+            if (app.permiso('asesores:leer')) permitidas.push('asesores');
+        }
+        if (esRolRegistro && app.permiso('registros:leer')) permitidas.push('registro');
+        if (!esRolFuds && !esRolRegistro && !esRolDaj) {
+            // Roles personalizados con permisos explícitos del módulo.
+            if (app.permiso('fud:leer')) permitidas.push('fuds', 'historial');
+            if (app.permiso('designaciones:leer')) permitidas.push('designaciones');
+            if (app.permiso('asesores:leer')) permitidas.push('asesores');
+            if (perfilRegistro && app.permiso('registros:leer')) permitidas.push('registro');
+        }
+        return [...new Set(permitidas)];
+    });
 
     const pestanaVisible: Pestana = $derived.by(() => {
-        if (soloRegistro) return 'registro';
-        if (pestanaActiva === 'designaciones' && !app.permiso('designaciones:leer')) return 'fuds';
-        if (pestanaActiva === 'asesores' && !app.permiso('asesores:leer')) return 'fuds';
-        if (
-            pestanaActiva === 'registro' &&
-            (!perfilRegistro || !app.permiso('registros:leer'))
-        ) {
-            return 'fuds';
-        }
-        if (pestanaActiva === 'historial' && !app.permiso('fud:leer')) return 'fuds';
-        return pestanaActiva;
+        if (pestanasPermitidas.includes(pestanaActiva)) return pestanaActiva;
+        return pestanasPermitidas[0] ?? 'fuds';
     });
 
     const fudPaginas = $derived(totalPaginas(fudTotal, TAMANO));
@@ -2319,16 +2333,26 @@
     onMount(() => {
         cargarColumnasGuardadas();
         cargarFiltrosGuardados();
-        if (soloRegistro) {
-            pestanaActiva = 'registro';
-            regIniciado = true;
-            void cargarEstadoFud();
-            void cargarRegistros();
-            return;
-        }
-        fudIniciado = true;
         void cargarEstadoFud();
-        void cargarFuds(false);
+        if (pestanasPermitidas.length === 0) return;
+        const inicial = pestanaVisible;
+        pestanaActiva = inicial;
+        if (inicial === 'fuds') {
+            fudIniciado = true;
+            void cargarFuds(false);
+        } else if (inicial === 'designaciones') {
+            desIniciado = true;
+            void cargarDesignaciones();
+        } else if (inicial === 'asesores') {
+            asesIniciado = true;
+            void cargarAsesores();
+        } else if (inicial === 'registro') {
+            regIniciado = true;
+            void cargarRegistros();
+        } else if (inicial === 'historial') {
+            histIniciado = true;
+            void cargarHistorial();
+        }
     });
 
     onDestroy(() => {
@@ -3181,6 +3205,7 @@
     // ------------------------------------------------------------------
 
     function cambiarPestana(pestana: Pestana) {
+        if (!pestanasPermitidas.includes(pestana)) return;
         menuColumnas = null;
         filtrosAbiertos = null;
         pestanaActiva = pestana;
@@ -5870,7 +5895,7 @@
 
     <div class="border-b border-slate-200">
         <div class="-mb-px flex gap-1 overflow-x-auto" role="tablist" aria-label="Secciones de FUDs">
-            {#if !soloRegistro}
+            {#if pestanasPermitidas.includes('fuds')}
                 <button
                     type="button"
                     role="tab"
@@ -5887,7 +5912,7 @@
                     FUDs
                 </button>
             {/if}
-            {#if !soloRegistro && app.permiso('designaciones:leer')}
+            {#if pestanasPermitidas.includes('designaciones')}
                 <button
                     type="button"
                     role="tab"
@@ -5904,7 +5929,7 @@
                     Designaciones
                 </button>
             {/if}
-            {#if !soloRegistro && app.permiso('asesores:leer')}
+            {#if pestanasPermitidas.includes('asesores')}
                 <button
                     type="button"
                     role="tab"
@@ -5921,7 +5946,7 @@
                     Asesores
                 </button>
             {/if}
-            {#if perfilRegistro && app.permiso('registros:leer')}
+            {#if pestanasPermitidas.includes('registro')}
                 <button
                     type="button"
                     role="tab"
@@ -5938,7 +5963,7 @@
                     Registro
                 </button>
             {/if}
-            {#if !soloRegistro && app.permiso('fud:leer')}
+            {#if pestanasPermitidas.includes('historial')}
                 <button
                     type="button"
                     role="tab"

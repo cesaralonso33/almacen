@@ -206,7 +206,13 @@ async fn login(
 
     let solo_administrativo = roles.iter().any(|rol| rol == "ADMINISTRATIVO")
         && !roles.iter().any(|rol| rol == "ADMINISTRADOR");
-    if !solo_administrativo {
+    let solo_modulo_fuds = !roles.is_empty()
+        && !roles.iter().any(|rol| rol.trim().eq_ignore_ascii_case("ADMINISTRADOR"))
+        && roles.iter().all(|rol| {
+            let rol = rol.trim().to_ascii_uppercase();
+            matches!(rol.as_str(), "FUDS" | "REGISTRO" | "DAJ")
+        });
+    if !solo_administrativo && !solo_modulo_fuds {
         let conexion = abrir(&estado)?;
         let clave_meta = format!("dispositivo:{usuario_id}");
         let dispositivo = match db::leer_meta(&conexion, &clave_meta) {

@@ -48,6 +48,36 @@ class EstadoApp {
         return this.esPerfilRegistro() && !this.esAdministrador();
     }
 
+    esPerfilFuds(): boolean {
+        return (
+            this.usuario?.roles.some((rol) => rol.trim().toUpperCase() === 'FUDS') ?? false
+        );
+    }
+
+    esPerfilDaj(): boolean {
+        return this.usuario?.roles.some((rol) => rol.trim().toUpperCase() === 'DAJ') ?? false;
+    }
+
+    esSoloModuloFuds(): boolean {
+        if (this.esAdministrador()) return false;
+        const roles = (this.usuario?.roles ?? [])
+            .map((rol) => rol.trim().toUpperCase())
+            .filter(Boolean);
+        return (
+            roles.length > 0 &&
+            roles.every((rol) => rol === 'FUDS' || rol === 'REGISTRO' || rol === 'DAJ')
+        );
+    }
+
+    puedeVerModuloFuds(): boolean {
+        return (
+            this.permiso('fud:leer') ||
+            this.permiso('designaciones:leer') ||
+            this.permiso('asesores:leer') ||
+            this.permiso('registros:leer')
+        );
+    }
+
     esPerfilAdministrativo(): boolean {
         return (
             this.usuario?.roles.some(
@@ -71,9 +101,13 @@ class EstadoApp {
         this.ocupado = true;
         try {
             this.usuario = await invoke<SesionInfo>('login', { correo, password });
-            this.panel = this.esSoloAdministrativo() ? 'darfes' : 'inicio';
+            this.panel = this.esSoloAdministrativo()
+                ? 'darfes'
+                : this.esSoloModuloFuds()
+                  ? 'fuds'
+                  : 'inicio';
             await this.cargarServidor();
-            if (this.esSoloAdministrativo()) {
+            if (this.esSoloAdministrativo() || this.esSoloModuloFuds()) {
                 this.sync = null;
             } else {
                 await this.refrescarSync();
@@ -96,7 +130,7 @@ class EstadoApp {
     }
 
     async refrescarSync() {
-        if (this.esSoloAdministrativo()) {
+        if (this.esSoloAdministrativo() || this.esSoloModuloFuds()) {
             this.sync = null;
             return;
         }
@@ -108,7 +142,7 @@ class EstadoApp {
     }
 
     async sincronizar(silencioso = false) {
-        if (this.esSoloAdministrativo()) return;
+        if (this.esSoloAdministrativo() || this.esSoloModuloFuds()) return;
         this.ocupado = true;
         const yaHabiaUna = this.sincronizacionEnVuelo.running;
         try {

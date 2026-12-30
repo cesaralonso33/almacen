@@ -21,10 +21,10 @@
         { accessorKey: 'creado_en', header: 'Creado' }
     ];
 
-    const soloRegistro = $derived(app.esSoloRegistro());
+    const soloModuloFuds = $derived(app.esSoloModuloFuds());
 
     onMount(() => {
-        if (!soloRegistro) void cargar();
+        if (!soloModuloFuds) void cargar();
     });
 
     async function cargar() {
@@ -61,7 +61,7 @@
     ];
 </script>
 
-{#if !soloRegistro}
+{#if !soloModuloFuds}
 <div class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <p class="text-sm text-slate-500">Resumen operativo del almacén y la cadena de custodia.</p>

@@ -66,10 +66,10 @@
                     (item) =>
                         item.grupo === grupo &&
                         (!app.esSoloAdministrativo() || item.id === 'darfes') &&
-                        (!app.esSoloRegistro() ||
-                            item.id === 'inicio' ||
-                            item.id === 'fuds') &&
-                        (!item.permiso || app.permiso(item.permiso)) &&
+                        (!app.esSoloModuloFuds() || item.id === 'fuds') &&
+                        (item.id === 'fuds'
+                            ? app.puedeVerModuloFuds()
+                            : !item.permiso || app.permiso(item.permiso)) &&
                         (item.id !== 'configuracion' || app.esAdministrador())
                 )}
                 {#if visibles.length > 0}

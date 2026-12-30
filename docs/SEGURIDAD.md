@@ -38,6 +38,11 @@
 - `ADMINISTRADOR` omite la comprobación de permisos en `AuthUser::puede`, de modo que conserva
   acceso a todos los módulos presentes y futuros sin depender de que cada migración le conceda
   permisos. `ADMINISTRATIVO` queda limitado a `darfes:*` (salvo que el usuario también tenga
+- En el módulo FUDs cada rol tiene acceso solo a sus pestañas: `FUDS` a **FUDs**
+  (`fud:*` y `fud_documentos:*`), `REGISTRO` a **Registro** (`registros:leer/crear/editar`
+  y `fud:leer` para abrir el FUD vinculado) y `DAJ` a **Designaciones** y **Asesores**
+  (`designaciones:*` y `asesores:*`). El escritorio calcula las pestañas visibles por rol
+  (migración `0032_roles_fuds_pestanas.sql`); `ADMINISTRADOR` conserva todas las pestañas.
   `ADMINISTRADOR`).
 - El PDF de depósito se procesa en el servidor: extrae número de cuenta, monto y nombre, compara
   contra lo capturado y guarda `coincide` y las diferencias. La falta de coincidencia no descarta

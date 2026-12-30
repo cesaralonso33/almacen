@@ -46,7 +46,11 @@
         }
     }
 
-    const titulo = $derived(items.find((item) => item.id === app.panel)?.etiqueta ?? 'Inicio');
+    const titulo = $derived(
+        app.esSoloAdministrativo()
+            ? 'DARFES'
+            : (items.find((item) => item.id === app.panel)?.etiqueta ?? 'Inicio')
+    );
     const estadoSync = $derived(app.sync?.estado ?? 'SIN_CONEXION');
     const claseSync = $derived(
         estadoSync === 'EN_LINEA'
@@ -102,41 +106,45 @@
                         Sin cifrado
                     </Badge>
                 {/if}
-                <Badge
-                    variant="outline"
-                    class={cn('insignia inline-flex items-center gap-1.5 border-0', claseSync)}
-                >
-                    <span class="h-1.5 w-1.5 rounded-full {puntoSync}" aria-hidden="true"></span>
-                    {estadoSync === 'EN_LINEA'
-                        ? 'En línea'
-                        : estadoSync === 'ERROR'
-                          ? 'Error de sincronización'
-                          : 'Sin conexión'}
-                </Badge>
+                {#if !app.esSoloAdministrativo()}
+                    <Badge
+                        variant="outline"
+                        class={cn('insignia inline-flex items-center gap-1.5 border-0', claseSync)}
+                    >
+                        <span class="h-1.5 w-1.5 rounded-full {puntoSync}" aria-hidden="true"></span>
+                        {estadoSync === 'EN_LINEA'
+                            ? 'En línea'
+                            : estadoSync === 'ERROR'
+                              ? 'Error de sincronización'
+                              : 'Sin conexión'}
+                    </Badge>
 
-                {#if app.sync && app.sync.pendientes > 0}
-                    <span class="text-xs text-slate-500">{app.sync.pendientes} pendientes</span>
-                {/if}
+                    {#if app.sync && app.sync.pendientes > 0}
+                        <span class="text-xs text-slate-500">{app.sync.pendientes} pendientes</span>
+                    {/if}
 
-                {#if app.sync && app.sync.conflictos > 0}
-                    <Button variant="outline" size="sm" onclick={abrirConflictos}>
-                        <Icono nombre="alerta" clase="h-3.5 w-3.5" />
-                        {app.sync.conflictos} conflictos
+                    {#if app.sync && app.sync.conflictos > 0}
+                        <Button variant="outline" size="sm" onclick={abrirConflictos}>
+                            <Icono nombre="alerta" clase="h-3.5 w-3.5" />
+                            {app.sync.conflictos} conflictos
+                        </Button>
+                    {/if}
+
+                    <Button size="sm" disabled={app.ocupado} onclick={() => app.sincronizar()}>
+                        <Icono
+                            nombre="sincronizar"
+                            clase="h-3.5 w-3.5 {app.ocupado ? 'animate-spin' : ''}"
+                        />
+                        {app.ocupado ? 'Sincronizando…' : 'Sincronizar'}
                     </Button>
                 {/if}
-
-                <Button size="sm" disabled={app.ocupado} onclick={() => app.sincronizar()}>
-                    <Icono
-                        nombre="sincronizar"
-                        clase="h-3.5 w-3.5 {app.ocupado ? 'animate-spin' : ''}"
-                    />
-                    {app.ocupado ? 'Sincronizando…' : 'Sincronizar'}
-                </Button>
             </div>
         </header>
 
         <main class="flex-1 overflow-y-auto p-3 sm:p-6">
-            {#if app.esSoloRegistro()}
+            {#if app.esSoloAdministrativo()}
+                <Darfes />
+            {:else if app.esSoloRegistro()}
                 {#if app.panel === 'inicio'}<Inicio />{/if}
                 {#if app.panel === 'fuds'}<Fuds />{/if}
             {:else}

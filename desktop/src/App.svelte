@@ -28,7 +28,7 @@
 
         let cerrando = false;
         const sincronizacion = window.setInterval(() => {
-            if (app.usuario) app.sincronizar(true);
+            if (app.usuario && !app.esSoloAdministrativo()) app.sincronizar(true);
         }, 60_000);
 
         // Cierre por inactividad del puesto de trabajo. La sincronización periódica no

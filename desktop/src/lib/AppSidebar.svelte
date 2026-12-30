@@ -65,6 +65,7 @@
                 {@const visibles = items.filter(
                     (item) =>
                         item.grupo === grupo &&
+                        (!app.esSoloAdministrativo() || item.id === 'darfes') &&
                         (!app.esSoloRegistro() ||
                             item.id === 'inicio' ||
                             item.id === 'fuds') &&

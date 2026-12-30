@@ -165,6 +165,79 @@ async fn login_valido_devuelve_tokens_y_permisos() {
 }
 
 #[tokio::test]
+async fn administrativo_solo_accede_a_darfes() {
+    let t = setup().await;
+    crear_usuario(&t.db, "aux@test.mx", "ADMINISTRATIVO").await;
+    // Aunque por error se agreguen permisos de otros módulos al rol, solo DARFES queda habilitado.
+    sqlx::query(
+        "INSERT INTO rol_permisos (rol_id, permiso_id)
+         SELECT r.id, p.id FROM roles r, permisos p
+         WHERE r.clave = 'ADMINISTRATIVO'
+           AND p.clave IN ('documentos:leer', 'pedidos:leer', 'expedientes:leer', 'sync:pull')
+         ON CONFLICT (rol_id, permiso_id) DO NOTHING",
+    )
+    .execute(&t.db)
+    .await
+    .unwrap();
+
+    let (estado, cuerpo) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "correo": "aux@test.mx", "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::OK, "{cuerpo}");
+    let permisos = cuerpo["permisos"].as_array().expect("permisos");
+    assert!(!permisos.is_empty());
+    assert!(
+        permisos
+            .iter()
+            .all(|permiso| permiso.as_str().unwrap_or_default().starts_with("darfes:")),
+        "solo debe recibir permisos de DARFES: {cuerpo}"
+    );
+    let token = cuerpo["access_token"].as_str().expect("access_token");
+
+    let (estado, cuerpo) = pedir(&t.app, "GET", "/api/v1/darfes", Some(token), None).await;
+    assert_eq!(estado, StatusCode::OK, "{cuerpo}");
+
+    for ruta in [
+        "/api/v1/documentos",
+        "/api/v1/pedidos",
+        "/api/v1/expedientes",
+        "/api/v1/pa",
+    ] {
+        let (estado, cuerpo) = pedir(&t.app, "GET", ruta, Some(token), None).await;
+        assert_eq!(estado, StatusCode::FORBIDDEN, "{ruta}: {cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "SIN_PERMISO", "{ruta}: {cuerpo}");
+    }
+
+    let (estado, cuerpo) = pedir(
+        &t.app,
+        "POST",
+        "/api/v1/sync/dispositivos",
+        Some(token),
+        Some(json!({ "nombre": "Equipo", "plataforma": "pruebas" })),
+    )
+    .await;
+    assert_eq!(estado, StatusCode::FORBIDDEN, "{cuerpo}");
+
+    let (estado, cuerpo) = pedir(&t.app, "GET", "/api/v1/auth/me", Some(token), None).await;
+    assert_eq!(estado, StatusCode::OK, "{cuerpo}");
+    assert!(
+        cuerpo["permisos"]
+            .as_array()
+            .expect("permisos")
+            .iter()
+            .all(|permiso| permiso.as_str().unwrap_or_default().starts_with("darfes:")),
+        "{cuerpo}"
+    );
+
+    t.cerrar().await;
+}
+
+#[tokio::test]
 async fn credenciales_incorrectas_devuelven_401_sin_filtrar_detalle() {
     let t = setup().await;
     crear_usuario(&t.db, "usuario@test.mx", "USUARIO").await;

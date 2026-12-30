@@ -21,15 +21,46 @@ pub struct AuthUser {
     pub permisos: HashSet<String>,
 }
 
+/// El perfil Administrativo solo puede operar el módulo DARFES; el rol
+/// Administrador conserva acceso total aunque también tenga Administrativo.
+pub(crate) fn es_solo_administrativo(roles: &[String]) -> bool {
+    roles.iter().any(|rol| rol == "ADMINISTRATIVO")
+        && !roles.iter().any(|rol| rol == "ADMINISTRADOR")
+}
+
+pub(crate) fn filtrar_permisos_por_rol(
+    roles: &[String],
+    permisos: Vec<String>,
+) -> Vec<String> {
+    if es_solo_administrativo(roles) {
+        permisos
+            .into_iter()
+            .filter(|permiso| permiso.starts_with("darfes:"))
+            .collect()
+    } else {
+        permisos
+    }
+}
+
 impl AuthUser {
     pub fn es_administrador(&self) -> bool {
         self.roles.iter().any(|rol| rol == "ADMINISTRADOR")
     }
 
+    pub fn es_solo_administrativo(&self) -> bool {
+        es_solo_administrativo(&self.roles)
+    }
+
     pub fn puede(&self, permiso: &str) -> bool {
         // El rol Administrador conserva acceso a todos los módulos, incluidos
         // los que se agreguen en migraciones posteriores.
-        self.es_administrador() || self.permisos.contains(permiso)
+        if self.es_administrador() {
+            return true;
+        }
+        if self.es_solo_administrativo() && !permiso.starts_with("darfes:") {
+            return false;
+        }
+        self.permisos.contains(permiso)
     }
 
     pub fn exigir(&self, permiso: &str) -> Result<(), ApiError> {
@@ -127,6 +158,8 @@ impl FromRequestParts<AppState> for AuthUser {
         .bind(claims.sub)
         .fetch_all(&estado.db)
         .await?;
+
+        let permisos = filtrar_permisos_por_rol(&roles, permisos);
 
         Ok(AuthUser {
             id: claims.sub,

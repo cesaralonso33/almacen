@@ -29,12 +29,16 @@
 - P.A. contiene datos personales sensibles. `pa:leer` se asigna a todos los roles; crear/editar a
   Administración, Almacén y Usuario; eliminar solo a Administración. Cada mutación y cada consulta
   de documento requieren sesión y quedan sujetas a auditoría.
-- DARFES está reservado al perfil `ADMINISTRATIVO` y a `ADMINISTRADOR`. Los documentos adjuntos se
-  limitan a 8 MiB, se guardan en la base y requieren `darfes:documentos`; la exportación y los
-  reportes tienen permisos separados.
+- DARFES está reservado al perfil `ADMINISTRATIVO` y a `ADMINISTRADOR`. El perfil
+  `ADMINISTRATIVO` solo puede acceder a DARFES: el servidor filtra sus permisos a `darfes:*`,
+  `AuthUser::puede` rechaza cualquier permiso de otro módulo y el escritorio no le muestra otros
+  módulos ni sincroniza datos operativos. Los documentos adjuntos se limitan a 8 MiB, se guardan
+  en la base y requieren `darfes:documentos`; la exportación y los reportes tienen permisos
+  separados.
 - `ADMINISTRADOR` omite la comprobación de permisos en `AuthUser::puede`, de modo que conserva
   acceso a todos los módulos presentes y futuros sin depender de que cada migración le conceda
-  permisos. `ADMINISTRATIVO` sigue limitado a sus permisos explícitos.
+  permisos. `ADMINISTRATIVO` queda limitado a `darfes:*` (salvo que el usuario también tenga
+  `ADMINISTRADOR`).
 - El PDF de depósito se procesa en el servidor: extrae número de cuenta, monto y nombre, compara
   contra lo capturado y guarda `coincide` y las diferencias. La falta de coincidencia no descarta
   la carga; queda visible para revisión humana y en la auditoría.

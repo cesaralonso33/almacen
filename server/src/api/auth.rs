@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::api::entrada::ApiJson;
 use crate::{
     audit,
-    auth::{password::verificar_password, tokens, AuthUser},
+    auth::{extractor::filtrar_permisos_por_rol, password::verificar_password, tokens, AuthUser},
     error::ApiError,
     AppState,
 };
@@ -355,6 +355,7 @@ async fn roles_y_permisos(
     .fetch_all(db)
     .await?;
 
+    let permisos = filtrar_permisos_por_rol(&roles, permisos);
     Ok((roles, permisos))
 }
 

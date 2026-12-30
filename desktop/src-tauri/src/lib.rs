@@ -189,26 +189,6 @@ async fn login(
         .map(str::to_string)
         .unwrap_or_else(|| correo.trim().to_lowercase());
 
-    let conexion = abrir(&estado)?;
-    let clave_meta = format!("dispositivo:{usuario_id}");
-    let dispositivo = match db::leer_meta(&conexion, &clave_meta) {
-        Some(dispositivo) => dispositivo,
-        None => {
-            let cliente = api::ClienteHttp::nuevo(&base, access_token.clone());
-            let registro = cliente.registrar_dispositivo("Escritorio institucional").await?;
-            let dispositivo = registro
-                .get("dispositivo_id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "No se pudo registrar el dispositivo".to_string())?
-                .to_string();
-            db::escribir_meta(&conexion, &clave_meta, &dispositivo)
-                .map_err(|error| error.to_string())?;
-            dispositivo
-        }
-    };
-    db::escribir_meta(&conexion, "dispositivo_actual", &dispositivo)
-        .map_err(|error| error.to_string())?;
-
     let permisos: Vec<String> = respuesta
         .get("permisos")
         .cloned()
@@ -223,6 +203,30 @@ async fn login(
         .transpose()
         .map_err(|error| error.to_string())?
         .unwrap_or_default();
+
+    let solo_administrativo = roles.iter().any(|rol| rol == "ADMINISTRATIVO")
+        && !roles.iter().any(|rol| rol == "ADMINISTRADOR");
+    if !solo_administrativo {
+        let conexion = abrir(&estado)?;
+        let clave_meta = format!("dispositivo:{usuario_id}");
+        let dispositivo = match db::leer_meta(&conexion, &clave_meta) {
+            Some(dispositivo) => dispositivo,
+            None => {
+                let cliente = api::ClienteHttp::nuevo(&base, access_token.clone());
+                let registro = cliente.registrar_dispositivo("Escritorio institucional").await?;
+                let dispositivo = registro
+                    .get("dispositivo_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "No se pudo registrar el dispositivo".to_string())?
+                    .to_string();
+                db::escribir_meta(&conexion, &clave_meta, &dispositivo)
+                    .map_err(|error| error.to_string())?;
+                dispositivo
+            }
+        };
+        db::escribir_meta(&conexion, "dispositivo_actual", &dispositivo)
+            .map_err(|error| error.to_string())?;
+    }
 
     guardar_sesion(
         &estado,

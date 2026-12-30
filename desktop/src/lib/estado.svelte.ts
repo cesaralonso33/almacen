@@ -48,6 +48,18 @@ class EstadoApp {
         return this.esPerfilRegistro() && !this.esAdministrador();
     }
 
+    esPerfilAdministrativo(): boolean {
+        return (
+            this.usuario?.roles.some(
+                (rol) => rol.trim().toUpperCase() === 'ADMINISTRATIVO'
+            ) ?? false
+        );
+    }
+
+    esSoloAdministrativo(): boolean {
+        return this.esPerfilAdministrativo() && !this.esAdministrador();
+    }
+
     avisar(texto: string, tipo: 'ok' | 'error' = 'ok') {
         this.mensaje = { tipo, texto };
         window.setTimeout(() => {
@@ -59,9 +71,14 @@ class EstadoApp {
         this.ocupado = true;
         try {
             this.usuario = await invoke<SesionInfo>('login', { correo, password });
+            this.panel = this.esSoloAdministrativo() ? 'darfes' : 'inicio';
             await this.cargarServidor();
-            await this.refrescarSync();
-            await this.sincronizar(true);
+            if (this.esSoloAdministrativo()) {
+                this.sync = null;
+            } else {
+                await this.refrescarSync();
+                await this.sincronizar(true);
+            }
         } finally {
             this.ocupado = false;
         }
@@ -79,6 +96,10 @@ class EstadoApp {
     }
 
     async refrescarSync() {
+        if (this.esSoloAdministrativo()) {
+            this.sync = null;
+            return;
+        }
         try {
             this.sync = await invoke<Sincronizacion>('estado_sync');
         } catch {
@@ -87,6 +108,7 @@ class EstadoApp {
     }
 
     async sincronizar(silencioso = false) {
+        if (this.esSoloAdministrativo()) return;
         this.ocupado = true;
         const yaHabiaUna = this.sincronizacionEnVuelo.running;
         try {

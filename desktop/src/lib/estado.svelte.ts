@@ -93,6 +93,18 @@ class EstadoApp {
         return this.esPerfilAdministrativo() && !this.esAdministrador();
     }
 
+    puedeSincronizarOperativo(): boolean {
+        return this.esAdministrador() || this.permiso('sync:pull');
+    }
+
+    usaSincronizacionOperativa(): boolean {
+        return (
+            !this.esSoloAdministrativo() &&
+            !this.esSoloModuloFuds() &&
+            this.puedeSincronizarOperativo()
+        );
+    }
+
     avisar(texto: string, tipo: 'ok' | 'error' = 'ok') {
         this.mensaje = { tipo, texto };
         window.setTimeout(() => {
@@ -110,7 +122,7 @@ class EstadoApp {
                   ? 'fuds'
                   : 'inicio';
             await this.cargarServidor();
-            if (this.esSoloAdministrativo() || this.esSoloModuloFuds()) {
+            if (!this.usaSincronizacionOperativa()) {
                 this.sync = null;
             } else {
                 await this.refrescarSync();
@@ -133,7 +145,7 @@ class EstadoApp {
     }
 
     async refrescarSync() {
-        if (this.esSoloAdministrativo() || this.esSoloModuloFuds()) {
+        if (!this.usaSincronizacionOperativa()) {
             this.sync = null;
             return;
         }
@@ -145,7 +157,7 @@ class EstadoApp {
     }
 
     async sincronizar(silencioso = false) {
-        if (this.esSoloAdministrativo() || this.esSoloModuloFuds()) return;
+        if (!this.usaSincronizacionOperativa()) return;
         this.ocupado = true;
         const yaHabiaUna = this.sincronizacionEnVuelo.running;
         try {

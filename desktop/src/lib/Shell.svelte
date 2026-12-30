@@ -108,7 +108,7 @@
                         Sin cifrado
                     </Badge>
                 {/if}
-                {#if !app.esSoloAdministrativo() && !app.esSoloModuloFuds()}
+                {#if app.usaSincronizacionOperativa()}
                     <Badge
                         variant="outline"
                         class={cn('insignia inline-flex items-center gap-1.5 border-0', claseSync)}

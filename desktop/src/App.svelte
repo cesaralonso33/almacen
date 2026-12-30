@@ -28,7 +28,7 @@
 
         let cerrando = false;
         const sincronizacion = window.setInterval(() => {
-            if (app.usuario && !app.esSoloAdministrativo() && !app.esSoloModuloFuds()) {
+            if (app.usuario && app.usaSincronizacionOperativa()) {
                 app.sincronizar(true);
             }
         }, 60_000);

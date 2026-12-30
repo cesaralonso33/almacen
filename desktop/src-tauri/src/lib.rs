@@ -147,6 +147,23 @@ fn fecha_campo(valor: &Value, campo: &str) -> Result<DateTime<Utc>, String> {
         .map_err(|_| format!("{campo} no tiene un formato de fecha válido"))
 }
 
+fn requiere_sincronizacion_operativa(roles: &[String], permisos: &[String]) -> bool {
+    let roles: Vec<String> = roles
+        .iter()
+        .map(|rol| rol.trim().to_ascii_uppercase())
+        .collect();
+    if roles.iter().any(|rol| rol == "ADMINISTRADOR") {
+        return true;
+    }
+    let solo_administrativo = roles.iter().any(|rol| rol == "ADMINISTRATIVO");
+    let solo_modulo_fuds = !roles.is_empty()
+        && roles
+            .iter()
+            .all(|rol| matches!(rol.as_str(), "FUDS" | "REGISTRO" | "DAJ" | "AYUDAS"));
+    let puede_sincronizar = permisos.iter().any(|permiso| permiso == "sync:pull");
+    !solo_administrativo && !solo_modulo_fuds && puede_sincronizar
+}
+
 #[tauri::command]
 async fn login(
     correo: String,
@@ -204,34 +221,32 @@ async fn login(
         .map_err(|error| error.to_string())?
         .unwrap_or_default();
 
-    let solo_administrativo = roles.iter().any(|rol| rol == "ADMINISTRATIVO")
-        && !roles.iter().any(|rol| rol == "ADMINISTRADOR");
-    let solo_modulo_fuds = !roles.is_empty()
-        && !roles.iter().any(|rol| rol.trim().eq_ignore_ascii_case("ADMINISTRADOR"))
-        && roles.iter().all(|rol| {
-            let rol = rol.trim().to_ascii_uppercase();
-            matches!(rol.as_str(), "FUDS" | "REGISTRO" | "DAJ" | "AYUDAS")
-        });
-    if !solo_administrativo && !solo_modulo_fuds {
+    if requiere_sincronizacion_operativa(&roles, &permisos) {
         let conexion = abrir(&estado)?;
         let clave_meta = format!("dispositivo:{usuario_id}");
         let dispositivo = match db::leer_meta(&conexion, &clave_meta) {
-            Some(dispositivo) => dispositivo,
+            Some(dispositivo) => Some(dispositivo),
             None => {
                 let cliente = api::ClienteHttp::nuevo(&base, access_token.clone());
-                let registro = cliente.registrar_dispositivo("Escritorio institucional").await?;
-                let dispositivo = registro
-                    .get("dispositivo_id")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "No se pudo registrar el dispositivo".to_string())?
-                    .to_string();
-                db::escribir_meta(&conexion, &clave_meta, &dispositivo)
-                    .map_err(|error| error.to_string())?;
-                dispositivo
+                match cliente.registrar_dispositivo("Escritorio institucional").await {
+                    Ok(registro) => Some(
+                        registro
+                            .get("dispositivo_id")
+                            .and_then(|v| v.as_str())
+                            .ok_or_else(|| "No se pudo registrar el dispositivo".to_string())?
+                            .to_string(),
+                    ),
+                    Err(error) if error.contains("HTTP 403") || error.contains("sync:pull") => None,
+                    Err(error) => return Err(error),
+                }
             }
         };
-        db::escribir_meta(&conexion, "dispositivo_actual", &dispositivo)
-            .map_err(|error| error.to_string())?;
+        if let Some(dispositivo) = dispositivo {
+            db::escribir_meta(&conexion, &clave_meta, &dispositivo)
+                .map_err(|error| error.to_string())?;
+            db::escribir_meta(&conexion, "dispositivo_actual", &dispositivo)
+                .map_err(|error| error.to_string())?;
+        }
     }
 
     guardar_sesion(
@@ -1816,6 +1831,51 @@ fn configurar_servidor(url: String, estado: tauri::State<'_, EstadoApp>) -> Resu
     let mut guardia = estado.base_url.lock().map_err(|_| "configuración bloqueada".to_string())?;
     *guardia = limpio;
     Ok(())
+}
+
+#[cfg(test)]
+mod pruebas_login {
+    use super::*;
+
+    #[test]
+    fn omite_sincronizacion_sin_permiso_o_en_perfiles_solo_fuds() {
+        let roles = |valores: &[&str]| {
+            valores
+                .iter()
+                .map(|valor| valor.to_string())
+                .collect::<Vec<String>>()
+        };
+        let permisos = |valores: &[&str]| {
+            valores
+                .iter()
+                .map(|valor| valor.to_string())
+                .collect::<Vec<String>>()
+        };
+        assert!(!requiere_sincronizacion_operativa(
+            &roles(&["REGISTRO"]),
+            &permisos(&["registros:leer", "fud:leer"])
+        ));
+        assert!(!requiere_sincronizacion_operativa(
+            &roles(&["FUDS"]),
+            &permisos(&["fud:leer", "sync:pull"])
+        ));
+        assert!(!requiere_sincronizacion_operativa(
+            &roles(&["ADMINISTRATIVO"]),
+            &permisos(&["darfes:leer", "sync:pull"])
+        ));
+        assert!(!requiere_sincronizacion_operativa(
+            &roles(&["ROL_SIN_SYNC"]),
+            &permisos(&["fud:leer"])
+        ));
+        assert!(requiere_sincronizacion_operativa(
+            &roles(&["USUARIO"]),
+            &permisos(&["pedidos:leer", "sync:pull"])
+        ));
+        assert!(requiere_sincronizacion_operativa(
+            &roles(&["ADMINISTRADOR"]),
+            &permisos(&[])
+        ));
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

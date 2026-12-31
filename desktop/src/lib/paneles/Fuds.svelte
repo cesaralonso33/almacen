@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount } from 'svelte';
     import { fudApi as api } from '../fudApi';
+    import { api as apiServidor } from '../api';
     import { app } from '../estado.svelte';
     import BotonIcono from '../BotonIcono.svelte';
     import Icono from '../Icono.svelte';
@@ -131,6 +132,7 @@
         { clave: 'fecha', etiqueta: 'Fecha' },
         { clave: 'asunto', etiqueta: 'Asunto' },
         { clave: 'oficio', etiqueta: 'Oficio SAJ' },
+        { clave: 'reg_oficialia', etiqueta: 'Registro de oficialía' },
         { clave: 'estatus', etiqueta: 'Estatus' }
     ] as const;
 
@@ -697,6 +699,7 @@
         fecha: string | null;
         asunto: string | null;
         num_oficio_saj: string | null;
+        reg_oficialia: string | null;
         status: boolean | number | null;
         enviado: boolean | number | null;
         servidor_publico_asignado: string | null;
@@ -1948,6 +1951,7 @@
     let desSolicitud = 0;
     let desAccionandoId = $state<number | null>(null);
     let generandoWordDesId = $state<number | null>(null);
+    let abriendoRegistroOficialiaId = $state<number | null>(null);
     let temporizadorDes: ReturnType<typeof setTimeout> | null = null;
 
     // Select de asesores para designaciones
@@ -3381,6 +3385,7 @@
             fecha: texto('fecha') || null,
             asunto: texto('asunto') || null,
             num_oficio_saj: texto('num_oficio_saj') || null,
+            reg_oficialia: texto('reg_oficialia') || null,
             status: (crudo.status as boolean | number | null | undefined) ?? null,
             enviado: (crudo.enviado as boolean | number | null | undefined) ?? null,
             servidor_publico_asignado: texto('servidor_publico_asignado') || null,
@@ -5145,6 +5150,69 @@
             app.avisar(String(error), 'error');
         } finally {
             generandoWordDesId = null;
+        }
+    }
+
+    function tituloDocumentoRegistroOficialia(valor: string): string {
+        const limpio = valor.trim();
+        return /^reg\b/i.test(limpio) ? limpio : `Reg ${limpio}`;
+    }
+
+    function decodificarBase64(contenido: string): Uint8Array<ArrayBuffer> {
+        const binario = atob(contenido);
+        const bytes = new Uint8Array(new ArrayBuffer(binario.length));
+        for (let indice = 0; indice < binario.length; indice += 1) {
+            bytes[indice] = binario.charCodeAt(indice);
+        }
+        return bytes;
+    }
+
+    async function abrirRegistroOficialia(fila: FilaDesignacion) {
+        if (abriendoRegistroOficialiaId !== null) return;
+        const valor = (fila.reg_oficialia ?? '').trim();
+        if (!valor) {
+            app.avisar('La designación no tiene Registro de oficialía.', 'error');
+            return;
+        }
+        const titulo = tituloDocumentoRegistroOficialia(valor);
+        abriendoRegistroOficialiaId = fila.id;
+        try {
+            const respuesta = await apiServidor<{
+                documento_id?: number;
+                titulo?: string;
+                nombre?: string;
+                mime?: string;
+                tamano?: number;
+                contenido_base64?: string;
+            }>(
+                'GET',
+                `/api/v1/integraciones/paperless/documento?titulo=${encodeURIComponent(titulo)}`
+            );
+            const mime = String(respuesta.mime || '')
+                .trim()
+                .toLowerCase();
+            if (!respuesta.contenido_base64) {
+                throw new Error('Paperless-ngx no devolvió el documento.');
+            }
+            if (mime !== 'application/pdf' && !MIMES_ARCHIVO_PERMITIDOS.includes(mime)) {
+                throw new Error(`Tipo de archivo no previsualizable (${mime || 'desconocido'}).`);
+            }
+            const bytes = decodificarBase64(respuesta.contenido_base64);
+            if (bytes.length === 0) {
+                throw new Error('El documento de Paperless-ngx está vacío.');
+            }
+            const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+            liberarVistaPrevia();
+            vistaPrevia = {
+                url,
+                nombre: respuesta.titulo || respuesta.nombre || titulo,
+                mime,
+                tamano: typeof respuesta.tamano === 'number' ? respuesta.tamano : bytes.length
+            };
+        } catch (error) {
+            app.avisar(String(error), 'error');
+        } finally {
+            abriendoRegistroOficialiaId = null;
         }
     }
 
@@ -7123,7 +7191,7 @@
                 </div>
             {:else}
                 <div class="hidden max-h-[64vh] overflow-auto md:block">
-                    <table class="tabla min-w-[980px]">
+                    <table class="tabla min-w-[1120px]">
                         <thead>
                             <tr>
                                 {#if columnasDes.fud}<th>FUD</th>{/if}
@@ -7132,6 +7200,7 @@
                                 {#if columnasDes.fecha}<th>Fecha</th>{/if}
                                 {#if columnasDes.asunto}<th>Asunto</th>{/if}
                                 {#if columnasDes.oficio}<th>Oficio SAJ</th>{/if}
+                                {#if columnasDes.reg_oficialia}<th>Registro de oficialía</th>{/if}
                                 {#if columnasDes.estatus}<th>Estatus</th>{/if}
                                 <th class="text-right">Acciones</th>
                             </tr>
@@ -7189,6 +7258,30 @@
                                             class="whitespace-nowrap font-mono text-xs text-slate-600"
                                         >
                                             {fila.num_oficio_saj || '—'}
+                                        </td>
+                                    {/if}
+                                    {#if columnasDes.reg_oficialia}
+                                        <td class="whitespace-nowrap font-mono text-xs text-slate-600">
+                                            {#if fila.reg_oficialia}
+                                                <button
+                                                    class="text-institucional-700 underline decoration-dotted underline-offset-2 hover:text-institucional-800 disabled:cursor-wait disabled:opacity-60"
+                                                    type="button"
+                                                    title={`Abrir vista previa en Paperless-ngx: ${tituloDocumentoRegistroOficialia(
+                                                        fila.reg_oficialia
+                                                    )}`}
+                                                    aria-label={`Abrir vista previa en Paperless-ngx del documento ${tituloDocumentoRegistroOficialia(
+                                                        fila.reg_oficialia
+                                                    )}`}
+                                                    disabled={abriendoRegistroOficialiaId !== null}
+                                                    onclick={() => abrirRegistroOficialia(fila)}
+                                                >
+                                                    {abriendoRegistroOficialiaId === fila.id
+                                                        ? 'Abriendo…'
+                                                        : fila.reg_oficialia}
+                                                </button>
+                                            {:else}
+                                                <span class="text-slate-400">—</span>
+                                            {/if}
                                         </td>
                                     {/if}
                                     {#if columnasDes.estatus}
@@ -7287,6 +7380,25 @@
                                     <dt class="text-slate-500">Oficio SAJ</dt>
                                     <dd class="truncate font-mono text-slate-700">
                                         {fila.num_oficio_saj || '—'}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-slate-500">Registro de oficialía</dt>
+                                    <dd class="truncate font-mono text-slate-700">
+                                        {#if fila.reg_oficialia}
+                                            <button
+                                                class="text-institucional-700 underline decoration-dotted underline-offset-2 hover:text-institucional-800 disabled:opacity-60"
+                                                type="button"
+                                                disabled={abriendoRegistroOficialiaId !== null}
+                                                onclick={() => abrirRegistroOficialia(fila)}
+                                            >
+                                                {abriendoRegistroOficialiaId === fila.id
+                                                    ? 'Abriendo…'
+                                                    : fila.reg_oficialia}
+                                            </button>
+                                        {:else}
+                                            —
+                                        {/if}
                                     </dd>
                                 </div>
                                 <div>

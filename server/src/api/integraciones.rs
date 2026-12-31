@@ -4,6 +4,7 @@ use axum::{
     extract::{Path, State},
     Json,
 };
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     api::darfes::{self, CAMPOS_DOCUMENTO, LIMITE_DOCUMENTO},
-    api::entrada::ApiJson,
+    api::entrada::{ApiJson, ApiQuery},
     audit,
     auth::AuthUser,
     error::ApiError,
@@ -200,6 +201,189 @@ pub struct ConsultaExpedienteInput {
 pub struct PaperlessInput {
     pub documento_id: String,
     pub campo: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaperlessDocumentoQuery {
+    pub titulo: String,
+}
+
+const LIMITE_PAPERLESS_PREVIEW: usize = 25 * 1024 * 1024;
+
+fn normalizar_titulo_paperless(texto: &str) -> String {
+    texto
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn seleccionar_documento_paperless(resultados: &[Value], titulo: &str) -> Option<(i64, String)> {
+    let objetivo = normalizar_titulo_paperless(titulo);
+    let mut unico = None;
+    for item in resultados {
+        let Some(id) = item
+            .get("id")
+            .and_then(|valor| {
+                valor
+                    .as_i64()
+                    .or_else(|| valor.as_str().and_then(|texto| texto.parse::<i64>().ok()))
+            })
+        else {
+            continue;
+        };
+        let nombre = item
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|texto| !texto.is_empty())
+            .unwrap_or(titulo.trim())
+            .to_string();
+        let normalizado = normalizar_titulo_paperless(&nombre);
+        if normalizado == objetivo
+            || normalizado.starts_with(&format!("{objetivo} "))
+            || normalizado.starts_with(&format!("{objetivo}."))
+        {
+            return Some((id, nombre));
+        }
+        if resultados.len() == 1 && unico.is_none() {
+            unico = Some((id, nombre));
+        }
+    }
+    unico
+}
+
+async fn obtener_bytes_paperless(
+    cliente: &reqwest::Client,
+    integracion: &IntegracionConfig,
+    documento_id: i64,
+    sufijo: &str,
+) -> Result<reqwest::Response, ApiError> {
+    cliente
+        .get(format!(
+            "{}/api/documents/{documento_id}/{sufijo}",
+            integracion.url
+        ))
+        .header("Authorization", format!("Token {}", integracion.token))
+        .send()
+        .await
+        .map_err(|error| {
+            let detalle = describir_error(&error);
+            tracing::error!(error = %detalle, "falló la conexión con Paperless");
+            ApiError::interno(format!(
+                "No se pudo conectar con Paperless-ngx: {detalle}"
+            ))
+        })
+}
+
+pub async fn documento_paperless(
+    State(app): State<AppState>,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<PaperlessDocumentoQuery>,
+) -> Result<Json<Value>, ApiError> {
+    user.exigir("designaciones:leer")?;
+    let titulo = query.titulo.trim().to_string();
+    if titulo.is_empty() || titulo.chars().count() > 200 {
+        return Err(ApiError::inprocesable(
+            "Indique el título del documento de Paperless-ngx (máximo 200 caracteres)",
+        ));
+    }
+
+    let integracion = configurar(&app, CLAVE_PAPERLESS).await?;
+    let cliente = cliente_integracion(&app, Duration::from_secs(30)).await?;
+    let busqueda = cliente
+        .get(format!("{}/api/documents/", integracion.url))
+        .header("Authorization", format!("Token {}", integracion.token))
+        .query(&[
+            ("title__icontains", titulo.as_str()),
+            ("page_size", "25"),
+        ])
+        .send()
+        .await
+        .map_err(|error| {
+            let detalle = describir_error(&error);
+            tracing::error!(error = %detalle, "falló la búsqueda en Paperless");
+            ApiError::interno(format!(
+                "No se pudo conectar con Paperless-ngx: {detalle}"
+            ))
+        })?;
+    let estado_busqueda = busqueda.status();
+    if !estado_busqueda.is_success() {
+        let cuerpo = busqueda.text().await.unwrap_or_default();
+        tracing::warn!(%estado_busqueda, respuesta = %cuerpo, "Paperless rechazó la búsqueda");
+        return Err(ApiError::interno(format!(
+            "Paperless-ngx respondió con HTTP {} ({})",
+            estado_busqueda.as_u16(),
+            detalle_http_paperless(estado_busqueda)
+        )));
+    }
+    let datos: Value = busqueda.json().await.map_err(|error| {
+        tracing::error!(?error, "respuesta inválida de Paperless");
+        ApiError::interno("Paperless-ngx devolvió una respuesta no válida")
+    })?;
+    let resultados = datos
+        .get("results")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some((documento_id, documento_titulo)) =
+        seleccionar_documento_paperless(&resultados, &titulo)
+    else {
+        return Err(ApiError::no_encontrado(format!(
+            "No se encontró en Paperless-ngx un documento con el título «{titulo}»"
+        )));
+    };
+
+    let mut respuesta =
+        obtener_bytes_paperless(&cliente, &integracion, documento_id, "preview/").await?;
+    if !respuesta.status().is_success() {
+        respuesta =
+            obtener_bytes_paperless(&cliente, &integracion, documento_id, "download/").await?;
+    }
+    let estado = respuesta.status();
+    if !estado.is_success() {
+        let cuerpo = respuesta.text().await.unwrap_or_default();
+        tracing::warn!(%estado, respuesta = %cuerpo, "Paperless rechazó la vista previa");
+        return Err(ApiError::interno(format!(
+            "Paperless-ngx respondió con HTTP {} ({})",
+            estado.as_u16(),
+            detalle_http_paperless(estado)
+        )));
+    }
+    let mime = respuesta
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|valor| valor.to_str().ok())
+        .map(|valor| valor.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
+        .filter(|valor| !valor.is_empty())
+        .unwrap_or_else(|| "application/pdf".to_string());
+    let nombre = respuesta
+        .headers()
+        .get("content-disposition")
+        .and_then(|valor| valor.to_str().ok())
+        .and_then(|valor| valor.split("filename=\"").nth(1))
+        .and_then(|valor| valor.split('"').next())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{documento_titulo}.pdf"));
+    let bytes = respuesta.bytes().await.map_err(|error| {
+        tracing::error!(?error, "no se pudo leer el documento de Paperless");
+        ApiError::interno("No se pudo leer el documento de Paperless-ngx")
+    })?;
+    if bytes.is_empty() || bytes.len() > LIMITE_PAPERLESS_PREVIEW {
+        return Err(ApiError::inprocesable(
+            "El documento de Paperless-ngx está vacío o excede el límite de 25 MiB para vista previa",
+        ));
+    }
+
+    Ok(Json(json!({
+        "documento_id": documento_id,
+        "titulo": documento_titulo,
+        "nombre": nombre,
+        "mime": mime,
+        "tamano": bytes.len(),
+        "contenido_base64": BASE64.encode(&bytes),
+    })))
 }
 
 struct IntegracionConfig {
@@ -702,7 +886,7 @@ pub async fn importar_paperless(
 mod tests {
     use super::{
         construir_cliente_http, describir_error, evaluar_estado_prueba_proxy, proxy_activo,
-        validar_url_proxy,
+        seleccionar_documento_paperless, validar_url_proxy,
     };
     use std::fmt;
     use std::time::Duration;
@@ -722,6 +906,43 @@ mod tests {
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             Some(&self.fuente)
         }
+    }
+
+    #[test]
+    fn selecciona_el_documento_de_paperless_por_titulo() {
+        let resultados = vec![
+            serde_json::json!({ "id": 10, "title": "Reg 45230" }),
+            serde_json::json!({ "id": 11, "title": "  reg   4523 " }),
+            serde_json::json!({ "id": 12, "title": "Otro" }),
+        ];
+        assert_eq!(
+            seleccionar_documento_paperless(&resultados, "Reg 4523"),
+            Some((11, "reg   4523".to_string()))
+        );
+        assert_eq!(
+            seleccionar_documento_paperless(
+                &[serde_json::json!({ "id": 7, "title": "Reg 4523.pdf" })],
+                "Reg 4523"
+            ),
+            Some((7, "Reg 4523.pdf".to_string()))
+        );
+        assert_eq!(
+            seleccionar_documento_paperless(
+                &[serde_json::json!({ "id": 8, "title": "Reg 4523 bis" })],
+                "Reg 4523"
+            ),
+            Some((8, "Reg 4523 bis".to_string()))
+        );
+        assert_eq!(
+            seleccionar_documento_paperless(
+                &[
+                    serde_json::json!({ "id": 9, "title": "Reg 45230" }),
+                    serde_json::json!({ "id": 10, "title": "Otro" })
+                ],
+                "Reg 4523"
+            ),
+            None
+        );
     }
 
     #[test]

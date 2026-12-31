@@ -140,6 +140,10 @@ pub fn router(estado: AppState) -> Router {
             post(integraciones::probar_paperless),
         )
         .route(
+            "/api/v1/integraciones/paperless/documento",
+            get(integraciones::documento_paperless),
+        )
+        .route(
             "/api/v1/integraciones/netbird/probar",
             post(integraciones::probar_netbird),
         )

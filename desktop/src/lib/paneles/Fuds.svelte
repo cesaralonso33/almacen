@@ -10,6 +10,7 @@
     import { totalPaginas } from '../paginacion';
     import { invokeBinario, invokeRecibirBinario } from '../ipcBinario';
     import { PAISES } from '../paises';
+    import { MUNICIPIOS_PUEBLA } from '../municipiosPuebla';
 
     const TAMANO = 20;
     const TAMANO_MAXIMO_ARCHIVO = 10 * 1024 * 1024;
@@ -333,6 +334,10 @@
         { valor: '3', etiqueta: 'Víctima Potencial' }
     ] as const;
     const OPCIONES_PAIS = PAISES.map((pais) => ({ valor: pais, etiqueta: pais }));
+    const OPCIONES_MUNICIPIOS_PUEBLA = [
+        ...MUNICIPIOS_PUEBLA.map((municipio) => ({ valor: municipio, etiqueta: municipio })),
+        { valor: 'Otro', etiqueta: 'Otro' }
+    ] as const;
     const OPCIONES_MESES = [
         { valor: 'ENE', etiqueta: 'ENE' },
         { valor: 'FEB', etiqueta: 'FEB' },
@@ -938,7 +943,13 @@
                 { clave: 'numExt_hechos', etiqueta: 'Número exterior' },
                 { clave: 'numInt_hechos', etiqueta: 'Número interior' },
                 { clave: 'colonia_hechos', etiqueta: 'Colonia' },
-                { clave: 'municipio_hechos', etiqueta: 'Municipio' },
+                {
+                    clave: 'municipio_hechos',
+                    etiqueta: 'Municipio',
+                    tipo: 'select',
+                    opciones: OPCIONES_MUNICIPIOS_PUEBLA,
+                    placeholder: 'Seleccione un municipio'
+                },
                 { clave: 'entidad_hechos', etiqueta: 'Entidad federativa' },
                 { clave: 'cp_hechos', etiqueta: 'Código postal' },
                 {
@@ -6547,11 +6558,23 @@
                                     {#if columnasFuds.unico}
                                         <td class="whitespace-nowrap">
                                             <div class="flex flex-col gap-1">
-                                                <span
-                                                    class="font-mono text-xs font-semibold text-institucional-700"
-                                                >
-                                                    {fila.unico || fila.folioFUD || '—'}
-                                                </span>
+                                                {#if app.permiso('fud:leer')}
+                                                    <button
+                                                        class="w-fit font-mono text-xs font-semibold text-institucional-700 underline decoration-dotted underline-offset-2 hover:text-institucional-800 disabled:opacity-60"
+                                                        type="button"
+                                                        title="Abrir formulario del FUD"
+                                                        aria-label={`Abrir formulario del FUD ${fila.unico || fila.folioFUD || fila.id}`}
+                                                        onclick={() => abrirEdicionFud(fila)}
+                                                    >
+                                                        {fila.unico || fila.folioFUD || '—'}
+                                                    </button>
+                                                {:else}
+                                                    <span
+                                                        class="font-mono text-xs font-semibold text-institucional-700"
+                                                    >
+                                                        {fila.unico || fila.folioFUD || '—'}
+                                                    </span>
+                                                {/if}
                                                 {#if inactivo}
                                                     <span
                                                         class="insignia w-fit bg-slate-200 text-slate-600"
@@ -6721,7 +6744,19 @@
                                         {fila.nombre_completo || 'Sin nombre'}
                                     </p>
                                     <p class="mt-0.5 font-mono text-[11px] text-institucional-700">
-                                        {fila.unico || '—'} · Folio {fila.folioFUD || '—'}
+                                        {#if app.permiso('fud:leer')}
+                                            <button
+                                                class="underline decoration-dotted underline-offset-2 hover:text-institucional-800"
+                                                type="button"
+                                                title="Abrir formulario del FUD"
+                                                onclick={() => abrirEdicionFud(fila)}
+                                            >
+                                                {fila.unico || '—'}
+                                            </button>
+                                        {:else}
+                                            {fila.unico || '—'}
+                                        {/if}
+                                        · Folio {fila.folioFUD || '—'}
                                     </p>
                                 </div>
                                 {#if inactivo}

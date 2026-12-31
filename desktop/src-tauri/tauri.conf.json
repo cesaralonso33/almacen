@@ -1,6 +1,6 @@
 {
   "productName": "CONTROL CradSystem",
-  "version": "0.1.51",
+  "version": "0.1.52",
   "identifier": "mx.institucion.custodia",
   "build": {
     "beforeDevCommand": "npm run dev",

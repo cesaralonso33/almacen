@@ -1995,6 +1995,10 @@
     let regAccionandoId = $state<number | null>(null);
     let temporizadorReg: ReturnType<typeof setTimeout> | null = null;
     let generandoFormatoReg = $state<string | null>(null);
+    let documentosRegistro = $state<DocumentoFud[]>([]);
+    let documentosRegistroCargando = $state(false);
+    let documentosRegistroError = $state('');
+    let documentosRegistroSolicitud = 0;
 
     // Modal Registro
     let modalReg = $state(false);
@@ -4228,6 +4232,29 @@
         vistaPreviaCargando = null;
     }
 
+    function normalizarDocumentosFud(lista: DocumentoFud[]): DocumentoFud[] {
+        return lista.map((documento) => {
+            const tieneArchivo = documento.tiene_archivo === true;
+            const archivoMime =
+                typeof documento.archivo_mime === 'string' && documento.archivo_mime.trim()
+                    ? documento.archivo_mime.trim().toLowerCase()
+                    : null;
+            const mimePrevisualizable =
+                archivoMime !== null && MIMES_ARCHIVO_PERMITIDOS.includes(archivoMime);
+            return {
+                ...documento,
+                tiene_archivo: tieneArchivo,
+                previsualizable:
+                    documento.previsualizable === true || (tieneArchivo && mimePrevisualizable),
+                archivo_mime: archivoMime,
+                archivo_tamano:
+                    typeof documento.archivo_tamano === 'number' ? documento.archivo_tamano : null,
+                archivo_nombre:
+                    typeof documento.archivo_nombre === 'string' ? documento.archivo_nombre : null
+            };
+        });
+    }
+
     async function cargarDocumentos() {
         if (!docsFud) return;
         const solicitud = ++docsSolicitud;
@@ -4240,37 +4267,39 @@
                 `/api/v1/fuds/${fudId}/documentos`
             );
             if (solicitud !== docsSolicitud) return;
-            documentos = (respuesta.elementos ?? []).map((documento) => {
-                const tieneArchivo = documento.tiene_archivo === true;
-                const archivoMime =
-                    typeof documento.archivo_mime === 'string' && documento.archivo_mime.trim()
-                        ? documento.archivo_mime.trim().toLowerCase()
-                        : null;
-                const mimePrevisualizable =
-                    archivoMime !== null && MIMES_ARCHIVO_PERMITIDOS.includes(archivoMime);
-                return {
-                    ...documento,
-                    tiene_archivo: tieneArchivo,
-                    previsualizable:
-                        documento.previsualizable === true ||
-                        (tieneArchivo && mimePrevisualizable),
-                    archivo_mime: archivoMime,
-                    archivo_tamano:
-                        typeof documento.archivo_tamano === 'number'
-                            ? documento.archivo_tamano
-                            : null,
-                    archivo_nombre:
-                        typeof documento.archivo_nombre === 'string'
-                            ? documento.archivo_nombre
-                            : null
-                };
-            });
+            documentos = normalizarDocumentosFud(respuesta.elementos ?? []);
         } catch (error) {
             if (solicitud !== docsSolicitud) return;
             docsError = String(error);
             app.avisar(docsError, 'error');
         } finally {
             if (solicitud === docsSolicitud) docsCargando = false;
+        }
+    }
+
+    async function cargarDocumentosRegistro() {
+        const fudId = idFudRegistro();
+        const solicitud = ++documentosRegistroSolicitud;
+        documentosRegistroError = '';
+        if (fudId === null) {
+            documentosRegistro = [];
+            documentosRegistroCargando = false;
+            return;
+        }
+        documentosRegistroCargando = true;
+        try {
+            const respuesta = await api<{ elementos: DocumentoFud[] }>(
+                'GET',
+                `/api/v1/fuds/${fudId}/documentos`
+            );
+            if (solicitud !== documentosRegistroSolicitud) return;
+            documentosRegistro = normalizarDocumentosFud(respuesta.elementos ?? []);
+        } catch (error) {
+            if (solicitud !== documentosRegistroSolicitud) return;
+            documentosRegistro = [];
+            documentosRegistroError = String(error);
+        } finally {
+            if (solicitud === documentosRegistroSolicitud) documentosRegistroCargando = false;
         }
     }
 
@@ -5709,6 +5738,10 @@
         errorCargaReg = '';
         seguimientosReg = [];
         seccionReg = 'solicitante';
+        documentosRegistroSolicitud += 1;
+        documentosRegistro = [];
+        documentosRegistroError = '';
+        documentosRegistroCargando = false;
         formReg = vacioFormRegistro();
         modalReg = true;
         await cargarDetalleRegistro(fila.id_db);
@@ -5717,7 +5750,22 @@
     function cerrarModalReg() {
         if (guardandoReg || generandoReg) return;
         invalidarDetalleRegistro();
+        documentosRegistroSolicitud += 1;
+        documentosRegistro = [];
+        documentosRegistroError = '';
+        documentosRegistroCargando = false;
         modalReg = false;
+    }
+
+    function seleccionarSeccionReg(id: SeccionRegId) {
+        seccionReg = id;
+        if (
+            id === 'documentos' &&
+            editandoRegId !== null &&
+            app.permiso('fud_documentos:leer')
+        ) {
+            void cargarDocumentosRegistro();
+        }
     }
 
     function abrirFudDesdeRegistro() {
@@ -5728,14 +5776,6 @@
         menuColumnas = null;
         filtrosAbiertos = null;
         void abrirEdicionFud({ id });
-    }
-
-    function verDocumentosRegistro() {
-        const id = idFudRegistro();
-        if (id === null) return;
-        const folioFUD = formReg.FolioFUD.trim();
-        modalReg = false;
-        abrirDocs({ id, unico: folioFUD, folioFUD });
     }
 
     function construirCuerpoRegistro():
@@ -10989,7 +11029,7 @@
                                 : 'text-slate-600 hover:bg-institucional-50 hover:text-institucional-700'}"
                             type="button"
                             aria-current={seccionReg === seccion.id ? 'page' : undefined}
-                            onclick={() => (seccionReg = seccion.id)}
+                            onclick={() => seleccionarSeccionReg(seccion.id)}
                         >
                             {seccion.corto}
                         </button>
@@ -11294,29 +11334,160 @@
                         {/if}
                     </section>
                 {:else if seccionReg === 'documentos'}
-                    <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                        <header>
-                            <h3 class="text-sm font-semibold text-slate-800">Documentos</h3>
-                            <p class="mt-0.5 text-xs text-slate-500">
-                                Documentos del FUD relacionado.
-                            </p>
+                    <section class="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+                        <header class="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                                <h3 class="text-sm font-semibold text-slate-800">Documentos</h3>
+                                <p class="mt-0.5 text-xs text-slate-500">
+                                    Documentos del FUD relacionado.
+                                </p>
+                            </div>
+                            {#if idFudRegistro() !== null && app.permiso('fud_documentos:leer')}
+                                <div class="flex items-center gap-2">
+                                    {#if !documentosRegistroCargando && documentosRegistro.length > 0}
+                                        <span class="text-xs text-slate-500">
+                                            {documentosRegistro.length}
+                                            documento{documentosRegistro.length === 1 ? '' : 's'}
+                                        </span>
+                                    {/if}
+                                    <BotonIcono
+                                        nombre="actualizar"
+                                        etiqueta="Actualizar documentos"
+                                        chico
+                                        disabled={documentosRegistroCargando}
+                                        onclick={() => cargarDocumentosRegistro()}
+                                    />
+                                </div>
+                            {/if}
                         </header>
                         {#if idFudRegistro() === null}
-                            <p class="text-xs text-slate-500">
+                            <p
+                                class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
+                            >
                                 El registro no tiene un ID de FUD vinculado.
                             </p>
-                        {:else if app.permiso('fud_documentos:leer')}
-                            <button
-                                class="btn-secundario px-3 py-1.5 text-xs"
-                                type="button"
-                                onclick={verDocumentosRegistro}
-                            >
-                                Ver documentos
-                            </button>
-                        {:else}
+                        {:else if !app.permiso('fud_documentos:leer')}
                             <p class="text-xs text-slate-500">
                                 No tiene permiso para consultar los documentos del FUD vinculado.
                             </p>
+                        {:else if documentosRegistroCargando}
+                            <div class="space-y-2" aria-hidden="true">
+                                {#each Array(3) as _doc}
+                                    <div class="h-16 animate-pulse rounded-xl bg-slate-100"></div>
+                                {/each}
+                            </div>
+                            <p class="sr-only" role="status">Cargando documentos…</p>
+                        {:else if documentosRegistroError}
+                            <div
+                                class="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700"
+                                role="alert"
+                            >
+                                <Icono nombre="alerta" clase="mt-0.5 h-4 w-4 shrink-0" />
+                                <div class="min-w-0">
+                                    <p class="break-words">
+                                        No se pudieron cargar los documentos: {documentosRegistroError}
+                                    </p>
+                                    <button
+                                        class="mt-1 text-xs font-medium underline underline-offset-2"
+                                        type="button"
+                                        onclick={() => cargarDocumentosRegistro()}
+                                    >
+                                        Reintentar
+                                    </button>
+                                </div>
+                            </div>
+                        {:else if documentosRegistro.length === 0}
+                            <div
+                                class="rounded-xl border border-dashed border-slate-300 bg-slate-50/40 px-4 py-8 text-center"
+                            >
+                                <span
+                                    class="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-400 ring-1 ring-slate-200"
+                                    aria-hidden="true"
+                                >
+                                    <Icono nombre="documento" clase="h-5 w-5" />
+                                </span>
+                                <p class="mt-2 text-sm font-medium text-slate-700">
+                                    Este FUD no tiene documentos registrados
+                                </p>
+                                <p class="mt-1 text-xs text-slate-500">
+                                    Los documentos asociados al FUD aparecerán aquí.
+                                </p>
+                            </div>
+                        {:else}
+                            <ul
+                                class="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200"
+                                aria-label="Documentos del FUD vinculado"
+                            >
+                                {#each documentosRegistro as documento (documento.id)}
+                                    {@const titulo = tituloDocumento(documento)}
+                                    {@const archivoNombre = nombreArchivoDocumento(documento)}
+                                    <li class="flex items-start gap-3 px-3 py-3 sm:px-4">
+                                        <span
+                                            class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border {documento.tiene_archivo
+                                                ? 'border-institucional-100 bg-institucional-50 text-institucional-700'
+                                                : 'border-slate-200 bg-slate-50 text-slate-400'}"
+                                            aria-hidden="true"
+                                        >
+                                            <Icono
+                                                nombre={esImagen(documento.archivo_mime)
+                                                    ? 'imagen'
+                                                    : 'documento'}
+                                                clase="h-4 w-4"
+                                            />
+                                        </span>
+                                        <div class="min-w-0 flex-1">
+                                            <p
+                                                class="break-words text-sm font-medium text-slate-800"
+                                                title={titulo}
+                                            >
+                                                {titulo}
+                                            </p>
+                                            {#if archivoNombre && archivoNombre !== titulo}
+                                                <p
+                                                    class="mt-0.5 break-all text-xs text-slate-500"
+                                                    title={archivoNombre}
+                                                >
+                                                    {archivoNombre}
+                                                </p>
+                                            {/if}
+                                            {#if documento.comentario}
+                                                <p
+                                                    class="mt-1 break-words text-xs leading-5 text-slate-600"
+                                                >
+                                                    {documento.comentario}
+                                                </p>
+                                            {/if}
+                                            <p
+                                                class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500"
+                                            >
+                                                <time datetime={documento.created_at || undefined}>
+                                                    {formatearFechaHora(documento.created_at)}
+                                                </time>
+                                                {#if documento.archivo_tamano !== null &&
+                                                documento.archivo_tamano !== undefined}
+                                                    <span aria-hidden="true">·</span>
+                                                    <span>
+                                                        {formatearTamano(documento.archivo_tamano)}
+                                                    </span>
+                                                {/if}
+                                                {#if documento.archivo_mime}
+                                                    <span aria-hidden="true">·</span>
+                                                    <span class="font-medium text-slate-600">
+                                                        {etiquetaMime(documento.archivo_mime)}
+                                                    </span>
+                                                {/if}
+                                            </p>
+                                        </div>
+                                        <span
+                                            class="mt-0.5 shrink-0 text-[11px] font-medium {documento.tiene_archivo
+                                                ? 'text-emerald-700'
+                                                : 'text-amber-700'}"
+                                        >
+                                            {documento.tiene_archivo ? 'Disponible' : 'Sin archivo'}
+                                        </span>
+                                    </li>
+                                {/each}
+                            </ul>
                         {/if}
                     </section>
                 {/if}

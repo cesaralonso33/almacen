@@ -5155,7 +5155,7 @@
 
     function tituloDocumentoRegistroOficialia(valor: string): string {
         const limpio = valor.trim();
-        return /^reg\b/i.test(limpio) ? limpio : `Reg ${limpio}`;
+        return /^reg\b/i.test(limpio) ? `reg${limpio.slice(3)}` : `reg ${limpio}`;
     }
 
     function decodificarBase64(contenido: string): Uint8Array<ArrayBuffer> {

@@ -12542,6 +12542,39 @@ async fn generar_recibo_histo_ayuda(
     }))
 }
 
+fn encabezado_designacion(
+    objeto: &Value,
+    institucion: Option<&Value>,
+    proceso: Option<&Value>,
+) -> (String, String, String) {
+    let usa_proceso = !texto_designacion(proceso, "juez").trim().is_empty();
+    let instancia_dirige = texto_designacion(Some(objeto), "inst_dirige");
+    let mp = if !instancia_dirige.trim().is_empty() {
+        instancia_dirige.trim().to_string()
+    } else if usa_proceso {
+        texto_designacion(proceso, "juez")
+    } else {
+        texto_designacion(institucion, "ministeriopublico")
+    };
+    let unidad = if usa_proceso {
+        texto_designacion(proceso, "adscripcion")
+    } else {
+        texto_designacion(institucion, "adscripcion")
+    };
+    let fecha_origen = if usa_proceso {
+        texto_designacion(proceso, "fecha")
+    } else {
+        texto_designacion(institucion, "fecha")
+    };
+    let fecha_oficio = texto_designacion(Some(objeto), "fecha_oficio");
+    let fechadeloficio = if !fecha_oficio.trim().is_empty() {
+        fecha_oficio.trim().to_string()
+    } else {
+        fecha_en_letra_designacion(&fecha_origen)
+    };
+    (mp, unidad, fechadeloficio)
+}
+
 async fn generar_word_designacion(
     estado: &EstadoApp,
     sesion: &Sesion,
@@ -12619,31 +12652,8 @@ async fn generar_word_designacion(
     .map_err(error_datos)?
     .map(parsear_json);
 
-    let usa_proceso = !texto_designacion(proceso.as_ref(), "juez").trim().is_empty();
-    let instancia_dirige = texto_designacion(Some(&objeto), "inst_dirige");
-    let mp = if !instancia_dirige.trim().is_empty() {
-        instancia_dirige.trim().to_string()
-    } else if usa_proceso {
-        texto_designacion(proceso.as_ref(), "juez")
-    } else {
-        texto_designacion(institucion.as_ref(), "ministeriopublico")
-    };
-    let unidad = if usa_proceso {
-        texto_designacion(proceso.as_ref(), "adscripcion")
-    } else {
-        texto_designacion(institucion.as_ref(), "adscripcion")
-    };
-    let fecha_origen = if usa_proceso {
-        texto_designacion(proceso.as_ref(), "fecha")
-    } else {
-        texto_designacion(institucion.as_ref(), "fecha")
-    };
-    let fecha_oficio = texto_designacion(Some(&objeto), "fecha_oficio");
-    let fechadeloficio = if !fecha_oficio.trim().is_empty() {
-        fecha_oficio.trim().to_string()
-    } else {
-        fecha_en_letra_designacion(&fecha_origen)
-    };
+    let (mp, unidad, fechadeloficio) =
+        encabezado_designacion(&objeto, institucion.as_ref(), proceso.as_ref());
 
     let carpeta_institucion = texto_designacion(institucion.as_ref(), "carpeta");
     let proceso_judicial = texto_designacion(proceso.as_ref(), "procesojudicial");
@@ -15545,6 +15555,24 @@ mod pruebas {
             .unwrap()
             .columnas
             .is_empty());
+    }
+
+    #[test]
+    fn encabezado_designacion_usa_instancia_que_dirige_y_fecha_oficio() {
+        let objeto = json!({
+            "inst_dirige": "ABOGADO FERNANDO MARTÍNEZ",
+            "fecha_oficio": "30 de noviembre de 2026"
+        });
+        let proceso = json!({
+            "juez": "JUEZ ANTERIOR",
+            "adscripcion": "JUZGADO DE CONTROL",
+            "fecha": "2026-11-01"
+        });
+        let (mp, unidad, fecha) =
+            encabezado_designacion(&objeto, None, Some(&proceso));
+        assert_eq!(mp, "ABOGADO FERNANDO MARTÍNEZ");
+        assert_eq!(unidad, "JUZGADO DE CONTROL");
+        assert_eq!(fecha, "30 de noviembre de 2026");
     }
 
     #[test]

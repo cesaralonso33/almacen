@@ -11426,7 +11426,7 @@
 {#if modalDes}
     <Modal
         titulo={editandoDesId !== null ? 'Editar designación' : 'Nueva designación'}
-        ancho={65}
+        ancho={72}
         oncerrar={cerrarModalDes}
     >
         {#if cargandoDetalleDes}
@@ -11474,34 +11474,46 @@
             </div>
         {:else}
             <form
-                class="space-y-4"
+                class="space-y-5"
                 onsubmit={(evento) => {
                     evento.preventDefault();
                     guardarDesignacion();
                 }}
             >
-                <section class="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                    <header class="mb-3">
-                        <h3 class="text-sm font-semibold text-slate-800">Expediente y asesor</h3>
-                        <p class="mt-0.5 text-xs text-slate-500">
-                            {editandoDesId === null
-                                ? formDes.asunto === 'RA' && formDes.crear_expediente === 'existente'
-                                    ? 'Se vinculará la RA a un expediente existente y se asignará el asesor.'
-                                    : 'Se creará un expediente nuevo en FUDs y se asignará el asesor.'
-                                : 'Identifique el FUD y el asesor asignado.'}
-                        </p>
+                <section class="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5">
+                    <header class="mb-4 flex items-start gap-3">
+                        <span
+                            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-institucional-50 text-xs font-bold text-institucional-700"
+                        >
+                            1
+                        </span>
+                        <div class="min-w-0">
+                            <h3 class="text-sm font-semibold text-slate-900">
+                                Expediente y asesor
+                            </h3>
+                            <p class="mt-0.5 text-xs leading-relaxed text-slate-500">
+                                {editandoDesId === null
+                                    ? formDes.asunto === 'RA' &&
+                                      formDes.crear_expediente === 'existente'
+                                        ? 'Se vinculará la RA a un expediente existente y se asignará el asesor.'
+                                        : 'Se creará un expediente nuevo en FUDs y se asignará el asesor.'
+                                    : 'Identifique el FUD y el asesor asignado.'}
+                            </p>
+                        </div>
                     </header>
-                    <div class="grid gap-3 sm:grid-cols-2">
+                    <div class="grid gap-4 sm:grid-cols-2">
                         {#if editandoDesId !== null}
                             <label class="block text-sm">
-                                <span class="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
-                                    ID del FUD
+                                <span
+                                    class="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-600"
+                                >
+                                    <span>ID del FUD</span>
                                     <span class="text-[11px] font-normal text-slate-400">
                                         Solo lectura
                                     </span>
                                 </span>
                                 <input
-                                    class="campo bg-slate-100 text-slate-600"
+                                    class="campo bg-slate-100 font-mono text-slate-600"
                                     type="text"
                                     inputmode="numeric"
                                     autocomplete="off"
@@ -11512,8 +11524,13 @@
                             </label>
                         {/if}
                         <label class="block text-sm">
-                            <span class="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
-                                Asesor asignado
+                            <span
+                                class="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-600"
+                            >
+                                <span>
+                                    Asesor asignado
+                                    <span class="text-rose-500" aria-hidden="true">*</span>
+                                </span>
                                 {#if asesoresActivosCargando}
                                     <span class="text-[11px] font-normal text-slate-400">
                                         Cargando…
@@ -11537,11 +11554,11 @@
                             </select>
                             {#if asesoresActivosError}
                                 <span
-                                    class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-rose-600"
+                                    class="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-rose-600"
                                 >
                                     {asesoresActivosError}
                                     <button
-                                        class="underline"
+                                        class="font-medium underline"
                                         type="button"
                                         onclick={() => cargarAsesoresActivos()}
                                     >
@@ -11549,14 +11566,16 @@
                                     </button>
                                 </span>
                             {:else if !asesoresActivosCargando && opcionesAsesor.length === 0}
-                                <span class="mt-1 block text-[11px] text-amber-700">
+                                <span class="mt-1.5 block text-[11px] text-amber-700">
                                     No hay asesores activos registrados. Cree o active un asesor
                                     primero.
                                 </span>
                             {/if}
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">Asunto</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
+                                Asunto
+                            </span>
                             <select class="campo" bind:value={formDes.asunto}>
                                 <option value="">Sin especificar</option>
                                 <option value="AA">AA</option>
@@ -11568,8 +11587,9 @@
                         </label>
                         {#if editandoDesId === null && formDes.asunto === 'RA'}
                             <label class="block text-sm sm:col-span-2">
-                                <span class="mb-1 block text-xs font-medium text-slate-600">
+                                <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                     ¿Se creará un nuevo expediente?
+                                    <span class="text-rose-500" aria-hidden="true">*</span>
                                 </span>
                                 <select class="campo" required bind:value={formDes.crear_expediente}>
                                     <option value="">Seleccione una opción</option>
@@ -11579,8 +11599,9 @@
                             </label>
                             {#if formDes.crear_expediente === 'existente'}
                                 <label class="block text-sm sm:col-span-2">
-                                    <span class="mb-1 block text-xs font-medium text-slate-600">
+                                    <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                         Número de expediente
+                                        <span class="text-rose-500" aria-hidden="true">*</span>
                                     </span>
                                     <input
                                         class="campo font-mono"
@@ -11590,7 +11611,7 @@
                                         placeholder="Ej. 00006174/2026"
                                         bind:value={formDes.numero_expediente}
                                     />
-                                    <span class="mt-1 block text-[11px] text-slate-500">
+                                    <span class="mt-1.5 block text-[11px] leading-relaxed text-slate-500">
                                         Escriba el número único del FUD al que se realizará la RA;
                                         también puede usar el número de expediente numérico.
                                     </span>
@@ -11598,11 +11619,13 @@
                             {/if}
                         {/if}
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">Fecha</span>
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
+                                Fecha
+                            </span>
                             <input class="campo" type="date" bind:value={formDes.fecha} />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Fecha de recepción SAJ
                             </span>
                             <input
@@ -11612,96 +11635,134 @@
                             />
                         </label>
                         <label class="block text-sm sm:col-span-2">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Registro de oficialía
                             </span>
                             <input
                                 class="campo"
                                 type="text"
                                 autocomplete="off"
+                                placeholder="Ej. 14076"
                                 bind:value={formDes.reg_oficialia}
                             />
+                            <span class="mt-1.5 block text-[11px] leading-relaxed text-slate-500">
+                                Se usa para enlazar el documento en Paperless-ngx.
+                            </span>
                         </label>
                     </div>
                 </section>
 
-                <section class="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                    <header class="mb-3">
-                        <h3 class="text-sm font-semibold text-slate-800">Oficios y recepción</h3>
-                        <p class="mt-0.5 text-xs text-slate-500">
-                            Referencias de los oficios y su recepción en la SAJ.
-                        </p>
+                <section class="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5">
+                    <header class="mb-4 flex items-start gap-3">
+                        <span
+                            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-institucional-50 text-xs font-bold text-institucional-700"
+                        >
+                            2
+                        </span>
+                        <div class="min-w-0">
+                            <h3 class="text-sm font-semibold text-slate-900">
+                                Oficios, recepción y destinatario
+                            </h3>
+                            <p class="mt-0.5 text-xs leading-relaxed text-slate-500">
+                                Referencias de los oficios y datos que se imprimen en el formato.
+                            </p>
+                        </div>
                     </header>
-                    <div class="grid gap-3 sm:grid-cols-2">
+                    <div class="grid gap-4 sm:grid-cols-2">
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Fecha del Oficio
                             </span>
                             <input
                                 class="campo"
                                 type="text"
                                 autocomplete="off"
+                                placeholder="Ej. 30 de noviembre de 2026"
                                 bind:value={formDes.fecha_oficio}
                             />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 No. de oficio de autoridad
                             </span>
                             <input
                                 class="campo font-mono"
                                 type="text"
                                 autocomplete="off"
+                                placeholder="Ej. 89815/2026/JC"
                                 bind:value={formDes.num_oficio_autoridad}
                             />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 No. de oficio SAJ
                             </span>
                             <input
                                 class="campo font-mono"
                                 type="text"
                                 autocomplete="off"
+                                placeholder="Ej. 10109"
                                 bind:value={formDes.num_oficio_saj}
                             />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Instancia que dirige
                             </span>
                             <input
                                 class="campo"
                                 type="text"
                                 autocomplete="off"
+                                placeholder="Persona o autoridad a quien se dirige"
                                 bind:value={formDes.inst_dirige}
                             />
                         </label>
                         <label class="block text-sm sm:col-span-2">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 CDI / NUAT / CJA / TOCA
+                                <span class="text-rose-500" aria-hidden="true">*</span>
                             </span>
                             <input
-                                class="campo"
+                                class="campo font-mono"
                                 type="text"
                                 autocomplete="off"
                                 required={editandoDesId === null && !(formDes.asunto === 'RA' && formDes.crear_expediente === 'existente')}
+                                placeholder="Capture la carpeta, causa o toca"
                                 bind:value={formDes.cdi_nuat_cja_toca}
                             />
                         </label>
+                        <div
+                            class="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs leading-relaxed text-sky-900 sm:col-span-2"
+                        >
+                            <span class="mt-0.5 shrink-0 font-semibold" aria-hidden="true">i</span>
+                            <p>
+                                La <strong>Instancia que dirige</strong> se imprime como destinatario del
+                                oficio en el formato Word; la <strong>Fecha del Oficio</strong> se usa en
+                                el texto del formato.
+                            </p>
+                        </div>
                     </div>
                 </section>
 
-                <section class="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-                    <header class="mb-3">
-                        <h3 class="text-sm font-semibold text-slate-800">Partes y seguimiento</h3>
-                        <p class="mt-0.5 text-xs text-slate-500">
-                            Datos de la víctima, autoridad y firma.
-                        </p>
+                <section class="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5">
+                    <header class="mb-4 flex items-start gap-3">
+                        <span
+                            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-institucional-50 text-xs font-bold text-institucional-700"
+                        >
+                            3
+                        </span>
+                        <div class="min-w-0">
+                            <h3 class="text-sm font-semibold text-slate-900">
+                                Partes y seguimiento
+                            </h3>
+                            <p class="mt-0.5 text-xs leading-relaxed text-slate-500">
+                                Datos de la víctima, autoridad y firma.
+                            </p>
+                        </div>
                     </header>
-                    <div class="grid gap-3 sm:grid-cols-2">
+                    <div class="grid gap-4 sm:grid-cols-2">
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Municipio
                             </span>
                             <input
@@ -11712,8 +11773,9 @@
                             />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Víctima
+                                <span class="text-rose-500" aria-hidden="true">*</span>
                             </span>
                             <input
                                 class="campo"
@@ -11724,7 +11786,7 @@
                             />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Autoridad que responde
                             </span>
                             <input
@@ -11735,7 +11797,7 @@
                             />
                         </label>
                         <label class="block text-sm">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Firmado por
                             </span>
                             <input
@@ -11746,7 +11808,7 @@
                             />
                         </label>
                         <label class="block text-sm sm:col-span-2">
-                            <span class="mb-1 block text-xs font-medium text-slate-600">
+                            <span class="mb-1.5 block text-xs font-medium text-slate-600">
                                 Observación
                             </span>
                             <textarea
@@ -11763,7 +11825,9 @@
                     </p>
                 {/if}
 
-                <div class="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
+                <div
+                    class="sticky bottom-0 z-10 -mx-1 flex flex-col-reverse gap-2 border-t border-slate-200 bg-white/95 px-1 pb-1 pt-4 backdrop-blur sm:flex-row sm:justify-end"
+                >
                     {#if editandoDesId !== null && app.permiso('designaciones:leer')}
                         <button
                             class="btn-secundario"
